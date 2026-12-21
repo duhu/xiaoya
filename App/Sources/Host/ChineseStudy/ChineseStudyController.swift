@@ -11,6 +11,7 @@ import XiaoyaPlatform
 enum ChineseStudyScreen: Equatable {
     case home
     case calendar
+    case finalSprint
     case dictation
     case reading
     case recitation
@@ -356,6 +357,12 @@ final class ChineseStudyController: ObservableObject {
     @Published var isLoadingCalendar: Bool = false
     @Published var calendarStartDay: StudyDay? = nil
 
+    // 15-Day Final Exam Sprint Challenge
+    @Published var finalSprintProgress: [Int: ChineseFinalSprintDayProgress] = [:]
+    @Published var selectedFinalSprintDay: Int = 1
+    @Published var activeFinalSprintDay: Int? = nil
+    @Published var activeFinalSprintSubKind: String? = nil
+
     // v2 AI Vision, Word Entry & Growth Receipts
     @Published var activeCaptureMode: ChineseStudyCaptureMode? = nil
     @Published var showWordEntrySheet: Bool = false
@@ -500,6 +507,10 @@ final class ChineseStudyController: ObservableObject {
             .filter { $0.status == "active" && ($0.nextReviewDay ?? today.rawValue) <= today.rawValue }
             .map(\.id)
         self.selectedRecitationId = self.dueRecitationIds.first ?? starterRecs.first?.id
+        self.finalSprintProgress = ChineseFinalSprintProgressStore.load(scopeKey: "local")
+        self.selectedFinalSprintDay = ChineseFinalSprintCatalog.allLevels.first(where: {
+            !(self.finalSprintProgress[$0.day]?.isCleared ?? false)
+        })?.day ?? 15
     }
 
     func attachHomework(_ homework: NativeHomeworkController) {
@@ -520,6 +531,12 @@ final class ChineseStudyController: ObservableObject {
         activeSessionIsCustomLessons = false
         activeTomorrowGoal = nil
         handwritingWeeklyComparison = nil
+        activeFinalSprintDay = nil
+        activeFinalSprintSubKind = nil
+        finalSprintProgress = ChineseFinalSprintProgressStore.load(scopeKey: newScope?.ownerKey ?? "local")
+        selectedFinalSprintDay = ChineseFinalSprintCatalog.allLevels.first(where: {
+            !(finalSprintProgress[$0.day]?.isCleared ?? false)
+        })?.day ?? 15
         resetReading(taskId: nil)
         Task { await loadAndRefresh() }
     }
@@ -671,6 +688,174 @@ final class ChineseStudyController: ObservableObject {
         stopVoiceNoteCapture()
         screen = .calendar
         Task { await loadDictationCalendar(startDay: calendarStartDay) }
+    }
+
+    // MARK: - 15-Day Final Exam Sprint Challenge
+
+    private var finalSprintScopeKey: String {
+        scope?.ownerKey ?? "local"
+    }
+
+    var finalSprintClearedCount: Int {
+        ChineseFinalSprintCatalog.allLevels.filter { finalSprintProgress(for: $0.day).isCleared }.count
+    }
+
+    var nextUnclearedFinalSprintDay: Int {
+        ChineseFinalSprintCatalog.allLevels.first(where: { !finalSprintProgress(for: $0.day).isCleared })?.day ?? 15
+    }
+
+    func finalSprintProgress(for day: Int) -> ChineseFinalSprintDayProgress {
+        finalSprintProgress[day] ?? ChineseFinalSprintDayProgress()
+    }
+
+    func openFinalSprintWorkspace() {
+        stopDictationPlayback()
+        stopRecitationPlayback()
+        stopVoiceNoteCapture()
+        screen = .finalSprint
+    }
+
+    func resolvedPinyin(for word: String) -> String {
+        if let pool = snapshot.words.first(where: { $0.text == word }), !pool.pinyin.isEmpty {
+            return pool.pinyin
+        }
+        return Self.lookupPinyin(for: word)
+    }
+
+    func matchingRecitationItem(for level: ChineseFinalSprintLevel) -> ChineseRecitationItem? {
+        let target = level.recitation.matchTitle
+        if let exact = recitationItems.first(where: { $0.title == target }) {
+            return exact
+        }
+        let short = level.recitation.title
+        return recitationItems.first(where: { $0.title.contains(short) || short.contains($0.title) })
+    }
+
+    func startFinalSprintDictation(day: Int, seasonWordsOnly: Bool = false) {
+        guard let level = ChineseFinalSprintCatalog.level(for: day) else { return }
+        let rawWords = seasonWordsOnly ? level.recitation.dictationWords : level.words
+        guard !rawWords.isEmpty else { return }
+
+        let wordByText = Dictionary(snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
+        var workout = DictationWorkout()
+        workout.words = rawWords.map { text in
+            let existing = wordByText[text]
+            return TodayDictationPrompt(
+                text: text,
+                poolWordId: existing?.id,
+                lessonId: existing?.lessonId,
+                isSupplement: false,
+                isReview: false,
+                isPinned: false,
+                bucket: .lesson,
+                reason: "期末闯关·第\(day)天 \(level.name)"
+            )
+        }
+        selectedFinalSprintDay = day
+        activeFinalSprintDay = day
+        activeFinalSprintSubKind = seasonWordsOnly ? "seasons" : "words"
+        let title = seasonWordsOnly
+            ? "期末闯关 · 第 \(day) 天四季词语"
+            : "期末闯关 · 第 \(day) 天 \(level.name)"
+        prepareDictation(
+            workout,
+            isComeback: false,
+            lessonIds: [],
+            lessonTitles: [title],
+            isCustomLessons: true
+        )
+    }
+
+    func openFinalSprintRecitation(day: Int, startWrite: Bool = false) {
+        guard let level = ChineseFinalSprintCatalog.level(for: day),
+              let matched = matchingRecitationItem(for: level) else { return }
+        selectedFinalSprintDay = day
+        openRecitationWorkspace(selectingId: matched.id)
+        if startWrite {
+            recitationMode = .fullWrite
+        }
+    }
+
+    func toggleFinalSprintWordsDone(day: Int) {
+        var prog = finalSprintProgress(for: day)
+        prog.wordsDone.toggle()
+        prog.wordsCompletedDay = prog.wordsDone ? snapshot.day.rawValue : nil
+        finalSprintProgress[day] = prog
+        ChineseFinalSprintProgressStore.save(finalSprintProgress, scopeKey: finalSprintScopeKey)
+        if let level = ChineseFinalSprintCatalog.level(for: day) {
+            showBanner(prog.wordsDone ? "已打卡第 \(day) 天「\(level.name)」词语默写" : "已取消第 \(day) 天词语打卡")
+        }
+    }
+
+    func toggleFinalSprintRecitationDone(day: Int) {
+        var prog = finalSprintProgress(for: day)
+        prog.recitationDone.toggle()
+        prog.recitationCompletedDay = prog.recitationDone ? snapshot.day.rawValue : nil
+        finalSprintProgress[day] = prog
+        ChineseFinalSprintProgressStore.save(finalSprintProgress, scopeKey: finalSprintScopeKey)
+        if let level = ChineseFinalSprintCatalog.level(for: day) {
+            showBanner(prog.recitationDone ? "已打卡第 \(day) 天\(level.recitation.shortLabel)背默" : "已取消第 \(day) 天背默打卡")
+        }
+    }
+
+    func toggleFinalSprintParentSign(day: Int) {
+        var prog = finalSprintProgress(for: day)
+        prog.parentSigned.toggle()
+        if prog.parentSigned {
+            prog.parentSignedDay = snapshot.day.rawValue
+            prog.wordsDone = true
+            prog.recitationDone = true
+            if prog.wordsCompletedDay == nil { prog.wordsCompletedDay = snapshot.day.rawValue }
+            if prog.recitationCompletedDay == nil { prog.recitationCompletedDay = snapshot.day.rawValue }
+        } else {
+            prog.parentSignedDay = nil
+        }
+        finalSprintProgress[day] = prog
+        ChineseFinalSprintProgressStore.save(finalSprintProgress, scopeKey: finalSprintScopeKey)
+        if let level = ChineseFinalSprintCatalog.level(for: day) {
+            showBanner(prog.parentSigned ? "家长已签章通关：第 \(day) 天「\(level.name)」" : "已撤销第 \(day) 天家长签章")
+        }
+    }
+
+    private func recordFinalSprintDictationOutcome(day: Int, subKind: String?, total: Int, correct: Int, passed: Bool) {
+        var prog = finalSprintProgress(for: day)
+        if subKind == "seasons" {
+            if passed {
+                prog.recitationDone = true
+                prog.recitationCompletedDay = snapshot.day.rawValue
+            }
+        } else {
+            prog.wordsLastCorrect = correct
+            prog.wordsLastTotal = total
+            if passed {
+                prog.wordsDone = true
+                prog.wordsCompletedDay = snapshot.day.rawValue
+            }
+        }
+        finalSprintProgress[day] = prog
+        ChineseFinalSprintProgressStore.save(finalSprintProgress, scopeKey: finalSprintScopeKey)
+    }
+
+    private func markFinalSprintRecitationCompletedIfMatched(title: String, day: String) {
+        let matchedLevels = ChineseFinalSprintCatalog.allLevels.filter { level in
+            level.recitation.matchTitle == title
+                || title.contains(level.recitation.title)
+                || level.recitation.title.contains(title)
+        }
+        guard !matchedLevels.isEmpty else { return }
+        var changed = false
+        for level in matchedLevels {
+            var prog = finalSprintProgress(for: level.day)
+            if !prog.recitationDone {
+                prog.recitationDone = true
+                prog.recitationCompletedDay = day
+                finalSprintProgress[level.day] = prog
+                changed = true
+            }
+        }
+        if changed {
+            ChineseFinalSprintProgressStore.save(finalSprintProgress, scopeKey: finalSprintScopeKey)
+        }
     }
 
     func loadDictationCalendar(startDay: StudyDay? = nil, days: Int = 28) async {
@@ -1972,6 +2157,8 @@ final class ChineseStudyController: ObservableObject {
     // MARK: - Task 2: Paper-Pencil Dictation
 
     func startDictation() {
+        activeFinalSprintDay = nil
+        activeFinalSprintSubKind = nil
         if onlyPinnedDictationMode && !pinnedWordsForToday.isEmpty {
             prepareDictation(
                 activeDictationWorkout,
@@ -3158,6 +3345,16 @@ final class ChineseStudyController: ObservableObject {
         let submittedSessionKind = activeSessionIsCustomLessons ? "lesson" : "combined"
         if activeSessionIsCustomLessons {
             selectedDictationLessonIds = []
+        }
+
+        if let sprintDay = activeFinalSprintDay {
+            recordFinalSprintDictationOutcome(
+                day: sprintDay,
+                subKind: activeFinalSprintSubKind,
+                total: attempts.count,
+                correct: correctCount,
+                passed: sessionPassed
+            )
         }
 
         dictationPhase = .summary
@@ -4439,6 +4636,7 @@ final class ChineseStudyController: ObservableObject {
                 if allCorrect || recitationMode == .listen {
                     dueRecitationIds.removeAll { $0 == item.id }
                 }
+                markFinalSprintRecitationCompletedIfMatched(title: item.title, day: today.rawValue)
                 let fallbackMsg = recitationMode == .listen
                     ? "完成《\(item.title)》全文听读，小芽能量 +2"
                     : "完成《\(item.title)》默写（对 \(correctItems)/\(totalItems) 项），小芽能量 +\(allCorrect ? 3 : 2)"
@@ -4494,6 +4692,7 @@ final class ChineseStudyController: ObservableObject {
         if allCorrect || recitationMode == .listen {
             dueRecitationIds.removeAll { $0 == item.id }
         }
+        markFinalSprintRecitationCompletedIfMatched(title: item.title, day: today.rawValue)
         let energy = (allCorrect && recitationMode != .listen) ? 3 : 2
         let noteText = recitationMode == .listen
             ? "完成《\(item.title)》全文听读"

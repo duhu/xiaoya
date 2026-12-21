@@ -73,8 +73,16 @@ struct NativeChineseStudyOverlay: View {
         let dueRec = controller.recitationPendingDueCount
         let wordCount = (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []))
             .filter { $0.status != .ignored }.count
+        let remainingSprintDays = max(0, ChineseFinalSprintCatalog.allLevels.count - controller.finalSprintClearedCount)
         return [
             XiaoyaWindowSidebarItem(id: "home", title: "今日功课", symbol: "sun.max"),
+            XiaoyaWindowSidebarItem(
+                id: "finalSprint",
+                title: "期末闯关",
+                symbol: "flag.checkered",
+                badgeCount: remainingSprintDays,
+                badgeIsWarning: false
+            ),
             XiaoyaWindowSidebarItem(id: "calendar", title: "默写日历", symbol: "calendar"),
             XiaoyaWindowSidebarItem(id: "reading", title: "伴读阅读", symbol: "book"),
             XiaoyaWindowSidebarItem(
@@ -98,24 +106,31 @@ struct NativeChineseStudyOverlay: View {
     private var selectedSegmentId: String {
         switch controller.screen {
         case .home: return "home"
+        case .finalSprint: return "finalSprint"
         case .calendar: return "calendar"
         case .reading: return "reading"
         case .recitation: return "recitation"
         case .handwriting: return "handwriting"
         case .wordBank: return "wordBank"
-        case .dictation: return "home"
+        case .dictation: return controller.activeFinalSprintDay != nil ? "finalSprint" : "home"
         }
     }
 
     private var currentSectionTitle: String {
         switch controller.screen {
         case .home: return "今日功课"
+        case .finalSprint: return "期末闯关"
         case .calendar: return "默写日历"
         case .reading: return "伴读阅读"
         case .recitation: return "诗文背默"
         case .handwriting: return "练字打分"
         case .wordBank: return "词库"
-        case .dictation: return controller.isComebackSession ? "错词翻盘听写" : "今日纸笔听写"
+        case .dictation:
+            if let sprintDay = controller.activeFinalSprintDay,
+               let level = ChineseFinalSprintCatalog.level(for: sprintDay) {
+                return "期末闯关 · 第 \(sprintDay) 天 \(level.name)"
+            }
+            return controller.isComebackSession ? "错词翻盘听写" : "今日纸笔听写"
         }
     }
 
@@ -129,6 +144,8 @@ struct NativeChineseStudyOverlay: View {
             controller.stopRecitationPlayback()
             controller.stopVoiceNoteCapture()
             controller.screen = .home
+        case "finalSprint":
+            controller.openFinalSprintWorkspace()
         case "calendar":
             controller.openDictationCalendar()
         case "reading":
@@ -300,6 +317,9 @@ struct NativeChineseStudyOverlay: View {
                         switch controller.screen {
                         case .home:
                             homeCanvasView
+                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                        case .finalSprint:
+                            ChineseFinalSprintView(controller: controller, accent: brandGreen)
                                 .transition(.opacity.combined(with: .scale(scale: 0.985)))
                         case .calendar:
                             ChineseDictationCalendarView(controller: controller, accent: brandGreen)
@@ -518,12 +538,20 @@ struct NativeChineseStudyOverlay: View {
                 controller.exitRecitationWrite()
             }
         } else if controller.screen == .dictation {
+            let fromFinalSprint = controller.activeFinalSprintDay != nil
+            let sprintTitle: String = {
+                if let d = controller.activeFinalSprintDay,
+                   let lv = ChineseFinalSprintCatalog.level(for: d) {
+                    return "第 \(d) 天 · \(lv.name)"
+                }
+                return controller.isComebackSession ? "错词翻盘听写" : "今日纸笔听写"
+            }()
             subpageReturnBar(
-                backLabel: "回到今日功课",
-                title: controller.isComebackSession ? "错词翻盘听写" : "今日纸笔听写"
+                backLabel: fromFinalSprint ? "回到期末闯关" : "回到今日功课",
+                title: sprintTitle
             ) {
                 controller.stopDictationPlayback()
-                controller.screen = .home
+                controller.screen = fromFinalSprint ? .finalSprint : .home
             }
         }
     }
@@ -3166,8 +3194,14 @@ struct NativeChineseStudyOverlay: View {
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                     .xiaoyaPointerHover()
                 }
-                Button { controller.screen = .home } label: {
-                    Label("回到今日功课", systemImage: "house")
+                let fromFinalSprint = controller.activeFinalSprintDay != nil
+                Button {
+                    controller.screen = fromFinalSprint ? .finalSprint : .home
+                } label: {
+                    Label(
+                        fromFinalSprint ? "回到期末闯关" : "回到今日功课",
+                        systemImage: fromFinalSprint ? "flag.checkered" : "house"
+                    )
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, emphasized: perfect))
                 .xiaoyaPointerHover()
