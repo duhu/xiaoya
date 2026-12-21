@@ -73,16 +73,9 @@ struct NativeChineseStudyOverlay: View {
         let dueRec = controller.recitationPendingDueCount
         let wordCount = (controller.snapshot.words + (controller.snapshot.exerciseReviews ?? []))
             .filter { $0.status != .ignored }.count
-        let missedCount = controller.missedDictationLessons.count
         return [
             XiaoyaWindowSidebarItem(id: "home", title: "今日功课", symbol: "sun.max"),
-            XiaoyaWindowSidebarItem(
-                id: "calendar",
-                title: "默写日历",
-                symbol: "calendar",
-                badgeCount: missedCount,
-                badgeIsWarning: missedCount > 0
-            ),
+            XiaoyaWindowSidebarItem(id: "calendar", title: "默写日历", symbol: "calendar"),
             XiaoyaWindowSidebarItem(id: "reading", title: "伴读阅读", symbol: "book"),
             XiaoyaWindowSidebarItem(
                 id: "recitation",
@@ -891,7 +884,6 @@ struct NativeChineseStudyOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if dictCount > 0 {
                 let srcCounts = controller.activeWorkoutSourceCounts
-                let missedLessons = controller.missedDictationLessons
                 let errorReviewItems = reviewItems.filter { $0.isError }
                 let lookupReviewItems = reviewItems.filter { !$0.isError }
                 ScrollView(.vertical, showsIndicators: true) {
@@ -924,28 +916,6 @@ struct NativeChineseStudyOverlay: View {
                                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 }
                                 .foregroundStyle(buttonContrast.onPaper)
-                            }
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
-                        }
-
-                        if !missedLessons.isEmpty && !isCustomLessons {
-                            Button {
-                                controller.openDictationCalendar()
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(warmAmber)
-                                    Text("有 \(missedLessons.count) 节往期课未默（\(missedLessons.prefix(2).map { "第\($0.lessonNo)课" }.joined(separator: "、"))），点此去日历补默")
-                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(warmAmber)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 2)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(warmAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .xiaoyaPointerHover()

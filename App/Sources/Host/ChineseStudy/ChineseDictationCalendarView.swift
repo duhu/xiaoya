@@ -3,13 +3,14 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
-// MARK: - Transparent Dictation Plan Calendar (Past Actuals + Today 4-Source + Future Dynamic Rollover)
+// MARK: - Transparent Dictation Plan Calendar (Compact Calendar + Spacious Grouped Inspector)
 
 @MainActor
 struct ChineseDictationCalendarView: View {
     @ObservedObject var controller: ChineseStudyController
     let accent: Color
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDayKey: String = ""
     @State private var showAlgorithmPopover: Bool = false
 
@@ -35,19 +36,17 @@ struct ChineseDictationCalendarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            topPoolTransparencyHeader
-
+        Group {
             if let data = calendarData {
                 HStack(alignment: .top, spacing: 14) {
-                    calendarGridColumn(data: data)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    leftCalendarSidebar(data: data)
+                        .frame(width: 368)
+                        .frame(maxHeight: .infinity, alignment: .top)
 
                     dayInspectorColumn(data: data, day: selectedDayData)
-                        .frame(width: 400)
-                        .frame(maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if controller.isLoadingCalendar {
                 VStack(spacing: 10) {
                     ProgressView()
@@ -93,159 +92,310 @@ struct ChineseDictationCalendarView: View {
         }
     }
 
-    // MARK: - 1. Top Pool Overview & Rule Transparency Bar
+    // MARK: - 1. Left Compact Calendar + Pool Summary Column
 
-    private var topPoolTransparencyHeader: some View {
-        let ov = calendarData?.poolOverview
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                HStack(spacing: 7) {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(accent)
-                    Text("默写动态日历")
-                        .font(.system(size: 16.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(ink)
-                    if let start = calendarData?.startDay, let end = calendarData?.endDay {
-                        Text("\(shortMD(start)) – \(shortMD(end))")
-                            .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(muted)
-                    }
-                }
+    private func leftCalendarSidebar(data: PlatformDictationCalendarResponse) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                compactCalendarCard(data: data)
+                poolSummaryCard(ov: data.poolOverview)
+            }
+        }
+    }
 
-                Spacer(minLength: 8)
+    private func compactCalendarCard(data: PlatformDictationCalendarResponse) -> some View {
+        let weeks = stride(from: 0, to: data.days.count, by: 7).map { idx in
+            Array(data.days[idx..<min(idx + 7, data.days.count)])
+        }
+        let rolloverWeekday = data.poolOverview.rulesSummary.weeklyRolloverWeekday
 
-                // Navigation buttons
-                HStack(spacing: 6) {
-                    Button {
-                        shiftCalendar(days: -14)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 13, weight: .bold))
-                    }
-                    .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: false))
-                    .help("前两周")
+        return VStack(alignment: .leading, spacing: 10) {
+            // Compact date range + nav header
+            HStack(spacing: 6) {
+                Text("\(shortMD(data.startDay)) – \(shortMD(data.endDay))")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(ink)
 
-                    Button("回到今天") {
-                        selectedDayKey = controller.snapshot.day.rawValue
-                        controller.calendarStartDay = nil
-                        Task { await controller.loadDictationCalendar(startDay: nil) }
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-
-                    Button {
-                        shiftCalendar(days: 14)
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .bold))
-                    }
-                    .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: false))
-                    .help("后两周")
-                }
+                Spacer(minLength: 4)
 
                 Button {
-                    showAlgorithmPopover.toggle()
+                    shiftCalendar(days: -14)
                 } label: {
-                    Label("算法公开说明", systemImage: "info.circle")
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .bold))
                 }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: showAlgorithmPopover, compact: true))
-                .popover(isPresented: $showAlgorithmPopover, arrowEdge: .bottom) {
-                    algorithmExplanationPopover(ov: ov)
+                .buttonStyle(XiaoyaIconButtonStyle(size: 26, tint: muted, circular: false))
+                .help("前两周")
+
+                Button("今天") {
+                    selectedDayKey = controller.snapshot.day.rawValue
+                    controller.calendarStartDay = nil
+                    Task { await controller.loadDictationCalendar(startDay: nil) }
                 }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                Button {
+                    shiftCalendar(days: 14)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .bold))
+                }
+                .buttonStyle(XiaoyaIconButtonStyle(size: 26, tint: muted, circular: false))
+                .help("后两周")
 
                 Button {
                     Task { await controller.loadDictationCalendar(startDay: controller.calendarStartDay) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                 }
-                .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: muted, circular: false))
+                .buttonStyle(XiaoyaIconButtonStyle(size: 26, tint: muted, circular: false))
                 .disabled(controller.isLoadingCalendar)
                 .help("重新计算动态日历")
             }
 
-            if let ov {
-                HStack(spacing: 12) {
-                    poolMetricPill(
-                        icon: "arrow.counterclockwise.circle.fill",
-                        label: "待回滚错词",
-                        value: "\(ov.totalActiveErrors) 词",
-                        detail: ov.deferredErrorsToday > 0
-                            ? "今日 \(ov.dueErrorsToday) · 顺延 \(ov.deferredErrorsToday)"
-                            : "今日安排 \(ov.dueErrorsToday)",
-                        tint: ov.totalActiveErrors > 0 ? coralRed : accent
-                    )
+            // Weekday headers
+            HStack(spacing: 4) {
+                ForEach(Array(weekdayHeaders.enumerated()), id: \.offset) { idx, title in
+                    let isRolloverCol = (idx + 1) == rolloverWeekday
+                    Text(title)
+                        .font(.system(size: 13, weight: isRolloverCol ? .bold : .semibold, design: .rounded))
+                        .foregroundStyle(isRolloverCol ? accent : muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 2)
+                }
+            }
 
-                    XiaoyaHairlineDivider(vertical: true, inset: 2)
-                        .frame(height: 22)
-
-                    poolMetricPill(
-                        icon: "character.magnifyingglass",
-                        label: "待消化查字/手录",
-                        value: "\(ov.totalLookupBacklog) 词",
-                        detail: ov.deferredLookupsToday > 0
-                            ? "今日 \(ov.dueLookupsToday) · 排队 \(ov.deferredLookupsToday)"
-                            : "今日带入 \(ov.dueLookupsToday)",
-                        tint: warmAmber
-                    )
-
-                    XiaoyaHairlineDivider(vertical: true, inset: 2)
-                        .frame(height: 22)
-
-                    let rs = ov.rulesSummary
-                    let chain = rs.ebbinghausIntervalsDays.map { "+\($0)" }.joined(separator: "/")
-                    poolMetricPill(
-                        icon: "slider.horizontal.3",
-                        label: "当前规则",
-                        value: "\(rs.totalRounds)轮(\(chain)天)",
-                        detail: "错词≤\(rs.dailyReviewLimit) · 查字≤\(rs.dailyLookupLimit) · \(rs.weeklyRolloverLabel)大回滚",
-                        tint: accent
-                    )
-
-                    Spacer(minLength: 4)
-
-                    if !ov.missedLessons.isEmpty {
-                        HStack(spacing: 5) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(warmAmber)
-                            Text("往期漏课 \(ov.missedLessons.count) 节")
-                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(warmAmber)
+            // 4-Week Compact Grid
+            VStack(spacing: 5) {
+                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                    HStack(spacing: 4) {
+                        ForEach(week) { day in
+                            compactCalendarDayCell(day: day)
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(warmAmber.opacity(0.10), in: Capsule())
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
+            }
+
+            XiaoyaHairlineDivider()
+
+            // Minimal Legend Strip
+            HStack(spacing: 10) {
+                legendDot(color: accent, label: "新词")
+                legendDot(color: coralRed, label: "错词")
+                legendDot(color: warmAmber, label: "查字")
+                legendDot(color: ink, label: "指定")
+                Spacer(minLength: 4)
+                if rolloverWeekday >= 1 && rolloverWeekday <= 7 {
+                    Text("\(data.poolOverview.rulesSummary.weeklyRolloverLabel)回滚")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(accent)
+                }
             }
         }
+        .padding(12)
+        .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
     }
 
-    private func poolMetricPill(icon: String, label: String, value: String, detail: String, tint: Color) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    Text(label)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(muted)
-                    Text(value)
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(ink)
-                        .monospacedDigit()
+    private func compactCalendarDayCell(day: PlatformDictationCalendarDay) -> some View {
+        let isSelected = (selectedDayData?.day == day.day)
+        let errorTotal = day.counts.errorReview + day.counts.weeklyRollover
+        let hasDeferred = day.counts.deferredErrors > 0 || day.counts.deferredLookups > 0
+
+        let bg: Color = {
+            if isSelected { return accent.opacity(0.11) }
+            if day.isToday { return accent.opacity(0.05) }
+            if day.isWeeklyRolloverDay && !day.isPast { return paperBg }
+            if day.isPast { return XiaoyaPalette.subtleSurface.opacity(0.45) }
+            return XiaoyaPalette.cardSurface
+        }()
+
+        let border: Color = {
+            if isSelected { return accent }
+            if day.isToday { return accent.opacity(0.45) }
+            return ink.opacity(day.isPast ? 0.05 : 0.08)
+        }()
+
+        return Button {
+            withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
+                selectedDayKey = day.day
+            }
+        } label: {
+            VStack(spacing: 3) {
+                // Row 1: Date number (accent capsule highlight on Today)
+                if day.isToday {
+                    Text(dayCellDateLabel(day.day))
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundStyle(contrast.onFill)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(accent, in: Capsule())
+                } else {
+                    Text(dayCellDateLabel(day.day))
+                        .font(.system(size: 13.5, weight: isSelected ? .heavy : .semibold, design: .monospaced))
+                        .foregroundStyle(isSelected ? accent : (day.isPast ? muted : ink))
+                        .frame(height: 19)
                 }
-                Text(detail)
+
+                // Row 2: Essential status (past checkmark OR planned total count)
+                Group {
+                    if day.isPast {
+                        if let act = day.actual {
+                            Image(systemName: act.wrongCount == 0 ? "checkmark.circle.fill" : "circle.inset.filled")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(act.wrongCount == 0 ? accent : warmAmber)
+                        } else {
+                            Color.clear
+                        }
+                    } else if day.counts.total > 0 {
+                        Text("\(day.counts.total)")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(isSelected ? accent : muted)
+                            .monospacedDigit()
+                    } else if hasDeferred {
+                        Image(systemName: "clock")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(muted)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(height: 16)
+
+                // Row 3: Source indicator dots (only for today & future planned days)
+                HStack(spacing: 3) {
+                    if !day.isPast && day.counts.total > 0 {
+                        if day.counts.pinned > 0 {
+                            Circle().fill(ink).frame(width: 5, height: 5)
+                        }
+                        if day.counts.lesson > 0 {
+                            Circle().fill(accent).frame(width: 5, height: 5)
+                        }
+                        if errorTotal > 0 {
+                            Circle().fill(coralRed).frame(width: 5, height: 5)
+                        }
+                        if day.counts.lookupIntake > 0 {
+                            Circle().fill(warmAmber).frame(width: 5, height: 5)
+                        }
+                    }
+                }
+                .frame(height: 6)
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(border, lineWidth: isSelected ? 1.6 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
+    }
+
+    private func poolSummaryCard(ov: PlatformDictationCalendarPoolOverview) -> some View {
+        let rs = ov.rulesSummary
+        let chain = rs.ebbinghausIntervalsDays.map { "+\($0)" }.joined(separator: "/")
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                compactPoolMetric(
+                    label: "待回滚错词",
+                    value: "\(ov.totalActiveErrors)",
+                    unit: "词",
+                    detail: ov.deferredErrorsToday > 0
+                        ? "今日 \(ov.dueErrorsToday) · 顺延 \(ov.deferredErrorsToday)"
+                        : "今日安排 \(ov.dueErrorsToday)",
+                    tint: ov.totalActiveErrors > 0 ? coralRed : accent
+                )
+
+                XiaoyaHairlineDivider(vertical: true, inset: 2)
+                    .frame(height: 36)
+
+                compactPoolMetric(
+                    label: "查字 / 手录",
+                    value: "\(ov.totalLookupBacklog)",
+                    unit: "词",
+                    detail: ov.deferredLookupsToday > 0
+                        ? "今日 \(ov.dueLookupsToday) · 排队 \(ov.deferredLookupsToday)"
+                        : "今日带入 \(ov.dueLookupsToday)",
+                    tint: warmAmber
+                )
+            }
+
+            XiaoyaHairlineDivider()
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("排期规则 · \(rs.totalRounds)轮（\(chain)天）")
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(ink)
+                Text("错词≤\(rs.dailyReviewLimit) 词/天 · 查字≤\(rs.dailyLookupLimit) 词/天 · \(rs.weeklyRolloverLabel)大回滚")
+                    .font(.system(size: 13))
+                    .foregroundStyle(muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    showAlgorithmPopover.toggle()
+                } label: {
+                    Label("算法说明", systemImage: "info.circle")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: showAlgorithmPopover, compact: true))
+                .popover(isPresented: $showAlgorithmPopover, arrowEdge: .trailing) {
+                    algorithmExplanationPopover(ov: ov)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    controller.unlockParentWordManager {
+                        controller.screen = .wordBank
+                    }
+                } label: {
+                    Label("词库挑词", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            }
+        }
+        .padding(14)
+        .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
+    }
+
+    private func compactPoolMetric(label: String, value: String, unit: String, detail: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Circle().fill(tint).frame(width: 7, height: 7)
+                Text(label)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(muted)
-                    .lineLimit(1)
             }
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value)
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .foregroundStyle(ink)
+                    .monospacedDigit()
+                Text(unit)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(muted)
+            }
+            Text(detail)
+                .font(.system(size: 13))
+                .foregroundStyle(muted)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(muted)
         }
     }
 
@@ -292,274 +442,90 @@ struct ChineseDictationCalendarView: View {
         .background(XiaoyaPalette.cardSurface)
     }
 
-    // MARK: - 2. Left 7-Column Calendar Grid
-
-    private func calendarGridColumn(data: PlatformDictationCalendarResponse) -> some View {
-        let weeks = stride(from: 0, to: data.days.count, by: 7).map { idx in
-            Array(data.days[idx..<min(idx + 7, data.days.count)])
-        }
-
-        return VStack(alignment: .leading, spacing: 8) {
-            // Weekday column headers
-            HStack(spacing: 6) {
-                ForEach(Array(weekdayHeaders.enumerated()), id: \.offset) { idx, title in
-                    let isRolloverCol = (idx + 1) == data.poolOverview.rulesSummary.weeklyRolloverWeekday
-                    HStack(spacing: 4) {
-                        Text("周\(title)")
-                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(isRolloverCol ? accent : muted)
-                        if isRolloverCol {
-                            Text("回滚日")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(accent)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                }
-            }
-
-            // 4-Week Grid
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 7) {
-                    ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
-                        HStack(spacing: 7) {
-                            ForEach(week) { day in
-                                calendarDayCell(day: day)
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical, 1)
-            }
-
-            // Legend Strip
-            HStack(spacing: 14) {
-                legendDot(color: accent, label: "课本新词")
-                legendDot(color: coralRed, label: "默错回滚")
-                legendDot(color: warmAmber, label: "查字/手录")
-                legendDot(color: ink, label: "家长指定")
-                Spacer()
-                Text("点击任意日期查看当日逐词来源与排期理由")
-                    .font(.system(size: 13))
-                    .foregroundStyle(muted)
-            }
-            .padding(.horizontal, 4)
-            .padding(.top, 2)
-        }
-        .padding(14)
-        .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
-    }
-
-    private func legendDot(color: Color, label: String) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(label)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(muted)
-        }
-    }
-
-    private func calendarDayCell(day: PlatformDictationCalendarDay) -> some View {
-        let isSelected = (selectedDayData?.day == day.day)
-        let hasMissed = day.lessons.contains(where: \.isMissed)
-        let errorTotal = day.counts.errorReview + day.counts.weeklyRollover
-        let hasDeferred = day.counts.deferredErrors > 0 || day.counts.deferredLookups > 0
-
-        let bg: Color = {
-            if isSelected { return accent.opacity(0.09) }
-            if day.isToday { return accent.opacity(0.045) }
-            if day.isWeeklyRolloverDay && !day.isPast { return paperBg }
-            if day.isPast { return XiaoyaPalette.subtleSurface.opacity(0.65) }
-            return XiaoyaPalette.cardSurface
-        }()
-
-        let border: Color = {
-            if isSelected { return accent }
-            if day.isToday { return accent.opacity(0.55) }
-            if hasMissed { return warmAmber.opacity(0.55) }
-            return ink.opacity(0.08)
-        }()
-
-        return Button {
-            selectedDayKey = day.day
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                // Row 1: Date + Today / Rollover tag
-                HStack(spacing: 4) {
-                    Text(dayCellDateLabel(day.day))
-                        .font(.system(size: 14, weight: day.isToday || isSelected ? .heavy : .bold, design: .monospaced))
-                        .foregroundStyle(day.isToday ? accent : (day.isPast ? muted : ink))
-                    Spacer(minLength: 2)
-                    if day.isToday {
-                        Text("今")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(contrast.onFill)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(accent, in: Capsule())
-                    } else if day.isWeeklyRolloverDay && !day.isPast {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(accent)
-                    } else if hasMissed {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(warmAmber)
-                    }
-                }
-
-                // Row 2: Lesson short title or Weekly Rollover label
-                if let firstLesson = day.lessons.first {
-                    Text("L\(firstLesson.lessonNo) \(XiaoyaTextSanitizer.clean(firstLesson.title))")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(hasMissed ? warmAmber : (day.isPast ? muted : ink))
-                        .lineLimit(1)
-                } else if day.isWeeklyRolloverDay && !day.isPast {
-                    Text("周日大回滚")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(accent)
-                        .lineLimit(1)
-                } else {
-                    Text(" ")
-                        .font(.system(size: 13))
-                }
-
-                Spacer(minLength: 2)
-
-                // Row 3: Past actual OR 4-source structured chips
-                if day.isPast {
-                    if let act = day.actual {
-                        HStack(spacing: 4) {
-                            Image(systemName: act.wrongCount == 0 ? "checkmark.circle.fill" : "circle.inset.filled")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(act.wrongCount == 0 ? accent : warmAmber)
-                            Text("\(act.correctCount)/\(act.totalCount)")
-                                .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                .foregroundStyle(ink)
-                        }
-                    } else if hasMissed {
-                        Text("漏默待补")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(warmAmber)
-                    } else {
-                        Text("休默")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                    }
-                } else if day.counts.total > 0 {
-                    HStack(spacing: 4) {
-                        if day.counts.pinned > 0 {
-                            sourceMiniChip("定\(day.counts.pinned)", color: ink)
-                        }
-                        if day.counts.lesson > 0 {
-                            sourceMiniChip("新\(day.counts.lesson)", color: accent)
-                        }
-                        if errorTotal > 0 {
-                            sourceMiniChip("错\(errorTotal)", color: coralRed)
-                        }
-                        if day.counts.lookupIntake > 0 {
-                            sourceMiniChip("查\(day.counts.lookupIntake)", color: warmAmber)
-                        }
-                    }
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                } else {
-                    Text(hasDeferred ? "顺延待排" : "无安排")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-            .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(border, lineWidth: isSelected ? 1.8 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .xiaoyaPointerHover()
-    }
-
-    private func sourceMiniChip(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 13, weight: .bold, design: .rounded))
-            .foregroundStyle(color)
-            .monospacedDigit()
-    }
-
-    // MARK: - 3. Right Day Structured Inspector
+    // MARK: - 2. Right Spacious Grouped Inspector
 
     private func dayInspectorColumn(data: PlatformDictationCalendarResponse, day: PlatformDictationCalendarDay?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if let day {
                 dayInspectorHeader(day: day)
                 XiaoyaHairlineDivider()
 
                 ScrollView(.vertical, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        let missedHere = day.lessons.filter(\.isMissed)
-                        if !missedHere.isEmpty {
-                            missedLessonsSection(missedHere)
-                        }
+                    VStack(alignment: .leading, spacing: 20) {
                         if day.isPast {
-                            pastDayInspectorSection(day: day, hasMissed: !missedHere.isEmpty)
+                            pastDayInspectorSection(day: day)
                         } else {
                             plannedDayInspectorSection(day: day)
                         }
                     }
-                    .padding(.trailing, 4)
-                }
-
-                XiaoyaHairlineDivider()
-                HStack(spacing: 8) {
-                    Button {
-                        controller.unlockParentWordManager {
-                            controller.screen = .wordBank
-                        }
-                    } label: {
-                        Label("去词库挑词 / 编辑", systemImage: "slider.horizontal.3")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    Spacer()
+                    .padding(.vertical, 2)
+                    .padding(.trailing, 6)
                 }
             }
         }
-        .padding(14)
+        .padding(18)
         .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
     }
 
     @ViewBuilder
     private func dayInspectorHeader(day: PlatformDictationCalendarDay) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
                     Text(day.day)
-                        .font(.system(size: 17, weight: .bold, design: .monospaced))
+                        .font(.system(size: 19, weight: .bold, design: .monospaced))
                         .foregroundStyle(ink)
                     Text("周\(weekdayHeaders[max(0, min(6, day.weekday - 1))])")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(muted)
-                }
-                HStack(spacing: 6) {
+
                     if day.isToday {
-                        inspectorTag("今日实时清单", tint: accent)
+                        inspectorTag("今日", tint: accent)
                     } else if day.isPast {
                         inspectorTag("历史实绩", tint: muted)
                     } else {
-                        inspectorTag("动态滚动推演", tint: accent)
+                        inspectorTag("排期推演", tint: accent)
                     }
-                    if day.isWeeklyRolloverDay {
+
+                    if day.isWeeklyRolloverDay && !day.isPast {
                         inspectorTag("每周回滚日", tint: coralRed)
                     }
                 }
+
+                // Non-zero breakdown strip (hide 0-count noise)
+                if !day.isPast {
+                    plannedSummaryStrip(counts: day.counts)
+                } else if let act = day.actual {
+                    HStack(spacing: 10) {
+                        Text("共默 \(act.totalCount) 题")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(ink)
+                            .monospacedDigit()
+                        summaryChip(dot: accent, text: "写对 \(act.correctCount)")
+                        if act.wrongCount > 0 {
+                            summaryChip(dot: coralRed, text: "写错 \(act.wrongCount)")
+                        }
+                        if let acc = act.accuracy {
+                            Text("正确率 \(Int((acc * 100).rounded()))%")
+                                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(muted)
+                                .monospacedDigit()
+                        }
+                        if act.sessionCount > 1 {
+                            Text("(\(act.sessionCount) 场)")
+                                .font(.system(size: 13))
+                                .foregroundStyle(muted)
+                        }
+                    }
+                } else {
+                    Text("当天无默写记录")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(muted)
+                }
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
 
             if day.isToday && day.counts.total > 0 {
                 Button {
@@ -570,141 +536,647 @@ struct ChineseDictationCalendarView: View {
                 .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent, compact: true))
             }
         }
-
-        if !day.isPast {
-            let errCount = day.counts.errorReview + day.counts.weeklyRollover
-            Text("共 \(day.counts.total) 题 · 指定 \(day.counts.pinned) · 新课 \(day.counts.lesson) · 错词 \(errCount) · 查字 \(day.counts.lookupIntake)")
-                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(muted)
-                .monospacedDigit()
-        } else if let act = day.actual {
-            Text("共默 \(act.totalCount) 题 · 对 \(act.correctCount) · 错 \(act.wrongCount)（\(act.sessionCount) 场）")
-                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(muted)
-                .monospacedDigit()
-        }
-    }
-
-    private func missedLessonsSection(_ missedHere: [PlatformDictationCalendarLessonRef]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(missedHere) { ls in
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(warmAmber)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("第 \(ls.lessonNo) 课《\(XiaoyaTextSanitizer.clean(ls.title))》尚未默写")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundStyle(ink)
-                        Text("含 \(ls.wordCount) 词 · \(ls.pinyinCount) 注音 · \(ls.polyphoneCount) 多音字")
-                            .font(.system(size: 13))
-                            .foregroundStyle(muted)
-                    }
-                    Spacer()
-                    Button("今日补默") {
-                        controller.startMissedLessonDictation(ls.id)
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
-                }
-                .padding(10)
-                .background(warmAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            }
-        }
     }
 
     @ViewBuilder
-    private func pastDayInspectorSection(day: PlatformDictationCalendarDay, hasMissed: Bool) -> some View {
-        if let act = day.actual, !act.items.isEmpty {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("实绩明细（\(act.items.count) 题）")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+    private func plannedSummaryStrip(counts: PlatformDictationCalendarDayCounts) -> some View {
+        let errCount = counts.errorReview + counts.weeklyRollover
+        if counts.total > 0 {
+            HStack(spacing: 12) {
+                Text("共 \(counts.total) 题")
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
                     .foregroundStyle(ink)
-                ForEach(act.items) { it in
-                    HStack(spacing: 8) {
-                        Image(systemName: it.isWrong ? "xmark.circle.fill" : "checkmark.circle.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(it.isWrong ? coralRed : accent)
-                        Text(XiaoyaTextSanitizer.clean(it.text))
-                            .font(.custom("STKaiti", size: it.isExercise ? 16 : 19).weight(.bold))
-                            .foregroundStyle(ink)
-                            .lineLimit(1)
-                        Spacer()
-                        if let nxt = it.nextReviewDay {
-                            Text("下次 \(shortMD(nxt))")
-                                .font(.system(size: 13, weight: .medium, design: .monospaced))
-                                .foregroundStyle(it.isWrong ? coralRed : muted)
-                        } else {
-                            Text("已掌握")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(accent)
-                        }
-                    }
-                    .padding(.vertical, 3)
+                    .monospacedDigit()
+
+                if counts.pinned > 0 {
+                    summaryChip(dot: ink, text: "指定 \(counts.pinned)")
+                }
+                if counts.lesson > 0 {
+                    summaryChip(dot: accent, text: "新词 \(counts.lesson)")
+                }
+                if errCount > 0 {
+                    summaryChip(dot: coralRed, text: "错词 \(errCount)")
+                }
+                if counts.lookupIntake > 0 {
+                    summaryChip(dot: warmAmber, text: "查字 \(counts.lookupIntake)")
                 }
             }
-        } else if !hasMissed {
-            Text("当天无默写记录")
-                .font(.system(size: 14))
+        } else {
+            Text("当天暂无默写安排")
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(muted)
-                .padding(.vertical, 12)
         }
     }
+
+    private func summaryChip(dot: Color, text: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(dot).frame(width: 6.5, height: 6.5)
+            Text(text)
+                .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                .foregroundStyle(muted)
+                .monospacedDigit()
+        }
+    }
+
+    // MARK: - 2A. Past Day Grouped Results
+
+    @ViewBuilder
+    private func pastDayInspectorSection(day: PlatformDictationCalendarDay) -> some View {
+        if let act = day.actual, !act.items.isEmpty {
+            let wrongItems = act.items.filter(\.isWrong)
+            let correctItems = act.items.filter { !$0.isWrong }
+
+            if !wrongItems.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    groupHeader(
+                        title: "写错待巩固",
+                        count: wrongItems.count,
+                        icon: "xmark.circle.fill",
+                        tint: coralRed,
+                        trailingHint: "已自动进入回滚曲线"
+                    )
+                    VStack(spacing: 0) {
+                        ForEach(Array(wrongItems.enumerated()), id: \.element.id) { idx, item in
+                            HStack(spacing: 10) {
+                                Text(XiaoyaTextSanitizer.clean(item.text))
+                                    .font(.custom("STKaiti", size: item.isExercise ? 16 : 19).weight(.bold))
+                                    .foregroundStyle(ink)
+                                    .lineLimit(item.isExercise ? 2 : 1)
+                                Spacer(minLength: 8)
+                                if let nxt = item.nextReviewDay {
+                                    Text("下次 \(shortMD(nxt))")
+                                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(coralRed)
+                                }
+                            }
+                            .padding(.vertical, 7)
+                            if idx < wrongItems.count - 1 {
+                                XiaoyaHairlineDivider()
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !correctItems.isEmpty {
+                let words = correctItems.filter { !$0.isExercise }
+                let exercises = correctItems.filter(\.isExercise)
+                let allMastered = correctItems.allSatisfy { $0.nextReviewDay == nil }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    groupHeader(
+                        title: "写对掌握",
+                        count: correctItems.count,
+                        icon: "checkmark.circle.fill",
+                        tint: accent,
+                        trailingHint: allMastered ? "全部已掌握" : nil
+                    )
+
+                    if !words.isEmpty {
+                        let cols = [GridItem(.adaptive(minimum: 155, maximum: 220), spacing: 12, alignment: .leading)]
+                        LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                            ForEach(words) { item in
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(XiaoyaTextSanitizer.clean(item.text))
+                                        .font(.custom("STKaiti", size: 19).weight(.bold))
+                                        .foregroundStyle(ink)
+                                        .lineLimit(1)
+                                    if let nxt = item.nextReviewDay {
+                                        Text("复测 \(shortMD(nxt))")
+                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(muted)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    }
+
+                    if !exercises.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(exercises) { item in
+                                HStack(spacing: 8) {
+                                    Text(XiaoyaTextSanitizer.clean(item.text))
+                                        .font(.system(size: 14.5, weight: .medium))
+                                        .foregroundStyle(ink)
+                                    Spacer(minLength: 8)
+                                    if let nxt = item.nextReviewDay {
+                                        Text("复测 \(shortMD(nxt))")
+                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(muted)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            emptyInspectorState(
+                icon: "calendar",
+                title: "当天无默写记录",
+                subtitle: "选择其他日期查看历史实绩或未来排期"
+            )
+        }
+    }
+
+    // MARK: - 2B. Planned Day Grouped Sections (Zero Repetition)
 
     @ViewBuilder
     private func plannedDayInspectorSection(day: PlatformDictationCalendarDay) -> some View {
         if !day.buckets.pinned.isEmpty {
-            bucketSection(title: "家长指定必默", icon: "pin.fill", tint: ink, entries: day.buckets.pinned, targetDay: day.day)
+            pinnedGroupSection(entries: day.buckets.pinned, targetDay: day.day)
         }
+
         if !day.buckets.errorReview.isEmpty {
-            bucketSection(title: "默错回滚", icon: "arrow.counterclockwise.circle.fill", tint: coralRed, entries: day.buckets.errorReview, targetDay: day.day)
+            errorCurveGroupSection(
+                title: "默错回滚",
+                icon: "arrow.counterclockwise.circle.fill",
+                entries: day.buckets.errorReview,
+                targetDay: day.day
+            )
         }
+
         if !day.buckets.weeklyRollover.isEmpty {
-            bucketSection(title: "每周集中回滚", icon: "arrow.triangle.2.circlepath", tint: coralRed, entries: day.buckets.weeklyRollover, targetDay: day.day)
+            errorCurveGroupSection(
+                title: "每周集中回滚",
+                icon: "arrow.triangle.2.circlepath",
+                entries: day.buckets.weeklyRollover,
+                targetDay: day.day
+            )
         }
+
         if !day.buckets.lookupIntake.isEmpty {
-            bucketSection(title: "查字 / 手录词滚入", icon: "character.magnifyingglass", tint: warmAmber, entries: day.buckets.lookupIntake, targetDay: day.day)
+            lookupIntakeGroupSection(entries: day.buckets.lookupIntake, targetDay: day.day)
         }
+
         if !day.buckets.lesson.isEmpty {
-            bucketSection(title: "课本新词", icon: "book.closed.fill", tint: accent, entries: day.buckets.lesson, targetDay: day.day)
+            lessonGroupSection(entries: day.buckets.lesson, lessons: day.lessons, targetDay: day.day)
         }
+
         if !day.deferredErrors.isEmpty || !day.deferredLookups.isEmpty {
             deferredOverflowSection(errors: day.deferredErrors, lookups: day.deferredLookups)
         }
+
         if day.counts.total == 0 {
-            Text("当天暂无排课或到期回滚词")
-                .font(.system(size: 14))
-                .foregroundStyle(muted)
-                .padding(.vertical, 12)
+            emptyInspectorState(
+                icon: day.isWeeklyRolloverDay ? "checkmark.seal" : "calendar.badge.checkmark",
+                title: day.isWeeklyRolloverDay ? "本周暂无待回滚错词" : "当天暂无默写安排",
+                subtitle: "如有新错词或查字生词，系统将自动滚动排入"
+            )
         }
     }
+
+    // MARK: Group 1: Pinned Words
+
+    private func pinnedGroupSection(entries: [PlatformDictationCalendarEntry], targetDay: String) -> some View {
+        let words = entries.filter { !$0.isExercise }
+        let exercises = entries.filter(\.isExercise)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            groupHeader(
+                title: "家长指定必默",
+                count: entries.count,
+                icon: "pin.fill",
+                tint: ink,
+                trailingHint: nil
+            )
+
+            if !words.isEmpty {
+                let cols = [GridItem(.adaptive(minimum: 185, maximum: 260), spacing: 14, alignment: .leading)]
+                LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                    ForEach(words) { entry in
+                        HStack(alignment: .center, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(XiaoyaTextSanitizer.clean(entry.text))
+                                        .font(.custom("STKaiti", size: 19.5).weight(.bold))
+                                        .foregroundStyle(ink)
+                                        .lineLimit(1)
+                                    if !entry.pinyin.isEmpty {
+                                        Text(XiaoyaTextSanitizer.clean(entry.pinyin))
+                                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                                            .foregroundStyle(muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                if let meta = pinnedShortMeta(entry: entry, targetDay: targetDay) {
+                                    Text(meta)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(muted)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            parentActionButton(entry: entry, targetDay: targetDay)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
+            if !exercises.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(exercises.enumerated()), id: \.element.id) { idx, entry in
+                        HStack(spacing: 8) {
+                            Text(XiaoyaTextSanitizer.clean(entry.text))
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 6)
+                            parentActionButton(entry: entry, targetDay: targetDay)
+                        }
+                        .padding(.vertical, 6)
+                        if idx < exercises.count - 1 {
+                            XiaoyaHairlineDivider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Group 2 & 3: Error Review & Weekly Rollover (Structured Single-Line Rows)
+
+    private func errorCurveGroupSection(
+        title: String,
+        icon: String,
+        entries: [PlatformDictationCalendarEntry],
+        targetDay: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            groupHeader(
+                title: title,
+                count: entries.count,
+                icon: icon,
+                tint: coralRed,
+                trailingHint: nil
+            )
+
+            VStack(spacing: 0) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
+                    HStack(alignment: .center, spacing: 10) {
+                        // Word + Pinyin
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(XiaoyaTextSanitizer.clean(entry.text))
+                                .font(
+                                    entry.isExercise
+                                        ? .system(size: 15, weight: .semibold, design: .rounded)
+                                        : .custom("STKaiti", size: 19.5).weight(.bold)
+                                )
+                                .foregroundStyle(ink)
+                                .lineLimit(entry.isExercise ? 2 : 1)
+                            if !entry.pinyin.isEmpty && !entry.isExercise {
+                                Text(XiaoyaTextSanitizer.clean(entry.pinyin))
+                                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                                    .foregroundStyle(muted)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+
+                        // Structured stage + overdue metadata
+                        HStack(spacing: 8) {
+                            Text(errorStageLabel(entry))
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundStyle(muted)
+                                .monospacedDigit()
+
+                            if entry.overdueDays > 0 {
+                                Text("逾期\(entry.overdueDays)天")
+                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(coralRed)
+                                    .monospacedDigit()
+                            }
+
+                            Text(shortNextOutcome(entry))
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(entry.nextIfCorrectDay == nil ? accent : muted)
+                                .frame(minWidth: 68, alignment: .trailing)
+
+                            parentActionButton(entry: entry, targetDay: targetDay)
+                        }
+                    }
+                    .padding(.vertical, 7)
+
+                    if idx < entries.count - 1 {
+                        XiaoyaHairlineDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Group 4: Lookup / Manual Intake (Compact Multi-Column Grid)
+
+    private func lookupIntakeGroupSection(entries: [PlatformDictationCalendarEntry], targetDay: String) -> some View {
+        let cols = [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 14, alignment: .leading)]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            groupHeader(
+                title: "查字 / 手录",
+                count: entries.count,
+                icon: "character.magnifyingglass",
+                tint: warmAmber,
+                trailingHint: "首测写对即掌握"
+            )
+
+            LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                ForEach(entries) { entry in
+                    HStack(alignment: .center, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(XiaoyaTextSanitizer.clean(entry.text))
+                                .font(.custom("STKaiti", size: 19.5).weight(.bold))
+                                .foregroundStyle(ink)
+                                .lineLimit(1)
+                            if !entry.pinyin.isEmpty {
+                                Text(XiaoyaTextSanitizer.clean(entry.pinyin))
+                                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                                    .foregroundStyle(muted)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
+                        Text(shortLookupSourceLabel(entry))
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(warmAmber)
+                            .lineLimit(1)
+
+                        parentActionButton(entry: entry, targetDay: targetDay)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    // MARK: Group 5: Textbook Lessons (Grouped by Lesson -> Clean Word Grid + Exercises)
+
+    private struct LessonSubgroup: Identifiable {
+        let id: String
+        let title: String
+        let words: [PlatformDictationCalendarEntry]
+        let exercises: [PlatformDictationCalendarEntry]
+        var totalCount: Int { words.count + exercises.count }
+    }
+
+    private func lessonGroupSection(
+        entries: [PlatformDictationCalendarEntry],
+        lessons: [PlatformDictationCalendarLessonRef],
+        targetDay: String
+    ) -> some View {
+        let subgroups = buildLessonSubgroups(entries: entries, lessons: lessons)
+        let allFirstTryMaster = entries.allSatisfy { $0.nextIfCorrectDay == nil }
+
+        return VStack(alignment: .leading, spacing: 12) {
+            groupHeader(
+                title: "课本新词",
+                count: entries.count,
+                icon: "book.closed.fill",
+                tint: accent,
+                trailingHint: allFirstTryMaster ? "首测写对即掌握" : nil
+            )
+
+            ForEach(Array(subgroups.enumerated()), id: \.element.id) { idx, group in
+                VStack(alignment: .leading, spacing: 10) {
+                    if !group.title.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(group.title)
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(ink)
+                            if subgroups.count > 1 {
+                                Text("· \(group.totalCount) 题")
+                                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                                    .foregroundStyle(muted)
+                            }
+                        }
+                    }
+
+                    if !group.words.isEmpty {
+                        let cols = [GridItem(.adaptive(minimum: 175, maximum: 240), spacing: 14, alignment: .leading)]
+                        LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
+                            ForEach(group.words) { entry in
+                                HStack(alignment: .center, spacing: 6) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(XiaoyaTextSanitizer.clean(entry.text))
+                                            .font(.custom("STKaiti", size: 19.5).weight(.bold))
+                                            .foregroundStyle(ink)
+                                            .lineLimit(1)
+                                        if !entry.pinyin.isEmpty {
+                                            Text(XiaoyaTextSanitizer.clean(entry.pinyin))
+                                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                                .foregroundStyle(muted)
+                                                .lineLimit(1)
+                                        }
+                                        if entry.isSupplement {
+                                            Text("补")
+                                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                                .foregroundStyle(accent)
+                                        }
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    if let nxt = entry.nextIfCorrectDay {
+                                        Text("对→\(shortMD(nxt))")
+                                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(muted)
+                                    }
+
+                                    parentActionButton(entry: entry, targetDay: targetDay)
+                                }
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    }
+
+                    if !group.exercises.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(group.exercises.enumerated()), id: \.element.id) { exIdx, entry in
+                                HStack(alignment: .center, spacing: 8) {
+                                    if let kind = exerciseKindBadge(entry.reason) {
+                                        Text(kind)
+                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                            .foregroundStyle(accent)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 1)
+                                            .background(accent.opacity(0.09), in: Capsule())
+                                    }
+                                    Text(XiaoyaTextSanitizer.clean(entry.text))
+                                        .font(.system(size: 14.5, weight: .medium))
+                                        .foregroundStyle(ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 6)
+                                    parentActionButton(entry: entry, targetDay: targetDay)
+                                }
+                                .padding(.vertical, 6)
+                                if exIdx < group.exercises.count - 1 {
+                                    XiaoyaHairlineDivider()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if idx < subgroups.count - 1 {
+                    XiaoyaHairlineDivider()
+                }
+            }
+        }
+    }
+
+    private func buildLessonSubgroups(
+        entries: [PlatformDictationCalendarEntry],
+        lessons: [PlatformDictationCalendarLessonRef]
+    ) -> [LessonSubgroup] {
+        let lessonById = Dictionary(uniqueKeysWithValues: lessons.map { ($0.id, $0) })
+        var orderedKeys: [String] = []
+        var grouped: [String: [PlatformDictationCalendarEntry]] = [:]
+
+        for entry in entries {
+            let key: String
+            if let lid = entry.lessonId, !lid.isEmpty {
+                key = lid
+            } else if !entry.lessonTag.isEmpty {
+                key = "tag:\(entry.lessonTag)"
+            } else {
+                key = "other"
+            }
+            if grouped[key] == nil {
+                orderedKeys.append(key)
+            }
+            grouped[key, default: []].append(entry)
+        }
+
+        return orderedKeys.map { key in
+            let list = grouped[key] ?? []
+            let title: String
+            if let ref = lessonById[key] {
+                let cleanTitle = XiaoyaTextSanitizer.clean(ref.title)
+                title = cleanTitle.isEmpty ? "第 \(ref.lessonNo) 课" : "第 \(ref.lessonNo) 课《\(cleanTitle)》"
+            } else if key.hasPrefix("tag:") {
+                title = XiaoyaTextSanitizer.clean(String(key.dropFirst(4)))
+            } else if let firstReason = list.first?.reason {
+                let raw = firstReason.components(separatedBy: " · ").first ?? ""
+                title = XiaoyaTextSanitizer.clean(raw)
+            } else {
+                title = ""
+            }
+            return LessonSubgroup(
+                id: key,
+                title: title,
+                words: list.filter { !$0.isExercise },
+                exercises: list.filter(\.isExercise)
+            )
+        }
+    }
+
+    // MARK: Group 6: Deferred Overflow
 
     private func deferredOverflowSection(
         errors: [PlatformDictationCalendarEntry],
         lookups: [PlatformDictationCalendarEntry]
     ) -> some View {
-        let errNames = errors.prefix(12).map { XiaoyaTextSanitizer.clean($0.text) }.joined(separator: "、")
-        let lkpNames = lookups.prefix(12).map { XiaoyaTextSanitizer.clean($0.text) }.joined(separator: "、")
-        return VStack(alignment: .leading, spacing: 6) {
-            XiaoyaHairlineDivider()
-            HStack(spacing: 6) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(muted)
-                Text("超出当日配额 · 自动顺延至次日（\(errors.count + lookups.count) 词）")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(muted)
-            }
+        let errNames = errors.prefix(15).map { XiaoyaTextSanitizer.clean($0.text) }.joined(separator: "、")
+        let lkpNames = lookups.prefix(15).map { XiaoyaTextSanitizer.clean($0.text) }.joined(separator: "、")
+
+        return VStack(alignment: .leading, spacing: 8) {
+            groupHeader(
+                title: "超出当日配额 · 顺延次日",
+                count: errors.count + lookups.count,
+                icon: "clock.arrow.circlepath",
+                tint: muted,
+                trailingHint: nil
+            )
             if !errors.isEmpty {
-                Text("错词顺延（\(errors.count)）：\(errNames)\(errors.count > 12 ? "…" : "")")
-                    .font(.system(size: 13))
-                    .foregroundStyle(coralRed.opacity(0.85))
+                Text("错词（\(errors.count)）：\(errNames)\(errors.count > 15 ? "…" : "")")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(coralRed.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !lookups.isEmpty {
-                Text("查字顺延（\(lookups.count)）：\(lkpNames)\(lookups.count > 12 ? "…" : "")")
-                    .font(.system(size: 13))
+                Text("查字（\(lookups.count)）：\(lkpNames)\(lookups.count > 15 ? "…" : "")")
+                    .font(.system(size: 13.5))
                     .foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Shared Subcomponents
+
+    private func groupHeader(
+        title: String,
+        count: Int,
+        icon: String,
+        tint: Color,
+        trailingHint: String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                Text("\(count)")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1)
+                    .background(tint.opacity(0.10), in: Capsule())
+
+                Spacer(minLength: 8)
+
+                if let hint = trailingHint, !hint.isEmpty {
+                    Text(hint)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(muted)
+                }
+            }
+            XiaoyaHairlineDivider()
+        }
+    }
+
+    @ViewBuilder
+    private func parentActionButton(entry: PlatformDictationCalendarEntry, targetDay: String) -> some View {
+        if controller.isParentWordManagerUnlocked, let wid = entry.wordId {
+            if entry.bucket == "pinned" {
+                Button {
+                    Task {
+                        _ = await controller.parentUpdateWord(
+                            wordId: wid,
+                            patch: PlatformChineseStudyWordPatchRequest(action: "unpin_today"),
+                            successMessage: "已将「\(XiaoyaTextSanitizer.clean(entry.text))」移出必默"
+                        )
+                    }
+                } label: {
+                    Image(systemName: "pin.slash")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .buttonStyle(XiaoyaIconButtonStyle(size: 24, tint: muted, circular: true))
+                .help("移出今日必默")
+            } else if targetDay == controller.snapshot.day.rawValue {
+                Button {
+                    Task {
+                        _ = await controller.parentUpdateWord(
+                            wordId: wid,
+                            patch: PlatformChineseStudyWordPatchRequest(action: "postpone", day: targetDay),
+                            successMessage: "已将「\(XiaoyaTextSanitizer.clean(entry.text))」推迟到明天"
+                        )
+                    }
+                } label: {
+                    Image(systemName: "arrow.forward.circle")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .buttonStyle(XiaoyaIconButtonStyle(size: 24, tint: muted, circular: true))
+                .help("推迟到明天")
             }
         }
     }
@@ -718,91 +1190,73 @@ struct ChineseDictationCalendarView: View {
             .background(tint.opacity(0.10), in: Capsule())
     }
 
-    private func bucketSection(
-        title: String,
-        icon: String,
-        tint: Color,
-        entries: [PlatformDictationCalendarEntry],
-        targetDay: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundStyle(tint)
-                Text("\(title)（\(entries.count)）")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(tint)
-            }
-
-            ForEach(entries) { entry in
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(XiaoyaTextSanitizer.clean(entry.text))
-                                .font(.custom("STKaiti", size: entry.isExercise ? 16 : 20).weight(.bold))
-                                .foregroundStyle(ink)
-                                .lineLimit(1)
-                            if !entry.pinyin.isEmpty && !entry.isExercise {
-                                Text(XiaoyaTextSanitizer.clean(entry.pinyin))
-                                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                                    .foregroundStyle(muted)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Text(entry.reason)
-                            .font(.system(size: 13))
-                            .foregroundStyle(muted)
-                            .lineLimit(1)
-                        if !entry.nextIfCorrectLabel.isEmpty {
-                            Text(entry.nextIfCorrectLabel)
-                                .font(.system(size: 13))
-                                .foregroundStyle(tint.opacity(0.85))
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if controller.isParentWordManagerUnlocked, let wid = entry.wordId {
-                        if entry.bucket == "pinned" {
-                            Button {
-                                Task {
-                                    _ = await controller.parentUpdateWord(
-                                        wordId: wid,
-                                        patch: PlatformChineseStudyWordPatchRequest(action: "unpin_today"),
-                                        successMessage: "已将「\(XiaoyaTextSanitizer.clean(entry.text))」移出必默"
-                                    )
-                                }
-                            } label: {
-                                Image(systemName: "pin.slash")
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                            .buttonStyle(XiaoyaIconButtonStyle(size: 24, tint: muted, circular: true))
-                            .help("移出今日必默")
-                        } else if targetDay == controller.snapshot.day.rawValue {
-                            Button {
-                                Task {
-                                    _ = await controller.parentUpdateWord(
-                                        wordId: wid,
-                                        patch: PlatformChineseStudyWordPatchRequest(action: "postpone", day: targetDay),
-                                        successMessage: "已将「\(XiaoyaTextSanitizer.clean(entry.text))」推迟到明天"
-                                    )
-                                }
-                            } label: {
-                                Image(systemName: "arrow.forward.circle")
-                                    .font(.system(size: 13, weight: .semibold))
-                            }
-                            .buttonStyle(XiaoyaIconButtonStyle(size: 24, tint: muted, circular: true))
-                            .help("推迟到明天")
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-                XiaoyaHairlineDivider()
-            }
+    private func emptyInspectorState(icon: String, title: String, subtitle: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(muted.opacity(0.65))
+            Text(title)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(ink)
+            Text(subtitle)
+                .font(.system(size: 13))
+                .foregroundStyle(muted)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 56)
     }
 
-    // MARK: - Helpers
+    // MARK: - Formatting Helpers
+
+    private func pinnedShortMeta(entry: PlatformDictationCalendarEntry, targetDay: String) -> String? {
+        var parts: [String] = []
+        if let pd = entry.pinnedDay, pd < targetDay {
+            parts.append("原定 \(shortMD(pd))")
+        }
+        if entry.wrongCount > 0 {
+            parts.append("错 \(entry.wrongCount) 次")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func errorStageLabel(_ entry: PlatformDictationCalendarEntry) -> String {
+        let total = max(1, entry.totalStages)
+        let round = min(entry.srsStage + 1, total)
+        if entry.wrongCount > 0 {
+            return "错\(entry.wrongCount)次 · \(round)/\(total)轮"
+        }
+        return "巩固 · \(round)/\(total)轮"
+    }
+
+    private func shortNextOutcome(_ entry: PlatformDictationCalendarEntry) -> String {
+        if let nxt = entry.nextIfCorrectDay {
+            return "对→\(shortMD(nxt))"
+        }
+        if entry.status == "mastered" {
+            return "已掌握"
+        }
+        return "写对毕业"
+    }
+
+    private func shortLookupSourceLabel(_ entry: PlatformDictationCalendarEntry) -> String {
+        let srcs = Set(entry.sources)
+        if srcs.contains("homework_pinyin") {
+            return "手录"
+        }
+        if srcs.contains("reading_book") {
+            return "伴读"
+        }
+        if let core = entry.coreChar, !core.isEmpty {
+            return "问「\(XiaoyaTextSanitizer.clean(core))」"
+        }
+        return "问生字"
+    }
+
+    private func exerciseKindBadge(_ reason: String) -> String? {
+        if reason.contains("重点注音") { return "注音" }
+        if reason.contains("多音字") { return "多音字" }
+        return nil
+    }
 
     private func shiftCalendar(days delta: Int) {
         let base = controller.calendarStartDay
@@ -820,10 +1274,10 @@ struct ChineseDictationCalendarView: View {
 
     private func dayCellDateLabel(_ iso: String) -> String {
         guard iso.count >= 10 else { return iso }
-        let dayPart = String(iso.suffix(2))
-        if dayPart == "01" {
-            return String(iso.dropFirst(5))
+        let parts = iso.split(separator: "-")
+        if parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) {
+            return day == 1 ? "\(month)/1" : "\(day)"
         }
-        return String(Int(dayPart) ?? 1)
+        return String(iso.suffix(2))
     }
 }
