@@ -3181,9 +3181,9 @@ struct NativePaperReadingStageView: View {
                     .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
                     .foregroundStyle(XiaoyaPalette.ink)
                 if isFree {
-                    Text("自由翻读的页数已经记录好啦。")
-                        .font(XiaoyaType.system(XiaoyaType.subhead))
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Text("自由翻读的页数已经记录好啦，并已记入书鲸卡（001）！")
+                        .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))
+                        .foregroundStyle(accent)
                 } else if res.growthReward.energy > 0 {
                     Text("今日伴读奖励已到账：果园 +\(res.growthReward.energy) 能量、+\(res.growthReward.stars) 星星，并已记入书鲸卡（001）！")
                         .font(XiaoyaType.system(XiaoyaType.subhead, weight: .medium))

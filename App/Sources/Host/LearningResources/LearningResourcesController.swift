@@ -1256,6 +1256,7 @@ final class LearningResourcesController: ObservableObject {
             current.activeLog = res.log
             current.lastReviewResult = res
             stage = current
+            await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
             if res.homeworkCompleted {
                 await homework?.refresh()
             }
