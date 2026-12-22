@@ -1485,6 +1485,7 @@ final class EnglishTrainingController: ObservableObject {
                 maxStreak: self.maxStreak
             ) {
                 self.lastReward = res.reward
+                await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
             }
             await self.study.refreshAll()
         }

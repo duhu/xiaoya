@@ -1001,6 +1001,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             dictationPhase = .completed
             clearDictationPhotoGrading()
+            await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
             await refreshAll()
         } catch {
             showBanner("提交失败：\(error.localizedDescription)")
