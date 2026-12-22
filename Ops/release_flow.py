@@ -1007,6 +1007,7 @@ def retention_policy(cfg: dict[str, Any]) -> dict[str, int]:
         "keepLocalBundles": max(1, int(raw.get("keepLocalBundles", 3))),
         "keepRemoteReleases": max(1, int(raw.get("keepRemoteReleases", 3))),
         "keepRemoteBackups": max(3, int(raw.get("keepRemoteBackups", 7))),
+        "keepRemoteDailyBackups": max(1, int(raw.get("keepRemoteDailyBackups", 7))),
         "keepRemoteOtaPackages": max(1, int(raw.get("keepRemoteOtaPackages", 2))),
     }
 
@@ -1145,21 +1146,23 @@ def prune_remote_target(
         f"PYTHON_BIN={shlex.quote(python_bin)}",
         f"KEEP_RELEASES={policy['keepRemoteReleases']}",
         f"KEEP_BACKUPS={policy['keepRemoteBackups']}",
+        f"KEEP_DAILY_BACKUPS={policy['keepRemoteDailyBackups']}",
         f"KEEP_OTA={policy['keepRemoteOtaPackages']}",
         f"DRY_RUN={'1' if dry_run else '0'}",
         "",
     ])
     remote_body = r"""
-"$PYTHON_BIN" - "$PLATFORM_ROOT" "$DATA_DIR" "$KEEP_RELEASES" "$KEEP_BACKUPS" "$KEEP_OTA" "$DRY_RUN" <<'PY'
-import json, os, plistlib, shutil, sys
+"$PYTHON_BIN" - "$PLATFORM_ROOT" "$DATA_DIR" "$KEEP_RELEASES" "$KEEP_BACKUPS" "$KEEP_DAILY_BACKUPS" "$KEEP_OTA" "$DRY_RUN" <<'PY'
+import json, os, plistlib, re, shutil, sys
 from pathlib import Path
 
 platform_root = Path(sys.argv[1])
 data_dir = Path(sys.argv[2])
 keep_releases = int(sys.argv[3])
 keep_backups = int(sys.argv[4])
-keep_ota = int(sys.argv[5])
-dry_run = sys.argv[6] == "1"
+keep_daily_backups = int(sys.argv[5])
+keep_ota = int(sys.argv[6])
+dry_run = sys.argv[7] == "1"
 
 def size_bytes(p: Path) -> int:
     if not p.exists():
@@ -1229,17 +1232,53 @@ if releases_dir.is_dir():
         removed.append((f"releases/{entry.name}", sz))
 
 # 3. Prune <platformRoot>/backups/*.sqlite3 and legacy *.tar.gz
+# Daily scheduled backups (platform-YYYY-MM-DD.sqlite3 / platform-YYYYMMDD.sqlite3)
+# are retained in their own bucket so frequent promotions never evict them.
+DAILY_BACKUP_RE = re.compile(r"^platform-(\d{4}-\d{2}-\d{2}|\d{8})\.sqlite3$")
 backups_dir = platform_root / "backups"
 if backups_dir.is_dir():
-    backups = sorted(
-        (p for p in backups_dir.iterdir() if p.is_file() and p.name.endswith((".sqlite3", ".tar.gz"))),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    for old_b in backups[keep_backups:]:
+    daily_backups: list[tuple[str, float, Path]] = []
+    release_backups: list[tuple[float, Path]] = []
+    for p in backups_dir.iterdir():
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        m = DAILY_BACKUP_RE.fullmatch(p.name)
+        if m:
+            date_key = m.group(1).replace("-", "")
+            daily_backups.append((date_key, p.stat().st_mtime, p))
+        elif p.name.endswith((".sqlite3", ".tar.gz")):
+            release_backups.append((p.stat().st_mtime, p))
+
+    daily_backups.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    release_backups.sort(key=lambda item: item[0], reverse=True)
+
+    removed_backup_paths: set[Path] = set()
+    to_remove = [p for _, _, p in daily_backups[keep_daily_backups:]] + [p for _, p in release_backups[keep_backups:]]
+    for old_b in to_remove:
         sz = size_bytes(old_b)
         remove_entry(old_b)
         removed.append((f"backups/{old_b.name}", sz))
+        removed_backup_paths.add(old_b)
+        if old_b.name.endswith(".sqlite3"):
+            for suffix in ("-wal", "-shm"):
+                sidecar = old_b.with_name(old_b.name + suffix)
+                if sidecar.is_file() and sidecar not in removed_backup_paths:
+                    s_sz = size_bytes(sidecar)
+                    remove_entry(sidecar)
+                    removed.append((f"backups/{sidecar.name}", s_sz))
+                    removed_backup_paths.add(sidecar)
+
+    # Also clean up orphaned .sqlite3-wal / .sqlite3-shm sidecars whose base .sqlite3 is gone
+    for p in sorted(backups_dir.iterdir(), key=lambda x: x.name):
+        if not p.is_file() or p.name.startswith(".") or p in removed_backup_paths:
+            continue
+        if p.name.endswith((".sqlite3-wal", ".sqlite3-shm")):
+            base = p.with_name(p.name[:-4])
+            if not base.exists() or base in removed_backup_paths:
+                s_sz = size_bytes(p)
+                remove_entry(p)
+                removed.append((f"backups/{p.name}", s_sz))
+                removed_backup_paths.add(p)
 
 # 4. Prune <dataDir>/launcher-releases/<family>/*
 ota_root = data_dir / "launcher-releases"

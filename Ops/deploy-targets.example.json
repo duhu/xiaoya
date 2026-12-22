@@ -11,6 +11,7 @@
     "keepLocalBundles": 3,
     "keepRemoteReleases": 3,
     "keepRemoteBackups": 7,
+    "keepRemoteDailyBackups": 7,
     "keepRemoteOtaPackages": 2
   },
   "artifactStore": {
