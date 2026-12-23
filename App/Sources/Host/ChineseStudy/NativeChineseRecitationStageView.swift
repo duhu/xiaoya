@@ -1208,6 +1208,9 @@ struct NativeChineseRecitationStageView: View {
                     tint: hasMiss ? warmAmber : brandGreen,
                     textColor: hasMiss ? warmAmber : buttonContrast.onPaper
                 )
+                if let fert = summary?.fertilizer, fert > 0 {
+                    compactBadge("肥料 +\(fert) 袋", tint: brandGreen, textColor: buttonContrast.onPaper)
+                }
                 if let msg = summary?.rewardMessage, !msg.isEmpty {
                     compactBadge(XiaoyaTextSanitizer.clean(msg), tint: brandGreen, textColor: buttonContrast.onPaper)
                 }

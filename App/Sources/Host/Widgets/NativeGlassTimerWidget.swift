@@ -31,16 +31,12 @@ struct NativeGlassTimerWidget: View {
     @State private var customTagDraft: String = ""
     @State private var selectedSegmentId: UUID? = nil
     @State private var hoveredSegmentId: UUID? = nil
-    @State private var selectedRestMinutes: Int = FocusRestAlarmRules.defaultMinutes
-    @State private var isEditingCustomRest: Bool = false
-    @State private var customRestInput: String = ""
     @State private var showGoalPopover = false
     @State private var showCompanionPopover = false
     @State private var isEditingCustomMinutes = false
     @State private var isSetupDigitsHovered = false
     @State private var didSeedInitialPreferences = false
     @FocusState private var isCustomMinutesFocused: Bool
-    @FocusState private var isCustomRestFocused: Bool
 
     private let durationPresets = [10, 15, 20, 30, 45]
     private let goalPresets = ["专注学习", "语文", "数学", "英语", "阅读", "作业", "练琴", "科学"]
@@ -84,7 +80,6 @@ struct NativeGlassTimerWidget: View {
             ? focusService.restMinutes
             : (focusService.screen == .setup ? clamped : focusService.focusMinutes)
         _customMinutesInput = State(initialValue: String(seedMinutes))
-        _selectedRestMinutes = State(initialValue: focusService.restMinutes)
     }
 
     private var timerMode: FocusTimerMode { focusService.timerMode }
@@ -187,14 +182,6 @@ struct NativeGlassTimerWidget: View {
         .onChange(of: focusService.screen) { _, nextScreen in
             if nextScreen == .review {
                 selectedSegmentId = nil
-                selectedRestMinutes = focusService.restMinutes
-                if FocusRestAlarmRules.presetMinutes.contains(selectedRestMinutes) {
-                    isEditingCustomRest = false
-                    customRestInput = ""
-                } else {
-                    isEditingCustomRest = true
-                    customRestInput = String(selectedRestMinutes)
-                }
             }
         }
         .onChange(of: externalFocusRequest) { _, req in
@@ -929,39 +916,7 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
-    // MARK: - 3. In-Place Unified Completion, Review, Rest & Voice Screen
-
-    private var parsedCustomRestMinutes: Int? {
-        FocusRestAlarmRules.parseCustomMinutes(customRestInput)
-    }
-
-    private var effectiveRestMinutes: Int {
-        if isEditingCustomRest {
-            return parsedCustomRestMinutes ?? selectedRestMinutes
-        }
-        return selectedRestMinutes
-    }
-
-    private var isCustomRestInvalid: Bool {
-        isEditingCustomRest && parsedCustomRestMinutes == nil
-    }
-
-    private var reviewVoiceCaption: String {
-        switch dabingVoice.followUpState {
-        case .awaitingSpeechEnd:
-            return "大饼说完会自动听你回答 10 秒，也可以直接点击下方按钮"
-        case let .listening(_, speechDetected):
-            return speechDetected
-                ? "听到你说话啦，说完停一下会自动执行…"
-                : "可直接说「休息 5 分钟」「再来一轮」或「不学了」"
-        case .recognizing:
-            return "正在理解你的回答…"
-        case let .feedback(msg):
-            return msg
-        case .idle:
-            return "定好休息闹钟后，时间到了会有清脆铃声和大饼叫你回来"
-        }
-    }
+    // MARK: - 3. In-Place Completion & Review Screen
 
     private var resolvedMarkHomeworkCompleted: ((String) -> Void)? {
         onMarkHomeworkCompleted ?? focusService.onMarkHomeworkCompleted
@@ -1029,10 +984,9 @@ struct NativeGlassTimerWidget: View {
                         }
                     }
 
-                    // Zone 2: Compact Rest Duration & Voice Card
-                    reviewRestDecisionPanel(compact: isCompact)
+                    Spacer(minLength: 4)
 
-                    // Zone 3: Unified Single-Row Action Bar (去休息 X 分钟 / 继续专注 / 结束了)
+                    // Zone 2: Clean Action Bar (继续专注 / 结束了)
                     reviewUnifiedActionRow(compact: isCompact)
                 }
                 .padding(.horizontal, isCompact ? 14 : 20)
@@ -1276,172 +1230,27 @@ struct NativeGlassTimerWidget: View {
         }
     }
 
-    private func reviewRestDecisionPanel(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 7 : 8.5) {
-            // Panel Header: Rest question + Dabing 10s voice reply pill
-            HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(accent)
-                    Text("要不要休息几分钟再回来？")
-                        .font(.system(size: compact ? 15 : 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(FocusClockPalette.ink)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                FocusHandsFreeVoicePill(
-                    dabingVoice: dabingVoice,
-                    accent: accent,
-                    context: .postFocusRestPrompt
-                )
-            }
-
-            Text(reviewVoiceCaption)
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(FocusClockPalette.muted)
-                .lineLimit(1)
-
-            // Duration Selection Row (with tactile hover/press feedback)
-            HStack(spacing: 6) {
-                ForEach(FocusRestAlarmRules.presetMinutes, id: \.self) { mins in
-                    let isSelected = !isEditingCustomRest && selectedRestMinutes == mins
-                    Button {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            isEditingCustomRest = false
-                            isCustomRestFocused = false
-                            selectedRestMinutes = mins
-                        }
-                    } label: {
-                        Text("\(mins) 分")
-                            .font(.system(size: 15, weight: isSelected ? .bold : .medium, design: .rounded))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6.5)
-                    }
-                    .buttonStyle(FocusRestDurationChipStyle(selected: isSelected, accent: accent))
-                }
-
-                if isEditingCustomRest {
-                    inlineCustomRestField
-                } else {
-                    Button {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            isEditingCustomRest = true
-                            customRestInput = String(selectedRestMinutes)
-                        }
-                        DispatchQueue.main.async {
-                            isCustomRestFocused = true
-                        }
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 13.5, weight: .semibold))
-                            Text("自定义")
-                                .font(.system(size: 14, weight: .medium, design: .rounded))
-                                .lineLimit(1)
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6.5)
-                    }
-                    .buttonStyle(FocusRestDurationChipStyle(selected: false, accent: accent))
-                }
-            }
-        }
-        .padding(.horizontal, compact ? 11 : 14)
-        .padding(.vertical, compact ? 9 : 11)
-        .background(Color.white.opacity(0.58), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(FocusClockPalette.ink.opacity(0.08), lineWidth: 0.85)
-        )
-        .shadow(color: Color.black.opacity(0.025), radius: 5, y: 1.5)
-    }
-
-    private var inlineCustomRestField: some View {
-        HStack(spacing: 4) {
-            TextField("5", text: $customRestInput)
-                .textFieldStyle(.plain)
-                .focused($isCustomRestFocused)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .multilineTextAlignment(.center)
-                .foregroundStyle(isCustomRestInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.ink)
-                .frame(width: 40)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(
-                            isCustomRestInvalid ? FocusClockPalette.inputInvalid : accent.opacity(0.50),
-                            lineWidth: 1.15
-                        )
-                )
-                .onChange(of: customRestInput) { _, newValue in
-                    let digitsOnly = String(newValue.filter(\.isNumber).prefix(2))
-                    if digitsOnly != newValue {
-                        customRestInput = digitsOnly
-                        return
-                    }
-                    if let parsed = FocusRestAlarmRules.parseCustomMinutes(digitsOnly) {
-                        selectedRestMinutes = parsed
-                    }
-                }
-                .onSubmit {
-                    if !isCustomRestInvalid {
-                        focusService.startRest(minutes: effectiveRestMinutes, persistPreference: true)
-                    }
-                }
-
-            Text("分")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isCustomRestInvalid ? FocusClockPalette.inputInvalid : FocusClockPalette.muted)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
     private func reviewUnifiedActionRow(compact: Bool) -> some View {
         HStack(spacing: 8) {
             Button {
-                guard !isCustomRestInvalid else { return }
-                focusService.startRest(minutes: effectiveRestMinutes, persistPreference: true)
-            } label: {
-                HStack(spacing: 5.5) {
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("去休息 \(effectiveRestMinutes) 分钟")
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: accent, compact: compact))
-            .disabled(isCustomRestInvalid)
-
-            Button {
                 continueFocusFromReview()
             } label: {
-                HStack(spacing: 4.5) {
+                HStack(spacing: 5.5) {
                     Image(systemName: "moon.stars.fill")
                         .font(.system(size: 13.5, weight: .semibold))
                     Text("继续专注")
                         .lineLimit(1)
                 }
-                .padding(.horizontal, compact ? 2 : 6)
+                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(FocusLiquidGlassSecondaryStyle(accent: accent, compact: compact))
-            .fixedSize(horizontal: true, vertical: false)
+            .buttonStyle(FocusLiquidGlassPrimaryCTAStyle(tint: accent, compact: compact))
 
             Button {
                 focusService.dismissRestPrompt()
             } label: {
                 Text("结束了")
                     .lineLimit(1)
-                    .padding(.horizontal, compact ? 2 : 6)
+                    .padding(.horizontal, compact ? 4 : 8)
             }
             .buttonStyle(FocusLiquidGlassSecondaryStyle(accent: accent, compact: compact))
             .fixedSize(horizontal: true, vertical: false)

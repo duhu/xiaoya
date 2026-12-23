@@ -463,13 +463,57 @@ public struct EnglishSessionReward: Codable, Equatable, Sendable {
     public let cappedToday: Bool
     public let stars: Int
     public let energy: Int
+    public let fertilizer: Int
     public let minutes: Int
     public let fixedWrongCount: Int
     public let comboBonusStars: Int?
     public let cardUpdates: [EnglishCardRewardUpdate]
 
+    public init(
+        qualified: Bool,
+        duplicate: Bool,
+        cappedToday: Bool,
+        stars: Int,
+        energy: Int,
+        fertilizer: Int = 0,
+        minutes: Int,
+        fixedWrongCount: Int,
+        comboBonusStars: Int? = nil,
+        cardUpdates: [EnglishCardRewardUpdate]
+    ) {
+        self.qualified = qualified
+        self.duplicate = duplicate
+        self.cappedToday = cappedToday
+        self.stars = stars
+        self.energy = energy
+        self.fertilizer = fertilizer
+        self.minutes = minutes
+        self.fixedWrongCount = fixedWrongCount
+        self.comboBonusStars = comboBonusStars
+        self.cardUpdates = cardUpdates
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case qualified, duplicate, cappedToday, stars, energy, fertilizer, minutes
+        case fixedWrongCount, comboBonusStars, cardUpdates
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        qualified = try c.decode(Bool.self, forKey: .qualified)
+        duplicate = try c.decode(Bool.self, forKey: .duplicate)
+        cappedToday = try c.decode(Bool.self, forKey: .cappedToday)
+        stars = try c.decode(Int.self, forKey: .stars)
+        energy = try c.decode(Int.self, forKey: .energy)
+        fertilizer = try c.decodeIfPresent(Int.self, forKey: .fertilizer) ?? 0
+        minutes = try c.decode(Int.self, forKey: .minutes)
+        fixedWrongCount = try c.decode(Int.self, forKey: .fixedWrongCount)
+        comboBonusStars = try c.decodeIfPresent(Int.self, forKey: .comboBonusStars)
+        cardUpdates = try c.decodeIfPresent([EnglishCardRewardUpdate].self, forKey: .cardUpdates) ?? []
+    }
+
     public var hasVisibleReward: Bool {
-        stars > 0 || energy > 0 || !cardUpdates.isEmpty || cappedToday
+        stars > 0 || energy > 0 || fertilizer > 0 || !cardUpdates.isEmpty || cappedToday
     }
 }
 

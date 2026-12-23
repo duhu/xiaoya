@@ -105,9 +105,11 @@ struct OSKernelLogicTests {
         #expect(FocusRestAlarmRules.parseCustomMinutes("61") == nil)
         #expect(FocusRestAlarmRules.parseCustomMinutes("abc") == nil)
 
-        #expect(!FocusRestAlarmRules.shouldPromptRest(focusTotalMs: 9_999))
-        #expect(FocusRestAlarmRules.shouldPromptRest(focusTotalMs: 10_000))
-        #expect(FocusRestAlarmRules.shouldPromptRest(focusTotalMs: 25 * 60_000))
+        #expect(!FocusRestAlarmRules.shouldSpeakRestReminder(focusTotalMs: 9_999))
+        #expect(!FocusRestAlarmRules.shouldSpeakRestReminder(focusTotalMs: 25 * 60_000))
+        #expect(!FocusRestAlarmRules.shouldSpeakRestReminder(focusTotalMs: 30 * 60_000 - 1))
+        #expect(FocusRestAlarmRules.shouldSpeakRestReminder(focusTotalMs: 30 * 60_000))
+        #expect(FocusRestAlarmRules.shouldSpeakRestReminder(focusTotalMs: 45 * 60_000))
     }
 
     @Test("FocusRestAlarmRules computes remaining ms, progress fraction, and snooze extension safely")

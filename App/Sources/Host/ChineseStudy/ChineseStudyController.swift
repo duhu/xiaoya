@@ -79,6 +79,7 @@ struct ChineseRecitationResultSummary: Equatable {
     let missedIndices: [Int]
     let missedAnnotationIndices: [Int]
     let rewardMessage: String
+    let fertilizer: Int
 
     var hasAnyMiss: Bool {
         missedTitle || missedAuthor || !missedIndices.isEmpty || !missedAnnotationIndices.isEmpty
@@ -4650,7 +4651,8 @@ final class ChineseStudyController: ObservableObject {
                     missedAuthor: missedAuthor,
                     missedIndices: res.missedIndices,
                     missedAnnotationIndices: missedAnnotationIndices,
-                    rewardMessage: msg
+                    rewardMessage: msg,
+                    fertilizer: res.reward?.fertilizer ?? 0
                 )
                 recitationPhase = .done
                 showBanner(msg)
@@ -4718,7 +4720,8 @@ final class ChineseStudyController: ObservableObject {
             missedAuthor: missedAuthor,
             missedIndices: missedIndices,
             missedAnnotationIndices: missedAnnotationIndices,
-            rewardMessage: msg
+            rewardMessage: msg,
+            fertilizer: 0
         )
         recitationPhase = .done
         showBanner(msg)

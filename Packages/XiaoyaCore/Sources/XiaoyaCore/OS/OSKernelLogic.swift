@@ -153,7 +153,7 @@ public enum FocusRestAlarmRules {
     public static let snoozeMinutes: Int = 3
     public static let minMinutes: Int = 1
     public static let maxMinutes: Int = 60
-    public static let minFocusDurationForPromptMs: Double = 10_000.0
+    public static let minFocusDurationForVoiceRestReminderMs: Double = 30 * 60_000.0
     public static let maxReminderRounds: Int = 3
     public static let reminderIntervalSeconds: Double = 15.0
 
@@ -168,8 +168,8 @@ public enum FocusRestAlarmRules {
         return value
     }
 
-    public static func shouldPromptRest(focusTotalMs: Double) -> Bool {
-        focusTotalMs >= minFocusDurationForPromptMs
+    public static func shouldSpeakRestReminder(focusTotalMs: Double) -> Bool {
+        focusTotalMs >= minFocusDurationForVoiceRestReminderMs
     }
 
     public static func remainingMs(endDate: Date, now: Date) -> Double {

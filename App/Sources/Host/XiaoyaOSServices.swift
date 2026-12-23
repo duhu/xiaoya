@@ -1031,9 +1031,6 @@ final class FocusSessionService: ObservableObject {
             onSessionCompleted?(record)
         }
         isRestPromptPresented = true
-        if FocusRestAlarmRules.shouldPromptRest(focusTotalMs: totals.totalMs) {
-            onRestPromptPresented?(record)
-        }
         return record
     }
 
@@ -1417,31 +1414,16 @@ final class XiaoyaOSKernel: ObservableObject {
             self.environment.focusMood = .focus
             self.focusStateReportTask?.cancel()
             self.focusStateReportTask = nil
-            if FocusRestAlarmRules.shouldPromptRest(focusTotalMs: record.totals.totalMs) {
-                self.dabing.celebrateFocusFinishAndAskRest(record: record)
-            } else {
-                self.dabing.celebrateFocusFinishAndEyeRest(record: record)
+            self.dabing.celebrateFocusFinishAndEyeRest(record: record)
+            if FocusRestAlarmRules.shouldSpeakRestReminder(focusTotalMs: record.totals.totalMs) {
+                self.dabingVoice.speakProactive(
+                    "刚专注了这么久超棒！快站起来看看远处、喝口水休息一下吧～",
+                    emotion: .happy,
+                    cacheable: true,
+                    showBubble: false
+                )
             }
             Task { await self.reportFocusStateToPlatform() }
-        }
-
-        focus.onRestPromptPresented = { [weak self] _ in
-            guard let self else { return }
-            self.dabingVoice.speakProactiveAndListen(
-                "刚专注完超棒！要不要休息几分钟再回来呀？",
-                emotion: .happy,
-                cacheable: true,
-                showBubble: false,
-                windowSeconds: 10,
-                context: .postFocusRestPrompt,
-                shouldStillApply: { [weak self] in
-                    guard let self else { return false }
-                    return (self.focus.screen == .review || self.focus.isRestPromptPresented) && self.focus.screen != .active
-                },
-                onCommand: { [weak self] cmd in
-                    self?.handleFocusVoiceReply(cmd, context: .postFocusRestPrompt)
-                }
-            )
         }
 
         focus.onRestPromptDismissed = { [weak self] in

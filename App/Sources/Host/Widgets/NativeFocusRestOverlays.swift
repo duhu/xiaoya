@@ -151,10 +151,10 @@ private struct FocusVoiceReplyPillStyle: ButtonStyle {
     }
 }
 
-// MARK: - Unified Post-Focus Completion & Rest Decision Overlay (Enlarged Single Card)
+// MARK: - Post-Focus Completion & Review Overlay (Fallback when Timer Widget is Hidden)
 
-/// 专注结束后的唯一整合结算大卡片（合并原桌面复盘卡与休息询问卡）：
-/// 上半区展示完整彩虹专注复盘与三项指标；下半区衔接休息时长选择与大饼 10 秒免按语音回答。
+/// 专注结束后的纯复盘结算卡片（桌面未放置计时器小组件时展示）：
+/// 展示完整彩虹专注复盘与三项指标，不再主动引导设置休息闹钟。
 @MainActor
 struct NativeFocusRestPromptOverlay: View {
     @ObservedObject var focusService: FocusSessionService
@@ -164,12 +164,8 @@ struct NativeFocusRestPromptOverlay: View {
     let onOpenLittleForest: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selectedMinutes: Int
     @State private var selectedSegmentId: UUID? = nil
     @State private var completedInOverlayRecordId: UUID? = nil
-    @State private var isEditingCustom: Bool = false
-    @State private var customInput: String = ""
-    @FocusState private var isCustomFocused: Bool
 
     init(
         focusService: FocusSessionService,
@@ -183,39 +179,6 @@ struct NativeFocusRestPromptOverlay: View {
         self.dabingVoice = dabingVoice
         self.accent = accent
         self.onOpenLittleForest = onOpenLittleForest
-        _selectedMinutes = State(initialValue: focusService.restMinutes)
-    }
-
-    private var parsedCustomMinutes: Int? {
-        FocusRestAlarmRules.parseCustomMinutes(customInput)
-    }
-
-    private var effectiveMinutes: Int {
-        if isEditingCustom {
-            return parsedCustomMinutes ?? selectedMinutes
-        }
-        return selectedMinutes
-    }
-
-    private var isCustomInvalid: Bool {
-        isEditingCustom && parsedCustomMinutes == nil
-    }
-
-    private var voiceHelperCaption: String {
-        switch dabingVoice.followUpState {
-        case .awaitingSpeechEnd:
-            return "大饼说完后会自动听你回答 10 秒，也可以直接点击下方按钮。"
-        case let .listening(_, speechDetected):
-            return speechDetected
-                ? "听到你说话啦，说完停一下会自动执行…"
-                : "可直接说「休息 5 分钟」「再来一轮」或「不学了」"
-        case .recognizing:
-            return "正在理解你的回答…"
-        case let .feedback(message):
-            return message
-        case .idle:
-            return "定好休息闹钟后，时间到了会有清脆铃声和大饼叫你回来。"
-        }
     }
 
     var body: some View {
@@ -237,8 +200,6 @@ struct NativeFocusRestPromptOverlay: View {
                 Divider()
                     .overlay(XiaoyaPalette.hairline)
 
-                restAndVoiceSection
-
                 bottomActionButtons
             }
             .padding(26)
@@ -259,11 +220,6 @@ struct NativeFocusRestPromptOverlay: View {
         .onAppear {
             selectedSegmentId = nil
             completedInOverlayRecordId = nil
-            selectedMinutes = focusService.restMinutes
-            if !FocusRestAlarmRules.presetMinutes.contains(selectedMinutes) {
-                isEditingCustom = true
-                customInput = String(selectedMinutes)
-            }
         }
         .onChange(of: focusService.lastRecord?.id) { _, _ in
             completedInOverlayRecordId = nil
@@ -500,190 +456,26 @@ struct NativeFocusRestPromptOverlay: View {
         )
     }
 
-    // MARK: - Rest Duration & Hands-Free Voice Section
-
-    private var restAndVoiceSection: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .center, spacing: 10) {
-                Text("要不要休息几分钟再回来继续学习？")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(XiaoyaPalette.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 6)
-                FocusHandsFreeVoicePill(
-                    dabingVoice: dabingVoice,
-                    accent: accent,
-                    context: .postFocusRestPrompt
-                )
-            }
-
-            Text(voiceHelperCaption)
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                ForEach(FocusRestAlarmRules.presetMinutes, id: \.self) { mins in
-                    let isSelected = !isEditingCustom && selectedMinutes == mins
-                    Button {
-                        withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
-                            isEditingCustom = false
-                            isCustomFocused = false
-                            selectedMinutes = mins
-                        }
-                    } label: {
-                        Text("\(mins) 分钟")
-                            .font(.system(size: 13, weight: isSelected ? .bold : .medium, design: .rounded))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .foregroundStyle(isSelected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8.5)
-                            .background(
-                                isSelected ? accent.opacity(0.11) : Color.white.opacity(0.72),
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(
-                                        isSelected ? accent.opacity(0.45) : XiaoyaPalette.hairline,
-                                        lineWidth: isSelected ? 1.2 : 0.85
-                                    )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
-                }
-
-                Button {
-                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.micro, reduceMotion: reduceMotion)) {
-                        isEditingCustom.toggle()
-                        if isEditingCustom {
-                            customInput = String(selectedMinutes)
-                            DispatchQueue.main.async {
-                                isCustomFocused = true
-                            }
-                        } else {
-                            isCustomFocused = false
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("自定义")
-                            .font(.system(size: 15, weight: isEditingCustom ? .bold : .medium, design: .rounded))
-                            .lineLimit(1)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(isEditingCustom ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8.5)
-                    .background(
-                        isEditingCustom ? accent.opacity(0.11) : Color.white.opacity(0.56),
-                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(
-                                isEditingCustom ? accent.opacity(0.45) : XiaoyaPalette.hairline,
-                                lineWidth: isEditingCustom ? 1.2 : 0.85
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-            }
-
-            if isEditingCustom {
-                customMinutesRow
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-
-    private var customMinutesRow: some View {
-        HStack(spacing: 8) {
-            Text("自定义休息时长")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
-
-            TextField("5", text: $customInput)
-                .textFieldStyle(.plain)
-                .focused($isCustomFocused)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .multilineTextAlignment(.center)
-                .foregroundStyle(isCustomInvalid ? FocusClockPalette.inputInvalid : XiaoyaPalette.ink)
-                .frame(width: 60)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.86), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(
-                            isCustomInvalid ? FocusClockPalette.inputInvalid : accent.opacity(0.38),
-                            lineWidth: 1.1
-                        )
-                )
-                .onChange(of: customInput) { _, newValue in
-                    let digitsOnly = String(newValue.filter(\.isNumber).prefix(2))
-                    if digitsOnly != newValue {
-                        customInput = digitsOnly
-                        return
-                    }
-                    if let parsed = FocusRestAlarmRules.parseCustomMinutes(digitsOnly) {
-                        selectedMinutes = parsed
-                    }
-                }
-                .onSubmit {
-                    startSelectedRest()
-                }
-
-            Text("分钟（1–60）")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(isCustomInvalid ? FocusClockPalette.inputInvalid : XiaoyaPalette.secondaryInk)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 2)
-    }
-
     // MARK: - Bottom Actions (1 Primary CTA + Balanced Secondary Row)
 
     private var bottomActionButtons: some View {
         VStack(spacing: 10) {
             Button {
-                startSelectedRest()
+                let nextHwId = focusService.pendingLastHomeworkTaskId
+                focusService.dismissRestPrompt()
+                focusService.start(homeworkTaskId: nextHwId)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "bell.fill")
+                    Image(systemName: "moon.stars.fill")
                         .font(.system(size: 15, weight: .semibold))
-                    Text("开始休息 · \(effectiveMinutes) 分钟")
-                        .monospacedDigit()
+                    Text("再来一轮")
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-            .disabled(isCustomInvalid)
 
             HStack(spacing: 9) {
-                Button {
-                    let nextHwId = focusService.pendingLastHomeworkTaskId
-                    focusService.dismissRestPrompt()
-                    focusService.start(homeworkTaskId: nextHwId)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "moon.stars.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("再来一轮")
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
-
                 if let onOpenLittleForest {
                     Button {
                         focusService.dismissRestPrompt()
@@ -711,11 +503,6 @@ struct NativeFocusRestPromptOverlay: View {
             }
         }
         .padding(.top, 2)
-    }
-
-    private func startSelectedRest() {
-        guard !isCustomInvalid else { return }
-        focusService.startRest(minutes: effectiveMinutes, persistPreference: true)
     }
 
     private func goalSubtitle(for record: FocusSessionRecord) -> String? {

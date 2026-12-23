@@ -546,7 +546,7 @@ struct EnglishRewardStripView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if reward.stars > 0 || reward.energy > 0 {
+            if reward.stars > 0 || reward.energy > 0 || reward.fertilizer > 0 {
                 HStack(spacing: 12) {
                     if reward.stars > 0 {
                         Label("+\(reward.stars) 颗星星", systemImage: "star.fill")
@@ -555,6 +555,11 @@ struct EnglishRewardStripView: View {
                     }
                     if reward.energy > 0 {
                         Label("+\(reward.energy) 能量", systemImage: "sparkles")
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                    }
+                    if reward.fertilizer > 0 {
+                        Label("+\(reward.fertilizer) 袋肥料", systemImage: "leaf.fill")
                             .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                             .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                     }
