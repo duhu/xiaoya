@@ -31,6 +31,8 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
 
     private var activeSound: NSSound?
     private var activePlayer: AVAudioPlayer?
+    private var activeEngine: AVAudioEngine?
+    private var activePlayerNode: AVAudioPlayerNode?
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var activeUtteranceId: ObjectIdentifier?
     private var meterTimer: Task<Void, Never>?
@@ -61,6 +63,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     var isPlaying: Bool {
         (activeSound?.isPlaying == true)
             || (activePlayer?.isPlaying == true)
+            || (activePlayerNode?.isPlaying == true)
             || speechSynthesizer.isSpeaking
     }
 
@@ -78,6 +81,13 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         activePlayer?.delegate = nil
         activePlayer?.stop()
         activePlayer = nil
+        if let engine = activeEngine {
+            engine.mainMixerNode.removeTap(onBus: 0)
+            activePlayerNode?.stop()
+            engine.stop()
+        }
+        activePlayerNode = nil
+        activeEngine = nil
         activeUtteranceId = nil
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
@@ -166,6 +176,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         bypassFocusMute: Bool = false,
         volume: Float = 1.0,
         playbackRate: Float = 1.0,
+        padLeadTailSilence: Bool = false,
         onLevel: @escaping (Double) -> Void = { _ in },
         onFinish: @escaping () -> Void = {}
     ) -> Bool {
@@ -175,15 +186,30 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
             return false
         }
         stop()
+        let clampedRate = min(1.3, max(0.7, playbackRate))
+        let clampedVolume = max(0.0, min(1.0, volume))
+        let needsRateShift = abs(clampedRate - 1.0) > 0.01
+
+        // Use AVAudioEngine + AVAudioUnitTimePitch(overlap: 16.0) for pitch-preserved speed shifts
+        // and clean lead/tail silence padding (avoids AVAudioPlayer.enableRate vocal distortion and
+        // CoreAudio DAC wake-up clipping on short Chinese dictation words).
+        if needsRateShift || padLeadTailSilence {
+            if playAudioDataViaEngine(
+                data,
+                volume: clampedVolume,
+                playbackRate: clampedRate,
+                padLeadTailSilence: padLeadTailSilence,
+                onLevel: onLevel,
+                onFinish: onFinish
+            ) {
+                return true
+            }
+        }
+
         do {
             let player = try AVAudioPlayer(data: data)
-            let clampedRate = min(1.3, max(0.7, playbackRate))
             player.delegate = self
-            player.volume = max(0.0, min(1.0, volume))
-            if abs(clampedRate - 1.0) > 0.01 {
-                player.enableRate = true
-                player.rate = clampedRate
-            }
+            player.volume = clampedVolume
             player.isMeteringEnabled = true
             guard player.prepareToPlay(), player.play() else {
                 NSLog("[XiaoyaVoicePlayer] AVAudioPlayer failed prepareToPlay/play (bytes=%d)", data.count)
@@ -196,7 +222,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
             onFinishCallback = onFinish
             startMeteringLoop(for: player)
             let playerId = ObjectIdentifier(player)
-            let watchdogSec = max(4.0, (player.duration / Double(clampedRate)) + 3.0)
+            let watchdogSec = max(4.0, player.duration + 3.0)
             startPlaybackWatchdog(after: .seconds(watchdogSec)) { [weak self] in
                 guard let self, let active = self.activePlayer, ObjectIdentifier(active) == playerId else { return }
                 self.finishActivePlayer()
@@ -208,6 +234,163 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
             onFinish()
             return false
         }
+    }
+
+    private func decodePCMBuffer(from data: Data, padLeadTailSilence: Bool) throws -> AVAudioPCMBuffer {
+        let ext: String
+        if data.prefix(4) == Data("RIFF".utf8) {
+            ext = "wav"
+        } else if data.count >= 8 && data[data.startIndex + 4 ..< data.startIndex + 8] == Data("ftyp".utf8) {
+            ext = "m4a"
+        } else {
+            ext = "mp3"
+        }
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xiaoya-voice-\(UUID().uuidString).\(ext)")
+        try data.write(to: tmpURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        let file = try AVAudioFile(forReading: tmpURL)
+        let format = file.processingFormat
+        let sourceFrames = AVAudioFrameCount(max(1, file.length))
+        guard let rawBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: sourceFrames) else {
+            throw NSError(domain: "XiaoyaVoicePlayer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate PCM buffer"])
+        }
+        try file.read(into: rawBuffer)
+
+        guard padLeadTailSilence,
+              let srcChannels = rawBuffer.floatChannelData,
+              rawBuffer.frameLength > 0 else {
+            return rawBuffer
+        }
+
+        let sampleRate = max(8000.0, format.sampleRate)
+        let leadFrames = AVAudioFrameCount((sampleRate * 0.045).rounded())
+        let tailFrames = AVAudioFrameCount((sampleRate * 0.090).rounded())
+        let totalFrames = leadFrames + rawBuffer.frameLength + tailFrames
+        guard let padded = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: totalFrames),
+              let dstChannels = padded.floatChannelData else {
+            return rawBuffer
+        }
+        padded.frameLength = totalFrames
+        let chCount = Int(format.channelCount)
+        let srcCount = Int(rawBuffer.frameLength)
+        let leadCount = Int(leadFrames)
+        let totalCount = Int(totalFrames)
+        for ch in 0..<chCount {
+            dstChannels[ch].initialize(repeating: 0, count: totalCount)
+            dstChannels[ch].advanced(by: leadCount).update(from: srcChannels[ch], count: srcCount)
+        }
+        return padded
+    }
+
+    private func playAudioDataViaEngine(
+        _ data: Data,
+        volume: Float,
+        playbackRate: Float,
+        padLeadTailSilence: Bool,
+        onLevel: @escaping (Double) -> Void,
+        onFinish: @escaping () -> Void
+    ) -> Bool {
+        do {
+            let buffer = try decodePCMBuffer(from: data, padLeadTailSilence: padLeadTailSilence)
+            guard buffer.frameLength > 0 else { return false }
+
+            let engine = AVAudioEngine()
+            let playerNode = AVAudioPlayerNode()
+            engine.attach(playerNode)
+
+            let needsRateShift = abs(playbackRate - 1.0) > 0.01
+            if needsRateShift {
+                let timePitch = AVAudioUnitTimePitch()
+                timePitch.rate = playbackRate
+                timePitch.pitch = 0
+                timePitch.overlap = 16.0
+                engine.attach(timePitch)
+                engine.connect(playerNode, to: timePitch, format: buffer.format)
+                engine.connect(timePitch, to: engine.mainMixerNode, format: buffer.format)
+            } else {
+                engine.connect(playerNode, to: engine.mainMixerNode, format: buffer.format)
+            }
+            engine.mainMixerNode.outputVolume = volume
+
+            let nodeId = ObjectIdentifier(playerNode)
+            Self.installMeteringTap(on: engine.mainMixerNode) { [weak self] normalized in
+                Task { @MainActor [weak self] in
+                    guard let self, let active = self.activePlayerNode, ObjectIdentifier(active) == nodeId else { return }
+                    self.onLevelCallback?(normalized)
+                }
+            }
+
+            try engine.start()
+            activeEngine = engine
+            activePlayerNode = playerNode
+            onLevelCallback = onLevel
+            onFinishCallback = onFinish
+
+            playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let active = self.activePlayerNode, ObjectIdentifier(active) == nodeId else { return }
+                    self.finishActiveEngine()
+                }
+            }
+            playerNode.play()
+
+            let sampleRate = max(1.0, buffer.format.sampleRate)
+            let expectedSec = (Double(buffer.frameLength) / sampleRate) / Double(playbackRate)
+            let watchdogSec = max(4.0, expectedSec + 3.0)
+            startPlaybackWatchdog(after: .seconds(watchdogSec)) { [weak self] in
+                guard let self, let active = self.activePlayerNode, ObjectIdentifier(active) == nodeId else { return }
+                self.finishActiveEngine()
+            }
+            return true
+        } catch {
+            NSLog("[XiaoyaVoicePlayer] AVAudioEngine playback failed, falling back to AVAudioPlayer: %@", error.localizedDescription)
+            return false
+        }
+    }
+
+    nonisolated private static func installMeteringTap(
+        on mixerNode: AVAudioMixerNode,
+        onNormalizedLevel: @escaping @Sendable (Double) -> Void
+    ) {
+        let mixerFormat = mixerNode.outputFormat(forBus: 0)
+        guard mixerFormat.channelCount > 0 && mixerFormat.sampleRate > 0 else { return }
+        mixerNode.installTap(onBus: 0, bufferSize: 1024, format: mixerFormat) { tapBuffer, _ in
+            guard let channelData = tapBuffer.floatChannelData else { return }
+            let count = Int(tapBuffer.frameLength)
+            guard count > 0 else { return }
+            let samples = channelData[0]
+            var sumSq: Float = 0
+            for i in 0..<count {
+                let s = samples[i]
+                sumSq += s * s
+            }
+            let rms = sqrt(sumSq / Float(count))
+            let db = rms > 0.00001 ? 20.0 * log10(Double(rms)) : -60.0
+            let normalized = min(1.0, max(0.0, (db + 46.0) / 36.0))
+            onNormalizedLevel(normalized)
+        }
+    }
+
+    private func finishActiveEngine() {
+        let finish = onFinishCallback
+        let level = onLevelCallback
+        meterTimer?.cancel()
+        meterTimer = nil
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        if let engine = activeEngine {
+            engine.mainMixerNode.removeTap(onBus: 0)
+            activePlayerNode?.stop()
+            engine.stop()
+        }
+        activePlayerNode = nil
+        activeEngine = nil
+        onLevelCallback = nil
+        onFinishCallback = nil
+        level?(0)
+        finish?()
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -230,8 +413,8 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     func speakSystemFallback(
         _ text: String,
         bypassFocusMute: Bool = false,
-        rateFactor: Float = 0.98,
-        pitchMultiplier: Float = 1.05,
+        rateFactor: Float = 0.94,
+        pitchMultiplier: Float = 1.0,
         volume: Float = 1.0,
         onLevel: @escaping (Double) -> Void = { _ in },
         onFinish: @escaping () -> Void = {}

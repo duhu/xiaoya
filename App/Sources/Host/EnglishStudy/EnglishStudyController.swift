@@ -1333,14 +1333,19 @@ final class PitchPreservedEnglishPlayer {
         let clampedRate = min(2.0, max(0.5, rate))
         let engine = AVAudioEngine()
         let playerNode = AVAudioPlayerNode()
-        let timePitch = AVAudioUnitTimePitch()
-        timePitch.rate = clampedRate
-        timePitch.pitch = 0
-
         engine.attach(playerNode)
-        engine.attach(timePitch)
-        engine.connect(playerNode, to: timePitch, format: buffer.format)
-        engine.connect(timePitch, to: engine.mainMixerNode, format: buffer.format)
+
+        if abs(clampedRate - 1.0) > 0.01 {
+            let timePitch = AVAudioUnitTimePitch()
+            timePitch.rate = clampedRate
+            timePitch.pitch = 0
+            timePitch.overlap = 16.0
+            engine.attach(timePitch)
+            engine.connect(playerNode, to: timePitch, format: buffer.format)
+            engine.connect(timePitch, to: engine.mainMixerNode, format: buffer.format)
+        } else {
+            engine.connect(playerNode, to: engine.mainMixerNode, format: buffer.format)
+        }
 
         try engine.start()
         self.engine = engine

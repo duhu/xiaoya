@@ -2821,17 +2821,21 @@ final class ChineseStudyController: ObservableObject {
         speakTask?.cancel()
         speakTask = Task { @MainActor [weak self] in
             guard let self, self.speechGeneration == gen else { return }
-            if let audio = await self.resolveDictationAudio(for: spoken, generation: gen),
+            if let prepared = await self.resolveDictationAudio(for: spoken, generation: gen),
                !Task.isCancelled, self.speechGeneration == gen {
-                let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(
-                    forRole: "dictation",
-                    modelRevision: XiaoyaOSKernel.shared.modelRegistryRevision
+                XiaoyaVoicePlayer.shared.playAudioData(
+                    prepared.data,
+                    bypassFocusMute: true,
+                    playbackRate: prepared.playbackSpeed,
+                    padLeadTailSilence: true
                 )
-                XiaoyaVoicePlayer.shared.playAudioData(audio, bypassFocusMute: true, playbackRate: speed)
                 return
             }
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            XiaoyaVoicePlayer.shared.speakSystemFallback(spoken, bypassFocusMute: true)
+            if XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
+                self.showBanner("云端报读暂时超时，本次已临时切换本机读词")
+            }
+            XiaoyaVoicePlayer.shared.speakSystemFallback(spoken, bypassFocusMute: true, rateFactor: 0.92, pitchMultiplier: 1.0)
         }
     }
 
@@ -2863,10 +2867,13 @@ final class ChineseStudyController: ObservableObject {
             // Prepare cached or platform TTS audio once so both passes play instantaneously at full volume
             let preparedAudio = await self.resolveDictationAudio(for: spokenText, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            if preparedAudio == nil && XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
+                self.showBanner("云端报读暂时超时，本次已临时切换本机读词")
+            }
 
             // Pass 1: Read current word loudly & clearly
             self.dictationReadPass = 1
-            await self.playSingleDictationPass(word: spokenText, audioData: preparedAudio, generation: gen)
+            await self.playSingleDictationPass(word: spokenText, preparedAudio: preparedAudio, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             // Exact 1.0 second natural pause before repeating
@@ -2875,7 +2882,7 @@ final class ChineseStudyController: ObservableObject {
 
             // Pass 2: Read current word a second time
             self.dictationReadPass = 2
-            await self.playSingleDictationPass(word: spokenText, audioData: preparedAudio, generation: gen)
+            await self.playSingleDictationPass(word: spokenText, preparedAudio: preparedAudio, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             self.isDictationSpeaking = false
@@ -2887,7 +2894,7 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    private func resolveDictationAudio(for word: String, generation gen: Int) async -> Data? {
+    private func resolveDictationAudio(for word: String, generation gen: Int) async -> (data: Data, playbackSpeed: Float)? {
         if !XiaoyaOSKernel.shared.hasPlatformTTSConfigured && scope != nil {
             await XiaoyaOSKernel.shared.refreshModelRegistry()
             guard !Task.isCancelled, speechGeneration == gen else { return nil }
@@ -2896,23 +2903,30 @@ final class ChineseStudyController: ObservableObject {
         let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
         let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: "dictation", modelRevision: modelRev)
         if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: word, voiceId: cacheScope) {
-            return cached
+            let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(forRole: "dictation", modelRevision: modelRev)
+            return (cached, speed)
         }
-        do {
-            let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
-            let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
-            guard !Task.isCancelled, speechGeneration == gen else { return nil }
-            let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
-                tts.voiceId,
-                playbackSpeed: tts.playbackSpeed,
-                forRole: "dictation",
-                modelRevision: modelRev
-            )
-            XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
-            return tts.audioData
-        } catch {
-            return nil
+        for attempt in 1...2 {
+            do {
+                let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
+                let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
+                guard !Task.isCancelled, speechGeneration == gen else { return nil }
+                let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
+                    tts.voiceId,
+                    playbackSpeed: tts.playbackSpeed,
+                    forRole: "dictation",
+                    modelRevision: modelRev
+                )
+                XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
+                return (tts.audioData, tts.playbackSpeed)
+            } catch {
+                NSLog("[ChineseStudy] Dictation TTS attempt %d failed for '%@': %@", attempt, word, error.localizedDescription)
+                guard attempt < 2, !Task.isCancelled, speechGeneration == gen else { return nil }
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, speechGeneration == gen else { return nil }
+            }
         }
+        return nil
     }
 
     /// Quietly warms the local LRU disk cache for upcoming dictation words so switching words has zero wait.
@@ -2956,7 +2970,11 @@ final class ChineseStudyController: ObservableObject {
         }
     }
 
-    private func playSingleDictationPass(word: String, audioData: Data?, generation gen: Int) async {
+    private func playSingleDictationPass(
+        word: String,
+        preparedAudio: (data: Data, playbackSpeed: Float)?,
+        generation gen: Int
+    ) async {
         guard !Task.isCancelled, speechGeneration == gen else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             var resumed = false
@@ -2965,16 +2983,13 @@ final class ChineseStudyController: ObservableObject {
                 resumed = true
                 continuation.resume()
             }
-            if let audioData {
-                let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(
-                    forRole: "dictation",
-                    modelRevision: XiaoyaOSKernel.shared.modelRegistryRevision
-                )
+            if let preparedAudio {
                 let started = XiaoyaVoicePlayer.shared.playAudioData(
-                    audioData,
+                    preparedAudio.data,
                     bypassFocusMute: true,
                     volume: 1.0,
-                    playbackRate: speed,
+                    playbackRate: preparedAudio.playbackSpeed,
+                    padLeadTailSilence: true,
                     onFinish: finishOnce
                 )
                 if !started {
@@ -2984,8 +2999,8 @@ final class ChineseStudyController: ObservableObject {
                 let started = XiaoyaVoicePlayer.shared.speakSystemFallback(
                     word,
                     bypassFocusMute: true,
-                    rateFactor: 0.88,
-                    pitchMultiplier: 1.02,
+                    rateFactor: 0.92,
+                    pitchMultiplier: 1.0,
                     volume: 1.0,
                     onFinish: finishOnce
                 )
@@ -3049,7 +3064,10 @@ final class ChineseStudyController: ObservableObject {
             }
             let audio = await self.resolveDictationAudio(for: sentence, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            await self.playSingleDictationPass(word: sentence, audioData: audio, generation: gen)
+            if audio == nil && XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
+                self.showBanner("云端报读暂时超时，本次已临时切换本机读词")
+            }
+            await self.playSingleDictationPass(word: sentence, preparedAudio: audio, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             self.isDictationSpeaking = false
@@ -4397,7 +4415,7 @@ final class ChineseStudyController: ObservableObject {
             }
             let audio = await self.resolveDictationAudio(for: clean, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            await self.playSingleDictationPass(word: clean, audioData: audio, generation: gen)
+            await self.playSingleDictationPass(word: clean, preparedAudio: audio, generation: gen)
         }
     }
 
@@ -4435,7 +4453,7 @@ final class ChineseStudyController: ObservableObject {
             }
             let audio = await self.resolveDictationAudio(for: line, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            await self.playSingleDictationPass(word: line, audioData: audio, generation: gen)
+            await self.playSingleDictationPass(word: line, preparedAudio: audio, generation: gen)
         }
     }
 
@@ -4462,7 +4480,7 @@ final class ChineseStudyController: ObservableObject {
             let header = self.spokenRecitationText(item.author.isEmpty ? item.title : "\(item.title)，\(item.author)")
             let headerAudio = await self.resolveDictationAudio(for: header, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            await self.playSingleDictationPass(word: header, audioData: headerAudio, generation: gen)
+            await self.playSingleDictationPass(word: header, preparedAudio: headerAudio, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
@@ -4473,7 +4491,7 @@ final class ChineseStudyController: ObservableObject {
                 self.speakingRecitationLineIndex = idx
                 let audio = await self.resolveDictationAudio(for: line, generation: gen)
                 guard !Task.isCancelled, self.speechGeneration == gen else { return }
-                await self.playSingleDictationPass(word: line, audioData: audio, generation: gen)
+                await self.playSingleDictationPass(word: line, preparedAudio: audio, generation: gen)
                 guard !Task.isCancelled, self.speechGeneration == gen else { return }
                 if idx < item.bodyLines.count - 1 {
                     try? await Task.sleep(for: .milliseconds(550))
