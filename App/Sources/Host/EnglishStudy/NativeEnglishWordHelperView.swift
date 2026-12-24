@@ -1000,7 +1000,10 @@ struct NativeGlassWordWidget: View {
 
                 if let word = controller.currentWord {
                     HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(word.word)
+                                .font(XiaoyaType.rounded(17, weight: .bold))
+                                .foregroundStyle(ink)
                             if word.displayChunks.count > 1 {
                                 EnglishPhonicsSyllableBlocksView(
                                     chunks: word.displayChunks,
@@ -1008,10 +1011,6 @@ struct NativeGlassWordWidget: View {
                                     size: .mini,
                                     showSeparator: true
                                 )
-                            } else {
-                                Text(word.word)
-                                    .font(XiaoyaType.rounded(17, weight: .bold))
-                                    .foregroundStyle(ink)
                             }
                             Text("\(word.primaryPos) \(word.zhSummary)")
                                 .font(XiaoyaType.rounded(13.5))

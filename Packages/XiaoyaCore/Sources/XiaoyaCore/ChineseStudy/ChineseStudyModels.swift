@@ -672,6 +672,10 @@ public struct DictationWorkout: Equatable, Sendable {
 public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public var lessonNo: Int
+    public var textbookLessonNo: Int?
+    public var unitNo: Int?
+    public var lessonKind: String
+    public var displayLabel: String
     public var title: String
     public var scheduledDay: StudyDay
     public var mode: DictationLessonMode
@@ -683,12 +687,16 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     public var completedDay: StudyDay?
 
     enum CodingKeys: String, CodingKey {
-        case id, lessonNo, title, scheduledDay, mode, sourceBook, words, pinyinItems, polyphoneItems, status, completedDay
+        case id, lessonNo, textbookLessonNo, unitNo, lessonKind, displayLabel, title, scheduledDay, mode, sourceBook, words, pinyinItems, polyphoneItems, status, completedDay
     }
 
     public init(
         id: String,
         lessonNo: Int,
+        textbookLessonNo: Int? = nil,
+        unitNo: Int? = nil,
+        lessonKind: String = "textbook",
+        displayLabel: String = "",
         title: String,
         scheduledDay: StudyDay,
         mode: DictationLessonMode = .wordList,
@@ -701,6 +709,10 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.id = id
         self.lessonNo = lessonNo
+        self.textbookLessonNo = textbookLessonNo
+        self.unitNo = unitNo
+        self.lessonKind = lessonKind
+        self.displayLabel = displayLabel
         self.title = title
         self.scheduledDay = scheduledDay
         self.mode = mode
@@ -716,6 +728,10 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         lessonNo = try c.decode(Int.self, forKey: .lessonNo)
+        textbookLessonNo = try c.decodeIfPresent(Int.self, forKey: .textbookLessonNo)
+        unitNo = try c.decodeIfPresent(Int.self, forKey: .unitNo)
+        lessonKind = try c.decodeIfPresent(String.self, forKey: .lessonKind) ?? "textbook"
+        displayLabel = try c.decodeIfPresent(String.self, forKey: .displayLabel) ?? ""
         title = try c.decode(String.self, forKey: .title)
         scheduledDay = try c.decode(StudyDay.self, forKey: .scheduledDay)
         mode = try c.decodeIfPresent(DictationLessonMode.self, forKey: .mode) ?? .wordList

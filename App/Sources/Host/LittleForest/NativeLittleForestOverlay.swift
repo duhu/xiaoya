@@ -1223,7 +1223,12 @@ struct NativeLittleForestOverlay: View {
                                         }
                                         #endif
                                         if isEq {
-                                            XiaoyaStatusBadge(text: "已穿戴", symbol: "checkmark", tint: brandAccent)
+                                            Button("卸下") {
+                                                dabingPet.selectOutfit("none")
+                                                yardSim.reactEnergyPulse()
+                                            }
+                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
+                                            .fixedSize()
                                         } else if store.cardPurchaseInFlight {
                                             Text(btnLabel)
                                                 .font(XiaoyaType.rounded(XiaoyaType.body))

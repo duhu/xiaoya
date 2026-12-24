@@ -1098,6 +1098,48 @@ final class NativeDabingPetController: ObservableObject {
         triggerHappy("换上「\(style.name)」围巾啦，好看吗？", xpGain: 2, moodGain: 6)
     }
 
+    func selectOutfit(_ outfitId: String) {
+        let trimmed = outfitId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = trimmed.isEmpty ? "none" : trimmed
+        let growth = XiaoyaOSKernel.shared.growth
+        if target == "none" {
+            profile.outfitId = "none"
+            profile.settings.suppressHolidayCap = true
+            profile.save()
+            _ = growth.unequipOutfit()
+            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+            say("摘下帽子和套装，轻轻松松啦～", duration: 2.2, interactive: true)
+            return
+        }
+        guard growth.equipUnlockedOutfit(target) else { return }
+        profile.outfitId = target
+        profile.save()
+        Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+        let name = growth.snapshot.outfitCatalog.first(where: { $0.id == target })?.name ?? "新套装"
+        triggerHappy("换上「\(name)」啦，精神吗？", xpGain: 1, moodGain: 6)
+    }
+
+    func selectAccessory(_ acc: DabingAccessory) {
+        let shouldUnequipOutfit = acc != .glasses && profile.outfitId != "none"
+        updateSettings {
+            $0.accessory = acc
+            if acc == .none || acc != .glasses {
+                $0.suppressHolidayCap = true
+            }
+        }
+        if shouldUnequipOutfit {
+            profile.outfitId = "none"
+            profile.save()
+            _ = XiaoyaOSKernel.shared.growth.unequipOutfit()
+            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+        }
+        if acc == .none {
+            say("摘下帽子和头饰，轻轻松松～", duration: 2.2, interactive: true)
+        } else {
+            say("戴上「\(acc.label)」啦，精神吗？", duration: 2.2, interactive: true)
+        }
+    }
+
     /// Cross-entity interaction: Dabing walks over to the desktop potted tree to inspect ripe fruit or nap in its shade.
     func visitDesktopTree(explicitCall: Bool = true) {
         guard profile.visible, !isHiddenForFocus, !isTransitioningForest else { return }

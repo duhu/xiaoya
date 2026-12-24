@@ -14,8 +14,10 @@ struct EnglishUnitQuestTarget: Equatable, Sendable {
 
 enum EnglishStudyScreen: Equatable, Hashable {
     case today
+    case calendar
     case cards // UI title: 「全部词库」 (with live word card)
     case dictation
+    case recognitionCheck
     case challenge
     case questMap
     case training(EnglishTrainingKind)
@@ -23,8 +25,10 @@ enum EnglishStudyScreen: Equatable, Hashable {
     var sidebarId: String {
         switch self {
         case .today: return "today"
+        case .calendar: return "calendar"
         case .cards: return "cards"
         case .dictation: return "dictation"
+        case .recognitionCheck: return "recognitionCheck"
         case .challenge: return "challenge"
         case .questMap: return "questMap"
         case let .training(kind): return kind.rawValue
@@ -34,8 +38,10 @@ enum EnglishStudyScreen: Equatable, Hashable {
     init?(sidebarId: String) {
         switch sidebarId {
         case "today": self = .today
+        case "calendar": self = .calendar
         case "cards": self = .cards
         case "dictation": self = .dictation
+        case "recognitionCheck": self = .recognitionCheck
         case "challenge": self = .challenge
         case "questMap": self = .questMap
         default:
@@ -43,6 +49,21 @@ enum EnglishStudyScreen: Equatable, Hashable {
             self = .training(kind)
         }
     }
+}
+
+enum EnglishRecognitionStep: Equatable {
+    case listenPickMeaning
+    case readAloudSelfCheck
+    case completed
+}
+
+struct EnglishRecognitionSummary: Equatable {
+    let total: Int
+    let correct: Int
+    let wrong: Int
+    let newlyMastered: Int
+    let wrongWords: [EnglishWordItem]
+    let reward: EnglishSessionReward?
 }
 
 enum EnglishDictationPhase: Equatable {
@@ -105,11 +126,29 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var selectedCatalogKey: String = "WRONG" // "WRONG" | "LOOKUP" | "CUSTOM" | "BOOK:<bookId>"
     @Published var selectedUnitTag: String = ""
     @Published var wordbankSearch: String = ""
+    @Published var masteryLevelFilter: String = "all" // "all" | "four_skills" | "three_skills"
     @Published var catalogWords: [EnglishWordItem] = []
     @Published var catalogTotal: Int = 0
     @Published var catalogOffset: Int = 0
     @Published var isLoadingCatalog: Bool = false
     let catalogPageSize: Int = 80
+
+    // English Dynamic Calendar & Three-Skills Recognition Check
+    @Published var englishCalendar: EnglishCalendarResponse? = nil
+    @Published var isLoadingCalendar: Bool = false
+    @Published var calendarStartDay: String? = nil
+    @Published var recognitionTitle: String = "三会词听读认打卡"
+    @Published var recognitionSession: EnglishSession? = nil
+    @Published var recognitionWords: [EnglishWordItem] = []
+    @Published var recognitionChoicesByWordId: [String: [String]] = [:]
+    @Published var recognitionIndex: Int = 0
+    @Published var recognitionStep: EnglishRecognitionStep = .listenPickMeaning
+    @Published var recognitionListenPicked: String? = nil
+    @Published var recognitionListenCorrect: Bool = false
+    @Published var recognitionResults: [String: String] = [:] // wordId -> "correct" | "wrong"
+    @Published var recognitionSummary: EnglishRecognitionSummary? = nil
+    @Published var isSubmittingRecognition: Bool = false
+    private var recognitionStartedAt: Date = Date()
 
     @Published var selectedWordId: String? = nil
     @Published var activeSyllableIndex: Int? = nil
@@ -481,6 +520,257 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             showBanner(updated.familiarSkimmed ? "已标认读跳过（仍须纸上默写验证）" : "已取消认读跳过")
         } catch {
             showBanner("操作失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - v2 Wordbank Add, Four/Three-Skills Switch, Calendar & Three-Skills Check
+
+    private static var todayDayKeyString: String {
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd"
+        return df.string(from: Date())
+    }
+
+    func importCustomWords(
+        tagBook: String,
+        tagUnit: String,
+        lines: String,
+        masteryLevel: String,
+        addToTodayCalendar: Bool
+    ) async -> Bool {
+        let trimmed = lines.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        do {
+            let addToDay = addToTodayCalendar ? (snapshot?.day ?? Self.todayDayKeyString) : nil
+            let res = try await pairing.importEnglishWords(
+                tagBook: tagBook,
+                tagUnit: tagUnit,
+                lines: trimmed,
+                masteryLevel: masteryLevel,
+                addToDay: addToDay
+            )
+            let msg = res.createdCount > 0
+                ? "已添加 \(res.createdCount) 词\(res.updatedCount > 0 ? "、更新 \(res.updatedCount) 词" : "")"
+                : "已更新 \(res.updatedCount) 词"
+            showBanner(addToDay != nil ? "\(msg)，并已加入今日日历" : msg)
+            await refreshAll()
+            if englishCalendar != nil {
+                await loadEnglishCalendar(startDay: calendarStartDay)
+            }
+            return true
+        } catch {
+            showBanner("添加失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func toggleWordMasteryLevel(_ word: EnglishWordItem) async {
+        let nextLevel = word.isThreeSkills ? "four_skills" : "three_skills"
+        do {
+            let isChildRow = words.contains(where: { $0.id == word.id })
+            if isChildRow {
+                try await pairing.setEnglishWordsMasteryLevel(
+                    wordIds: [word.id],
+                    masteryLevel: nextLevel
+                )
+            } else {
+                let bookCode = activeWordbook?.code ?? word.tagBook
+                try await pairing.setEnglishWordsMasteryLevel(
+                    bookCode: bookCode,
+                    words: [word.word],
+                    masteryLevel: nextLevel
+                )
+            }
+            showBanner("已将「\(word.word)」设为\(nextLevel == "three_skills" ? "三会（听读认，不进默写）" : "四会（听·说·读·写）")")
+            await refreshAll()
+            if englishCalendar != nil {
+                await loadEnglishCalendar(startDay: calendarStartDay)
+            }
+        } catch {
+            showBanner("切换四会/三会失败：\(error.localizedDescription)")
+        }
+    }
+
+    func pinWordToCalendar(_ word: EnglishWordItem, day: String? = nil) async {
+        let targetDay = day ?? snapshot?.day ?? Self.todayDayKeyString
+        do {
+            // Ensure public-only word is adopted into child wordbank first if needed
+            var targetWordId = word.id
+            if !words.contains(where: { $0.id == word.id }) {
+                let bookCode = activeWordbook?.code ?? word.tagBook
+                _ = try await pairing.importEnglishWords(
+                    tagBook: bookCode,
+                    tagUnit: word.tagUnit,
+                    lines: "\(word.word), \(word.zhSummary)",
+                    masteryLevel: word.masteryLevel ?? "four_skills",
+                    addToDay: targetDay
+                )
+                showBanner("已将「\(word.word)」加入 \(targetDay) 日历")
+                await refreshAll()
+                await loadEnglishCalendar(startDay: calendarStartDay)
+                return
+            }
+            if let existing = words.first(where: { $0.normalizedWord == word.normalizedWord }) {
+                targetWordId = existing.id
+            }
+            try await pairing.mutateEnglishCalendar(
+                EnglishCalendarMutateRequest(action: "pin", wordId: targetWordId, day: targetDay)
+            )
+            showBanner("已将「\(word.word)」加入 \(targetDay) 日历")
+            await loadEnglishCalendar(startDay: calendarStartDay)
+        } catch {
+            showBanner("加入日历失败：\(error.localizedDescription)")
+        }
+    }
+
+    func loadEnglishCalendar(startDay: String? = nil, days: Int = 28) async {
+        isLoadingCalendar = true
+        defer { isLoadingCalendar = false }
+        calendarStartDay = startDay
+        do {
+            englishCalendar = try await pairing.fetchEnglishCalendar(startDay: startDay, days: days)
+        } catch {
+            showBanner("加载英文日历失败：\(error.localizedDescription)")
+        }
+    }
+
+    func createBatchPlan(_ request: EnglishBatchPlanRequest) async -> EnglishBatchPlanResponse? {
+        do {
+            let res = try await pairing.createEnglishBatchPlan(request)
+            if !request.dryRun {
+                showBanner("已生成「\(res.title)」共 \(res.slotCount) 天计划（\(res.totalWords) 词）")
+                await refreshAll()
+                await loadEnglishCalendar(startDay: calendarStartDay)
+            }
+            return res
+        } catch {
+            showBanner("制定计划失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    func mutateEnglishCalendar(_ payload: EnglishCalendarMutateRequest, successMessage: String) async {
+        do {
+            try await pairing.mutateEnglishCalendar(payload)
+            showBanner(successMessage)
+            await loadEnglishCalendar(startDay: calendarStartDay)
+        } catch {
+            showBanner("调整日历失败：\(error.localizedDescription)")
+        }
+    }
+
+    func startRecognitionCheck(wordIds: [String], title: String = "三会词听读认打卡") async {
+        stopSpeech()
+        guard !wordIds.isEmpty else {
+            showBanner("当前没有可打卡的三会词")
+            return
+        }
+        do {
+            let scope = EnglishPlanScope(wordIds: wordIds, includeMastered: true)
+            let res = try await pairing.createEnglishSession(
+                kind: "recognition_check",
+                promptMode: "en",
+                scope: scope
+            )
+            guard !res.words.isEmpty else {
+                showBanner("当前没有可打卡的三会词")
+                return
+            }
+            recognitionTitle = title
+            recognitionSession = res.session
+            recognitionWords = res.words
+            recognitionIndex = 0
+            recognitionStep = .listenPickMeaning
+            recognitionListenPicked = nil
+            recognitionListenCorrect = false
+            recognitionResults = [:]
+            recognitionSummary = nil
+            recognitionStartedAt = Date()
+
+            let allMeanings = Array(Set((words + res.words).map(\.zhSummary).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }))
+            var choicesMap: [String: [String]] = [:]
+            for w in res.words {
+                let targetZh = w.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? w.word : w.zhSummary
+                var distractors = allMeanings.filter { $0 != targetZh }.shuffled().prefix(3)
+                while distractors.count < 3 {
+                    let fallbacks = ["宇宙飞船", "星期三", "图书馆", "勇敢的", "博物馆", "练习本"]
+                    if let extra = fallbacks.first(where: { $0 != targetZh && !distractors.contains($0) }) {
+                        distractors.append(extra)
+                    } else {
+                        break
+                    }
+                }
+                choicesMap[w.id] = ([targetZh] + distractors).shuffled()
+            }
+            recognitionChoicesByWordId = choicesMap
+            screen = .recognitionCheck
+            if let first = res.words.first {
+                speakWord(first.word)
+            }
+        } catch {
+            showBanner("启动三会打卡失败：\(error.localizedDescription)")
+        }
+    }
+
+    func pickRecognitionMeaning(_ choice: String) {
+        guard recognitionStep == .listenPickMeaning, recognitionIndex < recognitionWords.count else { return }
+        let word = recognitionWords[recognitionIndex]
+        let expected = word.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? word.word : word.zhSummary
+        recognitionListenPicked = choice
+        recognitionListenCorrect = (choice == expected)
+        recognitionStep = .readAloudSelfCheck
+        speakWord(word.word)
+    }
+
+    func completeRecognitionCurrentWord(canReadAloud: Bool) {
+        guard recognitionStep == .readAloudSelfCheck, recognitionIndex < recognitionWords.count else { return }
+        let word = recognitionWords[recognitionIndex]
+        let passed = recognitionListenCorrect && canReadAloud
+        recognitionResults[word.id] = passed ? "correct" : "wrong"
+        if recognitionIndex < recognitionWords.count - 1 {
+            recognitionIndex += 1
+            recognitionListenPicked = nil
+            recognitionListenCorrect = false
+            recognitionStep = .listenPickMeaning
+            speakWord(recognitionWords[recognitionIndex].word)
+        } else {
+            Task { await submitRecognitionCheck() }
+        }
+    }
+
+    func submitRecognitionCheck() async {
+        guard let session = recognitionSession, !isSubmittingRecognition else { return }
+        isSubmittingRecognition = true
+        defer { isSubmittingRecognition = false }
+        let items = recognitionWords.map { w in
+            EnglishSessionSubmitItem(wordId: w.id, result: recognitionResults[w.id] ?? "wrong")
+        }
+        let duration = max(0, Int(Date().timeIntervalSince(recognitionStartedAt)))
+        do {
+            let res = try await pairing.submitEnglishSession(
+                sessionId: session.id,
+                items: items,
+                durationSec: duration
+            )
+            let wrongList = recognitionWords.filter { recognitionResults[$0.id] == "wrong" }
+            recognitionSummary = EnglishRecognitionSummary(
+                total: recognitionWords.count,
+                correct: res.session.correctCount,
+                wrong: res.session.wrongCount,
+                newlyMastered: res.newlyMastered ?? 0,
+                wrongWords: wrongList,
+                reward: res.reward
+            )
+            recognitionStep = .completed
+            await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+            await refreshAll()
+            if englishCalendar != nil {
+                await loadEnglishCalendar(startDay: calendarStartDay)
+            }
+        } catch {
+            showBanner("提交三会打卡失败：\(error.localizedDescription)")
         }
     }
 

@@ -231,6 +231,31 @@ if (existsSync(dsPath)) {
   }
 }
 
+// E10: Dabing pet look single resolver invariant (no bypassing DabingLookResolver in DabingSpriteCanvas)
+const dabingCanvasPath = join(repoRoot, "App", "Sources", "Host", "DabingPet", "DabingSpriteCanvas.swift");
+if (existsSync(dabingCanvasPath)) {
+  const canvasSrc = readFileSync(dabingCanvasPath, "utf8");
+  if (!canvasSrc.includes("DabingLookResolver.resolve")) {
+    addViolation("E10-dabing-single-look-resolver", "App/Sources/Host/DabingPet/DabingSpriteCanvas.swift", 0, "DabingSpriteCanvas must delegate headwear/holiday-cap resolution to DabingLookResolver.resolve");
+  }
+}
+
+// E11: English word views must show complete word alongside syllables (no syllable-only regression)
+for (const rel of [
+  "App/Sources/Host/EnglishStudy/EnglishWordCardView.swift",
+  "App/Sources/Host/EnglishStudy/EnglishDictationStageView.swift",
+  "App/Sources/Host/EnglishStudy/EnglishChoiceTrainingView.swift",
+  "App/Sources/Host/EnglishStudy/EnglishTrainingStageShell.swift",
+]) {
+  const full = join(repoRoot, rel);
+  if (existsSync(full)) {
+    const src = readFileSync(full, "utf8");
+    if (!src.includes("EnglishWordWithSyllablesView")) {
+      addViolation("E11-english-complete-word-with-syllables", rel, 0, "Must use EnglishWordWithSyllablesView so the complete word is always shown alongside syllables");
+    }
+  }
+}
+
 if (violations.length > 0) {
   console.error(`Xiaoya repo lint FAILED (${violations.length} violation${violations.length === 1 ? "" : "s"}):`);
   for (const v of violations) console.error(`  - ${v}`);

@@ -154,6 +154,8 @@ struct ChineseParentWordManagerView: View {
             if !kindFilter.isEmpty {
                 if kindFilter == "__exercise__" {
                     if w.exercise == nil { return false }
+                } else if kindFilter == "pinyin_char" || kindFilter == "polyphone" {
+                    if w.wordKind != kindFilter { return false }
                 } else if w.exercise != nil || w.wordKind != kindFilter {
                     return false
                 }
@@ -394,11 +396,12 @@ struct ChineseParentWordManagerView: View {
                         selection: $kindFilter,
                         options: [
                             ("", "全部类型"),
-                            ("vocab", "词语"),
-                            ("idiom", "成语/四字"),
+                            ("vocab", "写字词语"),
+                            ("pinyin_char", "识字注音"),
                             ("polyphone", "多音字"),
+                            ("idiom", "成语/四字"),
                             ("confusable", "易混词"),
-                            ("__exercise__", "注音/多音题"),
+                            ("__exercise__", "全部注音/多音题"),
                         ]
                     )
 

@@ -216,18 +216,13 @@ struct EnglishDictationStageView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 8) {
-                                if word.displayChunks.count > 1 {
-                                    EnglishPhonicsSyllableBlocksView(
-                                        chunks: word.displayChunks,
-                                        accent: accent,
-                                        size: .mini,
-                                        showSeparator: true
-                                    )
-                                } else {
-                                    Text(word.word)
-                                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                                        .foregroundStyle(XiaoyaPalette.ink)
-                                }
+                                EnglishWordWithSyllablesView(
+                                    word: word.word,
+                                    chunks: word.displayChunks,
+                                    accent: accent,
+                                    wordFontSize: XiaoyaType.sectionTitle,
+                                    syllableSize: .mini
+                                )
                                 if isSkipped {
                                     Text("已标不会")
                                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))

@@ -116,27 +116,29 @@ struct EnglishChoiceTrainingView: View {
                     .foregroundStyle(XiaoyaPalette.ink)
                     .multilineTextAlignment(.center)
                 if answered {
-                    HStack(spacing: 8) {
-                        if card.chunks.count > 1 {
-                            EnglishPhonicsSyllableBlocksView(
-                                chunks: card.chunks,
-                                accent: accent,
-                                size: .compact,
-                                showSeparator: true,
-                                onTapChunk: { _ in training.replayCurrentAudio() }
-                            )
+                    VStack(spacing: 8) {
+                        EnglishWordWithSyllablesView(
+                            word: card.word,
+                            chunks: card.chunks,
+                            accent: accent,
+                            wordFontSize: 28,
+                            syllableSize: .compact,
+                            alignment: .center,
+                            onTapChunk: { _ in training.replayCurrentAudio() }
+                        )
+                        HStack(spacing: 8) {
+                            if !card.phoneticUs.isEmpty {
+                                Text(card.phoneticUs)
+                                    .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            }
+                            Button {
+                                training.replayCurrentAudio()
+                            } label: {
+                                Label("听发音 (R)", systemImage: "speaker.wave.2")
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         }
-                        if !card.phoneticUs.isEmpty {
-                            Text(card.phoneticUs)
-                                .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        }
-                        Button {
-                            training.replayCurrentAudio()
-                        } label: {
-                            Label("听发音 (R)", systemImage: "speaker.wave.2")
-                        }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
                 } else {
                     Text("选出对应的英文单词")

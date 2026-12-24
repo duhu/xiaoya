@@ -327,6 +327,39 @@ struct ChineseDictationCalendarView: View {
 
             XiaoyaHairlineDivider()
 
+            if !ov.missedLessons.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Circle().fill(coralRed).frame(width: 7, height: 7)
+                        Text("有 \(ov.missedLessons.count) 节逾期未默课")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(coralRed)
+                    }
+                    Text(ov.missedLessons.map { XiaoyaTextSanitizer.clean($0.resolvedLabel) }.joined(separator: "、"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        Task {
+                            await controller.rebalanceMissedLessons(deadlineDay: "2027-01-02", maxLessonNo: 18)
+                        }
+                    } label: {
+                        Label("均衡补排至 1/2（一课不落）", systemImage: "calendar.badge.plus")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                    .disabled(controller.isLoadingCalendar)
+                }
+
+                XiaoyaHairlineDivider()
+            }
+
+            if let vw = ov.vocabWords, let pw = ov.pinyinWords, let poly = ov.polyphoneWords {
+                Text("统一词库：写字 \(vw) · 识字注音 \(pw) · 多音字 \(poly)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(muted)
+                    .monospacedDigit()
+            }
+
             VStack(alignment: .leading, spacing: 3) {
                 Text("排期规则 · \(rs.totalRounds)轮（\(chain)天）")
                     .font(.system(size: 13.5, weight: .semibold, design: .rounded))
@@ -1043,8 +1076,7 @@ struct ChineseDictationCalendarView: View {
             let list = grouped[key] ?? []
             let title: String
             if let ref = lessonById[key] {
-                let cleanTitle = XiaoyaTextSanitizer.clean(ref.title)
-                title = cleanTitle.isEmpty ? "第 \(ref.lessonNo) 课" : "第 \(ref.lessonNo) 课《\(cleanTitle)》"
+                title = XiaoyaTextSanitizer.clean(ref.resolvedLabel)
             } else if key.hasPrefix("tag:") {
                 title = XiaoyaTextSanitizer.clean(String(key.dropFirst(4)))
             } else if let firstReason = list.first?.reason {

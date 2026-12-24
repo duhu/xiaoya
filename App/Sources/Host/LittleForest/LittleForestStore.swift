@@ -868,6 +868,34 @@ final class LittleForestStore: ObservableObject {
     }
 
     @discardableResult
+    func unequipOutfit() -> Bool {
+        snapshot.equippedOutfit = "none"
+        guard enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": "none"]) else {
+            return false
+        }
+        showToast("已摘下大饼的节日套装，恢复清爽原版～")
+        return true
+    }
+
+    @discardableResult
+    func equipUnlockedOutfit(_ outfitId: String) -> Bool {
+        let trimmed = outfitId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = trimmed.isEmpty ? "none" : trimmed
+        if target == "none" {
+            return unequipOutfit()
+        }
+        guard snapshot.unlockedOutfits.contains(target) else { return false }
+        snapshot.equippedOutfit = target
+        guard enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": target]) else {
+            return false
+        }
+        if let name = snapshot.outfitCatalog.first(where: { $0.id == target })?.name {
+            showToast("大饼换上「\(name)」啦！")
+        }
+        return true
+    }
+
+    @discardableResult
     func buyOrEquipOutfit(_ outfit: ForestOutfitOption) -> (equipped: Bool, unlockedNow: Bool) {
         if snapshot.unlockedOutfits.contains(outfit.id) {
             snapshot.equippedOutfit = outfit.id

@@ -7,6 +7,19 @@ struct EnglishWordCardView: View {
     @ObservedObject var controller: EnglishStudyController
     let accent: Color
 
+    @State private var isShowingAddWordSheet = false
+
+    private var visibleCatalogWords: [EnglishWordItem] {
+        switch controller.masteryLevelFilter {
+        case "four_skills":
+            return controller.catalogWords.filter { !$0.isThreeSkills }
+        case "three_skills":
+            return controller.catalogWords.filter { $0.isThreeSkills }
+        default:
+            return controller.catalogWords
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             catalogToolbar
@@ -19,6 +32,14 @@ struct EnglishWordCardView: View {
                 detailCardColumn
                     .frame(width: 416, alignment: .leading)
             }
+        }
+        .sheet(isPresented: $isShowingAddWordSheet) {
+            EnglishAddWordSheet(
+                controller: controller,
+                accent: accent,
+                initialBookCode: controller.activeWordbook?.code ?? (controller.wordbooks.first?.code ?? ""),
+                initialUnitTag: controller.selectedUnitTag
+            )
         }
         .onAppear {
             if controller.catalogWords.isEmpty {
@@ -72,6 +93,13 @@ struct EnglishWordCardView: View {
                     .overlay(Capsule().strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1))
                     .disabled(controller.catalogTotal == 0)
                 }
+
+                Button {
+                    isShowingAddWordSheet = true
+                } label: {
+                    Label("添加词汇", systemImage: "plus")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
                 Button {
                     launchCurrentCatalogDictation(randomLimit: 10)
@@ -135,6 +163,23 @@ struct EnglishWordCardView: View {
                     .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                 Spacer()
+            }
+
+            HStack(spacing: 4) {
+                ForEach([("all", "全部"), ("four_skills", "四会"), ("three_skills", "三会")], id: \.0) { code, label in
+                    let active = controller.masteryLevelFilter == code
+                    Button {
+                        controller.masteryLevelFilter = code
+                    } label: {
+                        Text(label)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: active ? .semibold : .medium))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                            .background(active ? accent.opacity(0.13) : XiaoyaPalette.subtleSurface, in: Capsule())
+                    }
+                    .buttonStyle(WordbankHoverButtonStyle())
+                }
             }
 
             HStack(spacing: 6) {
@@ -202,12 +247,12 @@ struct EnglishWordCardView: View {
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 48)
-            } else if controller.catalogWords.isEmpty {
+            } else if visibleCatalogWords.isEmpty {
                 VStack(spacing: 8) {
                     Text("当前范围暂无单词")
                         .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("可以切换上方教材词书，或回到「今日默写」随手查词。")
+                    Text("可以切换上方教材词书、调整四会/三会筛选，或点击「添加词汇」补充生词。")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
@@ -215,7 +260,7 @@ struct EnglishWordCardView: View {
                 .padding(.vertical, 52)
             } else {
                 LazyVStack(spacing: 0) {
-                    ForEach(controller.catalogWords) { item in
+                    ForEach(visibleCatalogWords) { item in
                         wordListRow(item)
                         XiaoyaHairlineDivider()
                     }
@@ -275,25 +320,28 @@ struct EnglishWordCardView: View {
                 controller.selectWord(item)
             } label: {
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .center, spacing: 8) {
-                            if item.displayChunks.count > 1 {
-                                EnglishPhonicsSyllableBlocksView(
-                                    chunks: item.displayChunks,
-                                    accent: accent,
-                                    size: .mini,
-                                    showSeparator: true
-                                )
-                            } else {
-                                Text(item.word)
-                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
-                                    .foregroundStyle(XiaoyaPalette.ink)
-                            }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            EnglishWordWithSyllablesView(
+                                word: item.word,
+                                chunks: item.displayChunks,
+                                accent: accent,
+                                wordFontSize: XiaoyaType.body,
+                                syllableSize: .mini
+                            )
                             if !item.phoneticUs.isEmpty {
                                 Text(item.phoneticUs)
                                     .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
                                     .foregroundStyle(XiaoyaPalette.tertiaryInk)
                                     .lineLimit(1)
+                            }
+                            if item.isCustomAdded == true {
+                                Text("自加")
+                                    .font(XiaoyaType.rounded(11, weight: .semibold))
+                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(accent.opacity(0.11), in: Capsule())
                             }
                         }
                         Text("\(item.primaryPos)\(item.primaryPos.isEmpty ? "" : " ")\(item.zhSummary)")
@@ -302,12 +350,30 @@ struct EnglishWordCardView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    HStack(spacing: 5) {
-                        Circle().fill(dotColor).frame(width: 6, height: 6)
-                        Text(item.dictationCount > 0 ? "\(item.statusLabel) · 默\(item.dictationCount)" : item.statusLabel)
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    HStack(spacing: 6) {
+                        Button {
+                            Task { await controller.toggleWordMasteryLevel(item) }
+                        } label: {
+                            Text(item.isThreeSkills ? "三会" : "四会")
+                                .font(XiaoyaType.rounded(11.5, weight: .semibold))
+                                .foregroundStyle(item.isThreeSkills ? XiaoyaPalette.statusAmber : XiaoyaAccentContrast(accent).onPaper)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    (item.isThreeSkills ? XiaoyaPalette.statusAmber : accent).opacity(0.12),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("点击切换四会（听写拼）与三会（听读认）")
+
+                        HStack(spacing: 5) {
+                            Circle().fill(dotColor).frame(width: 6, height: 6)
+                            Text(item.dictationCount > 0 ? "\(item.statusLabel) · 默\(item.dictationCount)" : item.statusLabel)
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
                     }
                 }
                 .contentShape(Rectangle())
@@ -327,6 +393,19 @@ struct EnglishWordCardView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 8) {
                         statusChip(word)
+                        Button {
+                            Task { await controller.toggleWordMasteryLevel(word) }
+                        } label: {
+                            Text(word.masteryLevelLabel)
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(word.isThreeSkills ? XiaoyaPalette.statusAmber : XiaoyaAccentContrast(accent).onPaper)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background((word.isThreeSkills ? XiaoyaPalette.statusAmber : accent).opacity(0.11), in: Capsule())
+                        }
+                        .buttonStyle(WordbankHoverButtonStyle())
+                        .help("点击切换四会 / 三会")
+
                         if !word.tagSummary.isEmpty {
                             Text(word.tagSummary)
                                 .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
@@ -334,6 +413,12 @@ struct EnglishWordCardView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
+                        Button {
+                            Task { await controller.pinWordToCalendar(word) }
+                        } label: {
+                            Label("加入今日日历", systemImage: "calendar.badge.plus")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
 
                     syllableRow(word)
@@ -573,11 +658,12 @@ struct EnglishWordCardView: View {
     }
 
     private func syllableRow(_ word: EnglishWordItem) -> some View {
-        EnglishPhonicsSyllableBlocksView(
+        EnglishWordWithSyllablesView(
+            word: word.word,
             chunks: word.displayChunks,
             accent: accent,
-            size: .regular,
-            showSeparator: true,
+            wordFontSize: 32,
+            syllableSize: .regular,
             activeIndex: controller.activeSyllableIndex,
             onTapChunk: { _ in
                 controller.speakSyllables(for: word)
@@ -730,6 +816,186 @@ enum EnglishSyllableBlockSize {
         case .regular: return 6
         case .compact: return 5
         case .mini: return 3
+        }
+    }
+}
+
+struct EnglishWordWithSyllablesView: View {
+    let word: String
+    let chunks: [String]
+    let accent: Color
+    var wordFontSize: CGFloat = 24
+    var syllableSize: EnglishSyllableBlockSize = .compact
+    var alignment: HorizontalAlignment = .leading
+    var activeIndex: Int? = nil
+    var onTapChunk: ((Int) -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: syllableSize == .mini ? 3 : 6) {
+            Text(word)
+                .font(XiaoyaType.rounded(wordFontSize, weight: .bold))
+                .foregroundStyle(XiaoyaPalette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if chunks.count > 1 {
+                EnglishPhonicsSyllableBlocksView(
+                    chunks: chunks,
+                    accent: accent,
+                    size: syllableSize,
+                    showSeparator: true,
+                    activeIndex: activeIndex,
+                    onTapChunk: onTapChunk
+                )
+            }
+        }
+    }
+}
+
+private struct EnglishAddWordSheet: View {
+    @ObservedObject var controller: EnglishStudyController
+    let accent: Color
+    let initialBookCode: String
+    let initialUnitTag: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedBookCode: String = ""
+    @State private var unitTag: String = ""
+    @State private var masteryLevel: String = "four_skills"
+    @State private var addToTodayCalendar: Bool = true
+    @State private var rawLines: String = ""
+    @State private var isSubmitting = false
+
+    private var availableUnits: [String] {
+        controller.wordbooks
+            .first(where: { $0.code == selectedBookCode })?
+            .units?.map(\.unitTag) ?? []
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("添加新词到词库")
+                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text("支持单条添加或批量粘贴（每行一个词，可写「word, 中文, 三会」）；系统会自动补全音标、音节和美音")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("归属词书")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Picker("", selection: $selectedBookCode) {
+                        Text("自定义词库").tag("")
+                        ForEach(controller.wordbooks) { wb in
+                            Text("\(wb.title) (\(wb.code))").tag(wb.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 210)
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("归属单元（可选）")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    HStack(spacing: 6) {
+                        TextField("如 Unit 3", text: $unitTag)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 140)
+                        if !availableUnits.isEmpty {
+                            Menu("选单元") {
+                                ForEach(availableUnits, id: \.self) { u in
+                                    Button(u) { unitTag = u }
+                                }
+                            }
+                            .menuStyle(.borderlessButton)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("默认掌握级别")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    HStack(spacing: 6) {
+                        ForEach([
+                            ("four_skills", "四会（听·说·读·写）"),
+                            ("three_skills", "三会（听·说·读认，不默写）"),
+                        ], id: \.0) { code, label in
+                            let active = masteryLevel == code
+                            Button {
+                                masteryLevel = code
+                            } label: {
+                                Text(label)
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: active ? .semibold : .medium))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6)
+                                    .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                                    .background(active ? accent.opacity(0.14) : XiaoyaPalette.subtleSurface, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Spacer()
+                Toggle("同步加入今日日历", isOn: $addToTodayCalendar)
+                    .toggleStyle(.checkbox)
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("单词清单（每行一词，支持逗号或 Tab 分隔释义与级别）")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                TextEditor(text: $rawLines)
+                    .font(XiaoyaType.mono(XiaoyaType.body, weight: .regular))
+                    .frame(height: 150)
+                    .padding(8)
+                    .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1)
+                    )
+                Text("示例：astronaut, 宇航员, 四会   或   planetarium, 天文馆, 三会")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+            }
+
+            HStack {
+                Spacer()
+                Button(isSubmitting ? "正在入库…" : "确认添加") {
+                    Task {
+                        isSubmitting = true
+                        let ok = await controller.importCustomWords(
+                            tagBook: selectedBookCode,
+                            tagUnit: unitTag.trimmingCharacters(in: .whitespacesAndNewlines),
+                            lines: rawLines,
+                            masteryLevel: masteryLevel,
+                            addToTodayCalendar: addToTodayCalendar
+                        )
+                        isSubmitting = false
+                        if ok { dismiss() }
+                    }
+                }
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                .disabled(isSubmitting || rawLines.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 560)
+        .background(XiaoyaPalette.stagePaper)
+        .onAppear {
+            selectedBookCode = initialBookCode
+            unitTag = initialUnitTag
         }
     }
 }

@@ -872,6 +872,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
     public let attempts: [ChineseStudyDictationAttemptPayload]
     public let isComeback: Bool?
     public let kind: String?
+    public let track: String?
 
     public init(
         sessionId: String,
@@ -879,7 +880,8 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         lessonIds: [String],
         attempts: [ChineseStudyDictationAttemptPayload],
         isComeback: Bool? = nil,
-        kind: String? = nil
+        kind: String? = nil,
+        track: String? = nil
     ) {
         self.sessionId = sessionId
         self.day = day
@@ -887,6 +889,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         self.attempts = attempts
         self.isComeback = isComeback
         self.kind = kind
+        self.track = track
     }
 }
 

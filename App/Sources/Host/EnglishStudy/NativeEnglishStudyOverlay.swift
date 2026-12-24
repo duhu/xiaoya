@@ -24,6 +24,8 @@ struct NativeEnglishStudyOverlay: View {
         switch controller.screen {
         case .dictation:
             return controller.dictationPhase != .setup
+        case .recognitionCheck:
+            return true
         case .training:
             return controller.training.phase == .active
         default:
@@ -43,6 +45,8 @@ struct NativeEnglishStudyOverlay: View {
             case .completed: return "默写完成"
             case .setup: return "纸上防偷看默写"
             }
+        case .recognitionCheck:
+            return controller.recognitionTitle
         case let .training(kind):
             return controller.training.customSessionTitle ?? kind.title
         default:
@@ -56,8 +60,10 @@ struct NativeEnglishStudyOverlay: View {
         }
         switch controller.screen {
         case .today: return "今日默写"
+        case .calendar: return "英文默写与三会日历"
         case .cards: return "词库与点读"
         case .dictation: return "纸上防偷看默写"
+        case .recognitionCheck: return "三会词听读认打卡"
         case .challenge: return "连击闯关挑战"
         case .questMap: return "单元寻宝三连关"
         case let .training(kind): return "\(kind.group.title) · \(kind.title)"
@@ -126,6 +132,8 @@ struct NativeEnglishStudyOverlay: View {
                         controller.training.stopAllActivity()
                         if controller.screen == .dictation {
                             controller.dictationPhase = .setup
+                        } else if controller.screen == .recognitionCheck {
+                            controller.screen = .calendar
                         } else if controller.training.isChallengeMode {
                             controller.screen = .challenge
                         } else {
@@ -176,10 +184,14 @@ struct NativeEnglishStudyOverlay: View {
                             switch controller.screen {
                             case .today:
                                 todayView
+                            case .calendar:
+                                EnglishDictationCalendarView(controller: controller, accent: accent)
                             case .cards:
                                 EnglishWordCardView(controller: controller, accent: accent)
                             case .dictation:
                                 EnglishDictationStageView(controller: controller, accent: accent)
+                            case .recognitionCheck:
+                                EnglishRecognitionCheckView(controller: controller, accent: accent)
                             case .challenge:
                                 EnglishChallengeHubView(controller: controller, accent: accent)
                             case .questMap:
@@ -309,19 +321,14 @@ struct NativeEnglishStudyOverlay: View {
                         XiaoyaHairlineDivider()
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
-                                if result.word.displayChunks.count > 1 {
-                                    EnglishPhonicsSyllableBlocksView(
-                                        chunks: result.word.displayChunks,
-                                        accent: accent,
-                                        size: .compact,
-                                        showSeparator: true,
-                                        onTapChunk: { _ in controller.speakWord(result.word.word) }
-                                    )
-                                } else {
-                                    Text(result.word.word)
-                                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
-                                        .foregroundStyle(XiaoyaPalette.ink)
-                                }
+                                EnglishWordWithSyllablesView(
+                                    word: result.word.word,
+                                    chunks: result.word.displayChunks,
+                                    accent: accent,
+                                    wordFontSize: XiaoyaType.cardTitle,
+                                    syllableSize: .mini,
+                                    onTapChunk: { _ in controller.speakWord(result.word.word) }
+                                )
                                 if !result.word.phoneticUs.isEmpty {
                                     Text(result.word.phoneticUs)
                                         .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
@@ -723,6 +730,13 @@ private struct EnglishStudyGroupedSidebar: View {
                 badgeIsWarning: false
             ),
             XiaoyaWindowSidebarItem(
+                id: EnglishStudyScreen.calendar.sidebarId,
+                title: "默写日历",
+                symbol: "calendar",
+                badgeCount: controller.englishCalendar?.overview.missedSlots.count ?? 0,
+                badgeIsWarning: (controller.englishCalendar?.overview.missedSlots.count ?? 0) > 0
+            ),
+            XiaoyaWindowSidebarItem(
                 id: EnglishStudyScreen.dictation.sidebarId,
                 title: "纸上默写",
                 symbol: "pencil.and.outline",
@@ -851,6 +865,9 @@ private struct EnglishStudyGroupedSidebar: View {
         switch next {
         case .today:
             controller.screen = .today
+        case .calendar:
+            controller.screen = .calendar
+            Task { await controller.loadEnglishCalendar(startDay: controller.calendarStartDay) }
         case .cards:
             controller.screen = .cards
             if controller.catalogWords.isEmpty {
@@ -858,6 +875,8 @@ private struct EnglishStudyGroupedSidebar: View {
             }
         case .dictation:
             controller.screen = .dictation
+        case .recognitionCheck:
+            controller.screen = .recognitionCheck
         case .challenge:
             controller.screen = .challenge
         case .questMap:

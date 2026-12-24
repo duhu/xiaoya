@@ -630,7 +630,11 @@ struct NativeGiftShopOverlay: View {
             Spacer(minLength: 8)
 
             if isEquipped {
-                XiaoyaStatusBadge(text: "已穿戴", symbol: "checkmark", tint: accentInk)
+                Button("卸下") {
+                    dabingPet.selectOutfit("none")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
+                .fixedSize()
             } else if isUnlocked {
                 Button("换上") {
                     let res = store.buyOrEquipOutfit(outfit)

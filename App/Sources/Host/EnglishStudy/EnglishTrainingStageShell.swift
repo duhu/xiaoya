@@ -381,18 +381,13 @@ struct EnglishTrainingStageShell: View {
                     VStack(spacing: 0) {
                         ForEach(Array(summary.wrongCards.enumerated()), id: \.element.id) { idx, card in
                             HStack(spacing: 12) {
-                                if card.chunks.count > 1 {
-                                    EnglishPhonicsSyllableBlocksView(
-                                        chunks: card.chunks,
-                                        accent: accent,
-                                        size: .mini,
-                                        showSeparator: true
-                                    )
-                                } else {
-                                    Text(card.word)
-                                        .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
-                                        .foregroundStyle(XiaoyaPalette.ink)
-                                }
+                                EnglishWordWithSyllablesView(
+                                    word: card.word,
+                                    chunks: card.chunks,
+                                    accent: accent,
+                                    wordFontSize: XiaoyaType.body,
+                                    syllableSize: .mini
+                                )
                                 if !card.phoneticUs.isEmpty {
                                     Text(card.phoneticUs)
                                         .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))

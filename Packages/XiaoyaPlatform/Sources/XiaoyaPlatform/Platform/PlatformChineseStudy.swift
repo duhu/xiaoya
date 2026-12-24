@@ -45,12 +45,24 @@ public struct PlatformChineseStudyBatchActionResponse: Codable, Equatable, Senda
 public struct PlatformDictationCalendarMissedLesson: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let lessonNo: Int
+    public let textbookLessonNo: Int?
+    public let displayLabel: String?
     public let title: String
     public let scheduledDay: String
     public let mode: String
     public let wordCount: Int
     public let pinyinCount: Int
     public let polyphoneCount: Int
+
+    public var resolvedLabel: String {
+        if let lbl = displayLabel, !lbl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return lbl
+        }
+        if let tb = textbookLessonNo {
+            return title.isEmpty ? "第\(tb)课" : "第\(tb)课《\(title)》"
+        }
+        return title.isEmpty ? "第\(lessonNo)课" : title
+    }
 }
 
 public struct PlatformDictationCalendarRulesSummary: Codable, Equatable, Sendable {
@@ -67,6 +79,9 @@ public struct PlatformDictationCalendarRulesSummary: Codable, Equatable, Sendabl
 
 public struct PlatformDictationCalendarPoolOverview: Codable, Equatable, Sendable {
     public let totalWords: Int
+    public let vocabWords: Int?
+    public let pinyinWords: Int?
+    public let polyphoneWords: Int?
     public let activeWords: Int
     public let masteredWords: Int
     public let totalActiveErrors: Int
@@ -85,6 +100,8 @@ public struct PlatformDictationCalendarPoolOverview: Codable, Equatable, Sendabl
 public struct PlatformDictationCalendarLessonRef: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let lessonNo: Int
+    public let textbookLessonNo: Int?
+    public let displayLabel: String?
     public let title: String
     public let mode: String
     public let status: String
@@ -92,6 +109,16 @@ public struct PlatformDictationCalendarLessonRef: Codable, Equatable, Identifiab
     public let wordCount: Int
     public let pinyinCount: Int
     public let polyphoneCount: Int
+
+    public var resolvedLabel: String {
+        if let lbl = displayLabel, !lbl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return lbl
+        }
+        if let tb = textbookLessonNo {
+            return title.isEmpty ? "第\(tb)课" : "第\(tb)课《\(title)》"
+        }
+        return title.isEmpty ? "第\(lessonNo)课" : "第\(lessonNo)课《\(title)》"
+    }
 }
 
 public struct PlatformDictationCalendarActualItem: Codable, Equatable, Identifiable, Sendable {
@@ -849,6 +876,53 @@ extension PlatformPairingClient {
             throw err
         }
         return (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
+    }
+
+    public func syncChineseCurriculumCatalog(day: String? = nil) async throws {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/curriculum/sync")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: String] = [:]
+        if let day { body["day"] = day }
+        req.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+    }
+
+    public func rebalanceChineseLessons(
+        startDay: String,
+        deadlineDay: String,
+        maxLessonNo: Int? = nil,
+        dryRun: Bool = false
+    ) async throws {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/lessons/rebalance")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        struct RebalanceBody: Encodable {
+            let startDay: String
+            let deadlineDay: String
+            let maxLessonNo: Int?
+            let dryRun: Bool
+        }
+        req.httpBody = try JSONEncoder().encode(
+            RebalanceBody(startDay: startDay, deadlineDay: deadlineDay, maxLessonNo: maxLessonNo, dryRun: dryRun)
+        )
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
     }
 
     /// Fetches the latest authoritative Growth Engine v4 snapshot immediately after a study submission.

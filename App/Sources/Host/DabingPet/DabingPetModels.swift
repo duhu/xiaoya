@@ -217,6 +217,7 @@ struct DabingPetSettings: Codable, Equatable, Sendable {
     var speechMode: DabingSpeechMode = .frequent
     var focusBehavior: DabingFocusBehavior = .sleep
     var accessory: DabingAccessory = .none
+    var suppressHolidayCap: Bool = false
     var reminderInterval: DabingReminderInterval = .fortyFiveMin
     var enableCircadianRhythm: Bool = true
     var enablePhysics: Bool = true
@@ -229,7 +230,7 @@ struct DabingPetSettings: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case scalePreset, anglePreference, activityLevel, roamZone, moveSpeed
-        case speechMode, focusBehavior, accessory, reminderInterval, enableCircadianRhythm
+        case speechMode, focusBehavior, accessory, suppressHolidayCap, reminderInterval, enableCircadianRhythm
         case enablePhysics, enableEyeTracking, enableHoverPetting, enableParticles, enableHaptics
         case enableVoiceInteraction, enableVoiceHotkey
     }
@@ -246,6 +247,7 @@ struct DabingPetSettings: Codable, Equatable, Sendable {
         speechMode = try c.decodeIfPresent(DabingSpeechMode.self, forKey: .speechMode) ?? .frequent
         focusBehavior = try c.decodeIfPresent(DabingFocusBehavior.self, forKey: .focusBehavior) ?? .sleep
         accessory = try c.decodeIfPresent(DabingAccessory.self, forKey: .accessory) ?? .none
+        suppressHolidayCap = try c.decodeIfPresent(Bool.self, forKey: .suppressHolidayCap) ?? false
         reminderInterval = try c.decodeIfPresent(DabingReminderInterval.self, forKey: .reminderInterval) ?? .fortyFiveMin
         enableCircadianRhythm = try c.decodeIfPresent(Bool.self, forKey: .enableCircadianRhythm) ?? true
         enablePhysics = try c.decodeIfPresent(Bool.self, forKey: .enablePhysics) ?? true

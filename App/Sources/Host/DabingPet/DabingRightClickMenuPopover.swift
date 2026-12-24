@@ -8,6 +8,7 @@ import XiaoyaPlatform
 @MainActor
 struct DabingRightClickMenuPopover: View {
     @ObservedObject var controller: NativeDabingPetController
+    @ObservedObject private var growth = XiaoyaOSKernel.shared.growth
     @ObservedObject private var praiseService = XiaoyaOSKernel.shared.homeworkPraise
     let stageSize: CGSize
     let accent: Color
@@ -196,6 +197,36 @@ struct DabingRightClickMenuPopover: View {
                 }
             }
 
+            // Inline Outfit Picker (lets kids & parents remove Santa hat/collar or switch unlocked outfits directly)
+            let unlockedOutfits = growth.snapshot.outfitCatalog.filter { growth.snapshot.unlockedOutfits.contains($0.id) }
+            if !unlockedOutfits.isEmpty || controller.profile.outfitId != "none" {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("节日套装")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        let currentOutfitName = unlockedOutfits.first(where: { $0.id == controller.profile.outfitId })?.name ?? "无（原版）"
+                        Text(currentOutfitName)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 5) {
+                        optionChip("无", selected: controller.profile.outfitId == "none") {
+                            controller.selectOutfit("none")
+                        }
+                        ForEach(unlockedOutfits) { outfit in
+                            let shortName = outfit.id == "santa_suit" ? "圣诞帽"
+                                : (outfit.id == "winter_cape" ? "冬日斗篷"
+                                   : (outfit.id == "star_crown" ? "星光皇冠" : outfit.name))
+                            optionChip(shortName, selected: controller.profile.outfitId == outfit.id) {
+                                controller.selectOutfit(outfit.id)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Inline Head Accessory Picker
             VStack(alignment: .leading, spacing: 6) {
                 Text("头饰配饰")
@@ -203,9 +234,8 @@ struct DabingRightClickMenuPopover: View {
                     .foregroundStyle(.secondary)
                 HStack(spacing: 5) {
                     ForEach(DabingAccessory.allCases) { acc in
-                        optionChip(acc.label, selected: s.accessory == acc) {
-                            controller.updateSettings { $0.accessory = acc }
-                            controller.say(acc == .none ? "摘下头饰轻轻松松～" : "戴上「\(acc.label)」啦，精神吗？", duration: 2.2, interactive: true)
+                        optionChip(acc.label, selected: s.accessory == acc && (controller.profile.outfitId == "none" || acc == .glasses)) {
+                            controller.selectAccessory(acc)
                         }
                     }
                 }

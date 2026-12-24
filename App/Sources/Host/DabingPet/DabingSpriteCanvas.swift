@@ -1512,22 +1512,19 @@ struct DabingSpriteCanvas: View {
     }
 
     private func drawHeadAccessory(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
-        // Growth Engine v4 Seasonal & Achievement Outfits (rendered over head/crown)
-        if outfitId != "none" {
+        let resolved = DabingLookResolver.resolve(
+            outfitId: outfitId,
+            accessory: settings.accessory,
+            focusActive: focusActive,
+            christmasSeason: christmasSeason,
+            suppressHolidayCap: settings.suppressHolidayCap
+        )
+        if resolved.outfitId != "none" {
             drawSeasonalOutfitOverlay(in: &ctx, cx: cx, eyeY: eyeY, topY: topY, scale: s, isSide: isSide)
-            // Keep focus glasses when wearing a seasonal hat/crown, but suppress competing headwear (.bow/.cap/.sprout).
-            if (outfitId == "santa_suit" || outfitId == "winter_cape" || outfitId == "star_crown"),
-               activeAccessory != .glasses {
-                return
-            }
-        } else if christmasSeason {
-            // Complimentary festive mini knitted Santa cap during Christmas week (keeps full santa_suit cape + bell special)
+        } else if resolved.showFestiveMiniCap {
             drawFestiveMiniSantaCap(in: &ctx, cx: cx, topY: topY, scale: s, isSide: isSide)
-            if activeAccessory != .glasses {
-                return
-            }
         }
-        switch activeAccessory {
+        switch resolved.accessory {
         case .none:
             return
         case .glasses:
