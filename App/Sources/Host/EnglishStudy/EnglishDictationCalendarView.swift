@@ -188,16 +188,16 @@ struct EnglishDictationCalendarView: View {
 
                 if total > 0 {
                     Text("\(total)词")
-                        .font(XiaoyaType.rounded(11, weight: .semibold))
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(hasWrong ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
                 } else if let actual = day.actual, actual.totalCount > 0 {
-                    Text("已默\(actual.totalCount)")
-                        .font(XiaoyaType.rounded(10.5, weight: .medium))
+                    Text("默\(actual.totalCount)")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
                         .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                 } else {
                     Text("—")
-                        .font(XiaoyaType.rounded(11))
+                        .font(XiaoyaType.rounded(XiaoyaType.floor))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 }
 
@@ -231,6 +231,7 @@ struct EnglishDictationCalendarView: View {
             )
         }
         .buttonStyle(.plain)
+        .xiaoyaPointerHover()
     }
 
     private func overviewCard(ov: EnglishCalendarOverview) -> some View {
@@ -241,9 +242,13 @@ struct EnglishDictationCalendarView: View {
 
             HStack(spacing: 10) {
                 statPill(title: "四会词", value: "\(ov.fourSkillsWords)", tint: accent)
+                Divider().frame(height: 30)
                 statPill(title: "三会词", value: "\(ov.threeSkillsWords)", tint: XiaoyaPalette.statusAmber)
+                Divider().frame(height: 30)
                 statPill(title: "错词巩固", value: "\(ov.wrongCurveWords)", tint: XiaoyaPalette.statusCoral)
             }
+
+            XiaoyaHairlineDivider()
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("复习间隔：\(ov.reviewIntervals.map { "\($0)天" }.joined(separator: " → "))")
@@ -259,11 +264,56 @@ struct EnglishDictationCalendarView: View {
 
             if !ov.missedSlots.isEmpty {
                 XiaoyaHairlineDivider()
-                HStack(spacing: 8) {
-                    Text("有 \(ov.missedSlots.count) 组过去排期未完成")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("有 \(ov.missedSlots.count) 组逾期未完成排期")
                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.statusCoral)
-                    Spacer()
+                    ForEach(ov.missedSlots.prefix(3)) { ms in
+                        HStack(spacing: 6) {
+                            Text("\(XiaoyaTextSanitizer.clean(ms.title))（\(ms.scheduledDay.dropFirst(5)) · \(ms.wordCount)词）")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("移至今天") {
+                                let todayStr = controller.englishCalendar?.today ?? ""
+                                Task {
+                                    await controller.mutateEnglishCalendar(
+                                        EnglishCalendarMutateRequest(action: "reschedule_slot", toDay: todayStr, slotId: ms.id),
+                                        successMessage: "已将逾期批次移至今天"
+                                    )
+                                }
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        }
+                    }
+                }
+            }
+
+            if let batches = ov.batches, !batches.isEmpty {
+                XiaoyaHairlineDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("进行中的批量计划（\(batches.count)）")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    ForEach(batches.prefix(4)) { b in
+                        HStack(spacing: 6) {
+                            Text("\(XiaoyaTextSanitizer.clean(b.title)) · 剩 \(b.pendingSlots)/\(b.totalSlots) 批")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                .lineLimit(1)
+                            Spacer()
+                            Button("删除") {
+                                Task {
+                                    await controller.mutateEnglishCalendar(
+                                        EnglishCalendarMutateRequest(action: "delete_batch", batchId: b.id),
+                                        successMessage: "已删除该批量计划的待完成排期"
+                                    )
+                                }
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: XiaoyaPalette.statusCoral, compact: true))
+                        }
+                    }
                 }
             }
         }
@@ -273,7 +323,7 @@ struct EnglishDictationCalendarView: View {
     private func statPill(title: String, value: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(XiaoyaType.rounded(11.5, weight: .medium))
+                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
             Text(value)
                 .font(XiaoyaType.rounded(18, weight: .bold))
@@ -281,9 +331,7 @@ struct EnglishDictationCalendarView: View {
                 .foregroundStyle(tint)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.vertical, 2)
     }
 
     // MARK: - Right Inspector Column (Four-Skills Dictation + Three-Skills Recognition)
@@ -352,7 +400,8 @@ struct EnglishDictationCalendarView: View {
                                 await controller.startDictation(
                                     kind: "dictation_daily",
                                     scope: scope,
-                                    title: "\(day.day) 四会默写"
+                                    title: "\(day.day) 四会默写",
+                                    sessionDay: day.day
                                 )
                             }
                         } label: {
@@ -396,7 +445,8 @@ struct EnglishDictationCalendarView: View {
                             Task {
                                 await controller.startRecognitionCheck(
                                     wordIds: ids,
-                                    title: "\(day.day) 三会词听读认打卡"
+                                    title: "\(day.day) 三会词听读认打卡",
+                                    sessionDay: day.day
                                 )
                             }
                         } label: {
@@ -433,7 +483,7 @@ struct EnglishDictationCalendarView: View {
     }
 
     private func calendarWordRow(item: EnglishCalendarWordItem, day: EnglishCalendarDay) -> some View {
-        let isWrongTrack = item.bucket == "wrong" || item.curveTrack == "wrong_ebbinghaus"
+        let isWrongTrack = item.bucket == "wrong" || item.curveTrack == "wrong"
         return HStack(spacing: 10) {
             Button {
                 controller.speakWord(item.word)
@@ -445,6 +495,7 @@ struct EnglishDictationCalendarView: View {
                     .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
+            .xiaoyaPointerHover()
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
@@ -461,7 +512,7 @@ struct EnglishDictationCalendarView: View {
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     }
                 }
-                Text("\(item.zhSummary)\(item.tagUnit.isEmpty ? "" : " · \(item.tagUnit)")")
+                Text("\(XiaoyaTextSanitizer.clean(item.zhSummary))\(item.tagUnit.isEmpty ? "" : " · \(XiaoyaTextSanitizer.clean(item.tagUnit))")")
                     .font(XiaoyaType.rounded(XiaoyaType.caption))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                     .lineLimit(1)
@@ -469,8 +520,8 @@ struct EnglishDictationCalendarView: View {
 
             Spacer()
 
-            Text(item.reason)
-                .font(XiaoyaType.rounded(11.5, weight: .semibold))
+            Text(XiaoyaTextSanitizer.clean(item.reason))
+                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
                 .foregroundStyle(isWrongTrack ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -484,7 +535,7 @@ struct EnglishDictationCalendarView: View {
                     let next = addDays(to: day.day, delta: 1)
                     Task {
                         await controller.mutateEnglishCalendar(
-                            EnglishCalendarMutateRequest(action: "move", wordId: item.id, toDay: next),
+                            EnglishCalendarMutateRequest(action: "move_word", wordId: item.id, fromDay: day.day, toDay: next),
                             successMessage: "已将「\(item.word)」移至 \(next)"
                         )
                     }
@@ -492,7 +543,7 @@ struct EnglishDictationCalendarView: View {
                 Button("移出当日排期", role: .destructive) {
                     Task {
                         await controller.mutateEnglishCalendar(
-                            EnglishCalendarMutateRequest(action: "remove", wordId: item.id, fromDay: day.day),
+                            EnglishCalendarMutateRequest(action: "remove_word", wordId: item.id, day: day.day),
                             successMessage: "已将「\(item.word)」移出当日排期"
                         )
                     }
@@ -665,7 +716,7 @@ private struct EnglishBatchPlanSheet: View {
                 }
 
                 if repeatMode == "every_n" {
-                    Stepper("每 \(intervalDays) 天", value: $intervalDays, in: 1...7)
+                    Stepper("每 \(intervalDays) 天", value: $intervalDays, in: 2...30)
                 } else if repeatMode == "weekdays" {
                     HStack(spacing: 4) {
                         ForEach([(1, "一"), (2, "二"), (3, "三"), (4, "四"), (5, "五"), (6, "六"), (7, "日")], id: \.0) { wd, label in

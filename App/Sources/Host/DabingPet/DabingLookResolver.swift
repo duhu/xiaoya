@@ -18,12 +18,13 @@ enum DabingLookResolver {
         outfitId rawOutfitId: String,
         accessory: DabingAccessory,
         focusActive: Bool,
+        focusBehavior: DabingFocusBehavior = .sleep,
         christmasSeason: Bool,
         suppressHolidayCap: Bool
     ) -> DabingResolvedLook {
         let normalizedOutfit = rawOutfitId.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveOutfit = normalizedOutfit.isEmpty ? "none" : normalizedOutfit
-        let activeAccessory: DabingAccessory = (focusActive && accessory == .none) ? .glasses : accessory
+        let activeAccessory: DabingAccessory = (focusActive && focusBehavior == .sitQuiet && accessory == .none) ? .glasses : accessory
 
         // 1. Explicit equipped seasonal/achievement outfit takes priority (still allows glasses).
         if effectiveOutfit != "none" {

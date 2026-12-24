@@ -262,6 +262,23 @@ extension ChineseStudyController {
         return "\(compactPrefix) \(cleanTitle)"
     }
 
+    func syncChineseCurriculum() async {
+        guard scope != nil else {
+            showBanner("请先连接家庭后台后再校准教材词库")
+            return
+        }
+        isLoadingCalendar = true
+        defer { isLoadingCalendar = false }
+        do {
+            try await pairing.syncChineseCurriculumCatalog(day: snapshot.day.rawValue)
+            await loadAndRefresh()
+            await loadDictationCalendar(startDay: calendarStartDay)
+            showBanner("已同步校准全册真实课号、识字注音与多音字")
+        } catch {
+            showBanner("校准教材词库失败：\(error.localizedDescription)")
+        }
+    }
+
     func rebalanceMissedLessons(deadlineDay: String = "2027-01-02", maxLessonNo: Int? = 18) async {
         guard scope != nil else {
             showBanner("请先连接家庭后台后再自动补排课表")
@@ -669,7 +686,11 @@ extension ChineseStudyController {
         if chosen.count == 1, let only = chosen.first {
             return Self.formattedLessonDisplayTitle(only)
         }
-        let nums = chosen.prefix(3).map { "第\($0.lessonNo)课" }.joined(separator: "、")
+        let nums = chosen.prefix(3).map {
+            if let tb = $0.textbookLessonNo { return "第\(tb)课" }
+            let lbl = XiaoyaTextSanitizer.clean($0.displayLabel).trimmingCharacters(in: .whitespacesAndNewlines)
+            return lbl.isEmpty ? "第\($0.lessonNo)课" : lbl
+        }.joined(separator: "、")
         let suffix = chosen.count > 3 ? "等共\(chosen.count)课" : ""
         return "选课合并（\(nums)\(suffix)）"
     }

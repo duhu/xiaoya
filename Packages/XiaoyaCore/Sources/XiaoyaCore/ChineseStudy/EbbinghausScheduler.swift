@@ -377,14 +377,18 @@ public enum EbbinghausScheduler {
             } else {
                 reason = "问生字次日滚入 · 首测写对即掌握"
             }
-            workout.words.append(.init(
-                text: word.text,
-                poolWordId: word.id,
-                lessonId: word.lessonId,
-                isReview: true,
-                bucket: .lookupIntake,
-                reason: reason
-            ))
+            if let exercise = word.exercise {
+                workout.append(exercise, isReview: true)
+            } else {
+                workout.words.append(.init(
+                    text: word.text,
+                    poolWordId: word.id,
+                    lessonId: word.lessonId,
+                    isReview: true,
+                    bucket: .lookupIntake,
+                    reason: reason
+                ))
+            }
             lookupsAdded += 1
         }
         return workout

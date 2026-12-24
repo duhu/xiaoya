@@ -442,7 +442,12 @@ public struct DictationWordSourceSummary: Equatable, Sendable {
         let category = poolWord?.displaySource ?? .lesson
         let wrongCount = poolWord?.wrongCount ?? 0
         let sources = poolWord?.sources ?? (lesson != nil ? [.lessonImport] : [])
-        let lessonNo = (lesson?.lessonNo).flatMap { $0 > 0 ? $0 : nil }
+        let lessonNo = (lesson?.textbookLessonNo ?? lesson?.lessonNo).flatMap { $0 > 0 ? $0 : nil }
+        let lessonShortTag: String? = {
+            if let tb = lesson?.textbookLessonNo, tb > 0 { return "第\(tb)课" }
+            if let dl = lesson?.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines), !dl.isEmpty { return dl }
+            return lessonNo.map { "第\($0)课" }
+        }()
         let hasLessonRef = lesson != nil || poolWord?.lessonId != nil || sources.contains(.lessonImport)
 
         let badgeLabel: String = {
@@ -460,17 +465,17 @@ public struct DictationWordSourceSummary: Equatable, Sendable {
             switch category {
             case .error:
                 let countPart = wrongCount > 0 ? "（错 \(wrongCount) 次）" : ""
-                let lessonPart = lessonNo.map { " · 第\($0)课" } ?? ""
+                let lessonPart = lessonShortTag.map { " · \($0)" } ?? ""
                 return "默写错词\(countPart)\(lessonPart)"
             case .lookup:
-                if let lessonNo {
-                    return "问生字查词 · 第\(lessonNo)课"
+                if let lessonShortTag {
+                    return "问生字查词 · \(lessonShortTag)"
                 }
                 return hasLessonRef ? "问生字查词（课内词）" : "问生字查词"
             case .lesson:
                 let reviewSuffix = isReview ? " · 复习" : ""
-                if let lessonNo {
-                    return "课内 · 第\(lessonNo)课\(reviewSuffix)"
+                if let lessonShortTag {
+                    return "课内 · \(lessonShortTag)\(reviewSuffix)"
                 }
                 if sources.contains(.readingBook) && !sources.contains(.lessonImport) {
                     return "伴读生词\(reviewSuffix)"

@@ -101,6 +101,7 @@ struct EnglishRecognitionCheckView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .xiaoyaPointerHover()
                 }
             }
         }
@@ -170,10 +171,14 @@ struct EnglishRecognitionCheckView: View {
                 Button {
                     controller.completeRecognitionCurrentWord(canReadAloud: true)
                 } label: {
-                    Label(
-                        controller.recognitionIndex == controller.recognitionWords.count - 1 ? "会读认识 · 完成打卡" : "会读认识 · 下一个",
-                        systemImage: "checkmark"
-                    )
+                    let isLast = controller.recognitionIndex == controller.recognitionWords.count - 1
+                    let labelText: String = {
+                        if !controller.recognitionListenCorrect {
+                            return isLast ? "记入错词7次巩固 · 完成打卡" : "已跟读（记入错词）· 下一个"
+                        }
+                        return isLast ? "会读认识 · 完成打卡" : "会读认识 · 下一个"
+                    }()
+                    Label(labelText, systemImage: controller.recognitionListenCorrect ? "checkmark" : "arrow.right")
                 }
                 .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                 .disabled(controller.isSubmittingRecognition)

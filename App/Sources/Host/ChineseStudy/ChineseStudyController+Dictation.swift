@@ -1207,12 +1207,14 @@ extension ChineseStudyController {
         )
         snapshot.words = outcome.updatedWords.filter { $0.exercise == nil }
         snapshot.exerciseReviews = outcome.updatedWords.filter { $0.exercise != nil }
-        snapshot.todaySession = ChineseStudyTodaySessionState(
-            sessionId: sessionId,
-            day: snapshot.day,
-            submitted: true,
-            items: outcome.sessionItems
-        )
+        if activeFinalSprintDay == nil {
+            snapshot.todaySession = ChineseStudyTodaySessionState(
+                sessionId: sessionId,
+                day: snapshot.day,
+                submitted: true,
+                items: outcome.sessionItems
+            )
+        }
 
         let targetLessonIdSet: Set<String>
         if activeSessionIsCustomLessons {

@@ -170,6 +170,7 @@ struct EnglishWordCardView: View {
                     let active = controller.masteryLevelFilter == code
                     Button {
                         controller.masteryLevelFilter = code
+                        Task { await controller.loadCatalogEntries(resetOffset: true) }
                     } label: {
                         Text(label)
                             .font(XiaoyaType.rounded(XiaoyaType.caption, weight: active ? .semibold : .medium))
@@ -337,7 +338,7 @@ struct EnglishWordCardView: View {
                             }
                             if item.isCustomAdded == true {
                                 Text("自加")
-                                    .font(XiaoyaType.rounded(11, weight: .semibold))
+                                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
                                     .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
@@ -350,35 +351,37 @@ struct EnglishWordCardView: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    HStack(spacing: 6) {
-                        Button {
-                            Task { await controller.toggleWordMasteryLevel(item) }
-                        } label: {
-                            Text(item.isThreeSkills ? "三会" : "四会")
-                                .font(XiaoyaType.rounded(11.5, weight: .semibold))
-                                .foregroundStyle(item.isThreeSkills ? XiaoyaPalette.statusAmber : XiaoyaAccentContrast(accent).onPaper)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    (item.isThreeSkills ? XiaoyaPalette.statusAmber : accent).opacity(0.12),
-                                    in: Capsule()
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("点击切换四会（听写拼）与三会（听读认）")
-
-                        HStack(spacing: 5) {
-                            Circle().fill(dotColor).frame(width: 6, height: 6)
-                            Text(item.dictationCount > 0 ? "\(item.statusLabel) · 默\(item.dictationCount)" : item.statusLabel)
-                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        }
-                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(WordbankHoverButtonStyle())
+
+            HStack(spacing: 6) {
+                Button {
+                    Task { await controller.toggleWordMasteryLevel(item) }
+                } label: {
+                    Text(item.isThreeSkills ? "三会" : "四会")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(item.isThreeSkills ? XiaoyaPalette.statusAmber : XiaoyaAccentContrast(accent).onPaper)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            (item.isThreeSkills ? XiaoyaPalette.statusAmber : accent).opacity(0.12),
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+                .help("点击切换四会（听写拼）与三会（听读认）")
+
+                HStack(spacing: 5) {
+                    Circle().fill(dotColor).frame(width: 6, height: 6)
+                    Text(item.dictationCount > 0 ? "\(item.statusLabel) · 默\(item.dictationCount)" : item.statusLabel)
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+            }
         }
         .padding(.vertical, 9)
         .padding(.horizontal, 8)

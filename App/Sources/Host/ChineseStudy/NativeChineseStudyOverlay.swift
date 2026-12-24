@@ -1280,7 +1280,11 @@ struct NativeChineseStudyOverlay: View {
             if selectedLessons.count == 1, let only = selectedLessons.first {
                 return ChineseStudyController.formattedLessonDisplayTitle(only)
             }
-            let nums = selectedLessons.prefix(3).map { "第\($0.lessonNo)课" }.joined(separator: "、")
+            let nums = selectedLessons.prefix(3).map {
+                if let tb = $0.textbookLessonNo { return "第\(tb)课" }
+                let lbl = XiaoyaTextSanitizer.clean($0.displayLabel).trimmingCharacters(in: .whitespacesAndNewlines)
+                return lbl.isEmpty ? "第\($0.lessonNo)课" : lbl
+            }.joined(separator: "、")
             let suffix = selectedLessons.count > 3 ? " 等\(selectedLessons.count)课" : ""
             return "已选 \(selectedLessons.count) 课（\(nums)\(suffix)）"
         }()
@@ -1484,10 +1488,16 @@ struct NativeChineseStudyOverlay: View {
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                        Text("第\(lesson.lessonNo)课")
-                                            .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(checked ? buttonContrast.onPaper : muted)
-                                        Text(ChineseStudyController.strippedLessonTitle(lesson))
+                                        if let tb = lesson.textbookLessonNo {
+                                            Text("第\(tb)课")
+                                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                                                .foregroundStyle(checked ? buttonContrast.onPaper : muted)
+                                        }
+                                        Text(
+                                            lesson.textbookLessonNo != nil
+                                                ? ChineseStudyController.strippedLessonTitle(lesson)
+                                                : ChineseStudyController.formattedLessonDisplayTitle(lesson)
+                                        )
                                             .font(.system(size: 15, weight: .bold, design: .rounded))
                                             .foregroundStyle(ink)
                                             .lineLimit(1)

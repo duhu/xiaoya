@@ -350,6 +350,7 @@ public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
     public let day: String
     public let counts: EnglishTodayCounts
     public let dueWords: [EnglishWordItem]
+    public let threeSkillsDueWords: [EnglishWordItem]?
     public let wrongWords: [EnglishWordItem]?
     public let todayPlans: [EnglishDictationPlan]
     public let todayReviewPlans: [EnglishReviewPlan]
@@ -637,6 +638,7 @@ extension PlatformPairingClient {
         bookId: String,
         unit: String = "",
         query: String = "",
+        masteryLevel: String = "",
         limit: Int = 100,
         offset: Int = 0
     ) async throws -> EnglishWordbookEntriesResponse {
@@ -651,6 +653,7 @@ extension PlatformPairingClient {
             ]
             if !unit.isEmpty { items.append(URLQueryItem(name: "unit", value: unit)) }
             if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+            if !masteryLevel.isEmpty { items.append(URLQueryItem(name: "masteryLevel", value: masteryLevel)) }
             components.queryItems = items
             request.url = components.url
         }
@@ -752,7 +755,8 @@ extension PlatformPairingClient {
         reviewPlanId: String? = nil,
         promptMode: String = "zh",
         wordIds: [String]? = nil,
-        scope: EnglishPlanScope? = nil
+        scope: EnglishPlanScope? = nil,
+        sessionDay: String? = nil
     ) async throws -> EnglishSessionCreateResponse {
         struct Body: Encodable {
             let kind: String
@@ -761,6 +765,7 @@ extension PlatformPairingClient {
             let promptMode: String
             let wordIds: [String]?
             let scope: EnglishPlanScope?
+            let sessionDay: String?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -769,7 +774,7 @@ extension PlatformPairingClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(
-            Body(kind: kind, planId: planId, reviewPlanId: reviewPlanId, promptMode: promptMode, wordIds: wordIds, scope: scope)
+            Body(kind: kind, planId: planId, reviewPlanId: reviewPlanId, promptMode: promptMode, wordIds: wordIds, scope: scope, sessionDay: sessionDay)
         )
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
@@ -1100,12 +1105,23 @@ public struct EnglishCalendarMissedSlot: Codable, Equatable, Identifiable, Senda
     public let wordCount: Int
 }
 
+public struct EnglishCalendarBatchSummary: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let startDay: String
+    public let repeatMode: String
+    public let dailyWordCount: Int
+    public let pendingSlots: Int
+    public let totalSlots: Int
+}
+
 public struct EnglishCalendarOverview: Codable, Equatable, Sendable {
     public let totalWords: Int
     public let fourSkillsWords: Int
     public let threeSkillsWords: Int
     public let wrongCurveWords: Int
     public let missedSlots: [EnglishCalendarMissedSlot]
+    public let batches: [EnglishCalendarBatchSummary]?
     public let reviewIntervals: [Int]
     public let wrongIntervals: [Int]
     public let wrongRepeatTarget: Int
@@ -1188,6 +1204,8 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
     public let fromDay: String?
     public let toDay: String?
     public let deltaDays: Int?
+    public let slotId: String?
+    public let batchId: String?
 
     public init(
         action: String,
@@ -1195,7 +1213,9 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
         day: String? = nil,
         fromDay: String? = nil,
         toDay: String? = nil,
-        deltaDays: Int? = nil
+        deltaDays: Int? = nil,
+        slotId: String? = nil,
+        batchId: String? = nil
     ) {
         self.action = action
         self.wordId = wordId
@@ -1203,6 +1223,8 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
         self.fromDay = fromDay
         self.toDay = toDay
         self.deltaDays = deltaDays
+        self.slotId = slotId
+        self.batchId = batchId
     }
 }
 

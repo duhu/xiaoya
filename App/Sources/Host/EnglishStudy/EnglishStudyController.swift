@@ -427,6 +427,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     bookId: book.id,
                     unit: selectedUnitTag,
                     query: query,
+                    masteryLevel: masteryLevelFilter == "all" ? "" : masteryLevelFilter,
                     limit: catalogPageSize,
                     offset: catalogOffset
                 )
@@ -555,6 +556,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 ? "已添加 \(res.createdCount) 词\(res.updatedCount > 0 ? "、更新 \(res.updatedCount) 词" : "")"
                 : "已更新 \(res.updatedCount) 词"
             showBanner(addToDay != nil ? "\(msg)，并已加入今日日历" : msg)
+            catalogOffset = 0
             await refreshAll()
             if englishCalendar != nil {
                 await loadEnglishCalendar(startDay: calendarStartDay)
@@ -568,6 +570,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     func toggleWordMasteryLevel(_ word: EnglishWordItem) async {
         let nextLevel = word.isThreeSkills ? "four_skills" : "three_skills"
+        let prevNormalized = word.normalizedWord
         do {
             let isChildRow = words.contains(where: { $0.id == word.id })
             if isChildRow {
@@ -585,6 +588,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             showBanner("已将「\(word.word)」设为\(nextLevel == "three_skills" ? "三会（听读认，不进默写）" : "四会（听·说·读·写）")")
             await refreshAll()
+            // Preserve selection on the same word even if auto-adopt switched its ID from entryId to personalWordId
+            if let matched = catalogWords.first(where: { $0.normalizedWord == prevNormalized })
+                ?? words.first(where: { $0.normalizedWord == prevNormalized }) {
+                selectedWordId = matched.id
+            }
             if englishCalendar != nil {
                 await loadEnglishCalendar(startDay: calendarStartDay)
             }
@@ -616,7 +624,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 targetWordId = existing.id
             }
             try await pairing.mutateEnglishCalendar(
-                EnglishCalendarMutateRequest(action: "pin", wordId: targetWordId, day: targetDay)
+                EnglishCalendarMutateRequest(action: "pin_word", wordId: targetWordId, day: targetDay)
             )
             showBanner("已将「\(word.word)」加入 \(targetDay) 日历")
             await loadEnglishCalendar(startDay: calendarStartDay)
@@ -661,7 +669,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
-    func startRecognitionCheck(wordIds: [String], title: String = "三会词听读认打卡") async {
+    func startRecognitionCheck(wordIds: [String], title: String = "三会词听读认打卡", sessionDay: String? = nil) async {
         stopSpeech()
         guard !wordIds.isEmpty else {
             showBanner("当前没有可打卡的三会词")
@@ -672,7 +680,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             let res = try await pairing.createEnglishSession(
                 kind: "recognition_check",
                 promptMode: "en",
-                scope: scope
+                scope: scope,
+                sessionDay: sessionDay
             )
             guard !res.words.isEmpty else {
                 showBanner("当前没有可打卡的三会词")
@@ -692,7 +701,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             let allMeanings = Array(Set((words + res.words).map(\.zhSummary).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }))
             var choicesMap: [String: [String]] = [:]
             for w in res.words {
-                let targetZh = w.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? w.word : w.zhSummary
+                let targetZh = w.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "（暂无释义）" : w.zhSummary
                 var distractors = allMeanings.filter { $0 != targetZh }.shuffled().prefix(3)
                 while distractors.count < 3 {
                     let fallbacks = ["宇宙飞船", "星期三", "图书馆", "勇敢的", "博物馆", "练习本"]
@@ -717,7 +726,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func pickRecognitionMeaning(_ choice: String) {
         guard recognitionStep == .listenPickMeaning, recognitionIndex < recognitionWords.count else { return }
         let word = recognitionWords[recognitionIndex]
-        let expected = word.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? word.word : word.zhSummary
+        let expected = word.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "（暂无释义）" : word.zhSummary
         recognitionListenPicked = choice
         recognitionListenCorrect = (choice == expected)
         recognitionStep = .readAloudSelfCheck
@@ -1193,7 +1202,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         reviewPlanId: String? = nil,
         scope: EnglishPlanScope? = nil,
         title: String? = nil,
-        promptModeOverride: String? = nil
+        promptModeOverride: String? = nil,
+        sessionDay: String? = nil
     ) async {
         stopSpeech()
         let effectivePrompt = (promptModeOverride == "en" || promptModeOverride == "zh")
@@ -1206,7 +1216,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 planId: planId,
                 reviewPlanId: reviewPlanId,
                 promptMode: effectivePrompt,
-                scope: scope
+                scope: scope,
+                sessionDay: sessionDay
             )
             activeSessionTitle = title ?? "今日纸上默写"
             dictationSession = res.session
@@ -1293,6 +1304,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             clearDictationPhotoGrading()
             await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
             await refreshAll()
+            if englishCalendar != nil {
+                await loadEnglishCalendar(startDay: calendarStartDay)
+            }
         } catch {
             showBanner("提交失败：\(error.localizedDescription)")
         }

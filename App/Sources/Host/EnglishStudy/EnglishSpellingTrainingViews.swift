@@ -289,7 +289,7 @@ struct EnglishChunkSpellingView: View {
                         HStack(spacing: 8) {
                             Image(systemName: res ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .foregroundStyle(res ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.statusCoral)
-                            Text(res ? "积木拼好啦！\(card.word)" : "正确顺序：\(puzzle.targetChunks.joined(separator: " · "))")
+                            Text(res ? "积木拼好啦！\(card.word)" : "正确拼写：\(card.word)（\(puzzle.targetChunks.joined(separator: " · "))）")
                                 .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                                 .foregroundStyle(res ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
                         }

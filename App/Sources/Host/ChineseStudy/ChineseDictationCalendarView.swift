@@ -339,12 +339,19 @@ struct ChineseDictationCalendarView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(muted)
                         .fixedSize(horizontal: false, vertical: true)
+                    let todayRaw = controller.dictationCalendar?.today ?? controller.snapshot.day.rawValue
+                    let targetDeadline: String = {
+                        if todayRaw < "2027-01-02" { return "2027-01-02" }
+                        let baseDay = StudyDay(todayRaw) ?? controller.snapshot.day
+                        return baseDay.addingDays(max(7, ov.missedLessons.count + 5)).rawValue
+                    }()
+                    let targetMaxNo: Int? = todayRaw < "2027-01-02" ? 18 : nil
                     Button {
                         Task {
-                            await controller.rebalanceMissedLessons(deadlineDay: "2027-01-02", maxLessonNo: 18)
+                            await controller.rebalanceMissedLessons(deadlineDay: targetDeadline, maxLessonNo: targetMaxNo)
                         }
                     } label: {
-                        Label("均衡补排至 1/2（一课不落）", systemImage: "calendar.badge.plus")
+                        Label("均衡补排至 \(targetDeadline.dropFirst(5))（一课不落）", systemImage: "calendar.badge.plus")
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                     .disabled(controller.isLoadingCalendar)
@@ -354,10 +361,20 @@ struct ChineseDictationCalendarView: View {
             }
 
             if let vw = ov.vocabWords, let pw = ov.pinyinWords, let poly = ov.polyphoneWords {
-                Text("统一词库：写字 \(vw) · 识字注音 \(pw) · 多音字 \(poly)")
-                    .font(.system(size: 13))
-                    .foregroundStyle(muted)
-                    .monospacedDigit()
+                HStack {
+                    Text("统一词库：写字 \(vw) · 识字注音 \(pw) · 多音字 \(poly)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(muted)
+                        .monospacedDigit()
+                    Spacer(minLength: 6)
+                    Button {
+                        Task { await controller.syncChineseCurriculum() }
+                    } label: {
+                        Label("校准教材", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(controller.isLoadingCalendar)
+                }
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -548,7 +565,8 @@ struct ChineseDictationCalendarView: View {
                             summaryChip(dot: coralRed, text: "写错 \(act.wrongCount)")
                         }
                         if let acc = act.accuracy {
-                            Text("正确率 \(Int((acc * 100).rounded()))%")
+                            let pct = acc > 1.0 ? Int(acc.rounded()) : Int((acc * 100).rounded())
+                            Text("正确率 \(pct)%")
                                 .font(.system(size: 13.5, weight: .medium, design: .rounded))
                                 .foregroundStyle(muted)
                                 .monospacedDigit()

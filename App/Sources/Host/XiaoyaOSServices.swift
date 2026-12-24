@@ -1858,6 +1858,7 @@ final class XiaoyaOSKernel: ObservableObject {
         guard scope == growth.growthScope, generation == growthRefreshGeneration, !Task.isCancelled else { return }
         if let remote, growth.hydrateFromPlatform(remote, scope: scope) {
             growth.cardSyncUnavailable = false
+            dabing.applyLittleForestInteraction(outfitId: growth.snapshot.equippedOutfit)
         } else if remote == nil {
             growth.cardSyncUnavailable = true
         }

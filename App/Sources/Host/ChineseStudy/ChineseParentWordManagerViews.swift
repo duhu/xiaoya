@@ -693,7 +693,7 @@ struct ChineseParentWordManagerView: View {
             }
         }()
         let lessonLabel = word.lessonTag.isEmpty
-            ? (word.lessonId.flatMap { lessonById[$0].map { "第\($0.lessonNo)课" } } ?? "")
+            ? (word.lessonId.flatMap { lessonById[$0].map { ChineseStudyController.formattedLessonDisplayTitle($0) } } ?? "")
             : word.lessonTag
         let metaLine = [word.unitTag, lessonLabel].filter { !$0.isEmpty }.joined(separator: " · ")
 
@@ -999,6 +999,7 @@ struct ChineseParentWordEditorSheet: View {
                                 .foregroundStyle(muted)
                             Picker("词条类型", selection: $wordKind) {
                                 Text("词语").tag("vocab")
+                                Text("识字注音").tag("pinyin_char")
                                 Text("成语/四字").tag("idiom")
                                 Text("多音字").tag("polyphone")
                                 Text("易混词").tag("confusable")

@@ -1504,23 +1504,17 @@ struct DabingSpriteCanvas: View {
 
     // MARK: Head Accessories (Study Glasses / Bow / Sleep Cap / Little Sprout)
 
-    private var activeAccessory: DabingAccessory {
-        if settings.accessory == .none && focusActive && settings.focusBehavior == .sitQuiet {
-            return .glasses
-        }
-        return settings.accessory
-    }
-
     private func drawHeadAccessory(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
         let resolved = DabingLookResolver.resolve(
             outfitId: outfitId,
             accessory: settings.accessory,
             focusActive: focusActive,
+            focusBehavior: settings.focusBehavior,
             christmasSeason: christmasSeason,
             suppressHolidayCap: settings.suppressHolidayCap
         )
         if resolved.outfitId != "none" {
-            drawSeasonalOutfitOverlay(in: &ctx, cx: cx, eyeY: eyeY, topY: topY, scale: s, isSide: isSide)
+            drawSeasonalOutfitOverlay(in: &ctx, outfitId: resolved.outfitId, cx: cx, eyeY: eyeY, topY: topY, scale: s, isSide: isSide)
         } else if resolved.showFestiveMiniCap {
             drawFestiveMiniSantaCap(in: &ctx, cx: cx, topY: topY, scale: s, isSide: isSide)
         }
@@ -1667,7 +1661,7 @@ struct DabingSpriteCanvas: View {
         hCtx.stroke(pom, with: .color(greyStroke.opacity(0.6)), lineWidth: 0.95 * s)
     }
 
-    private func drawSeasonalOutfitOverlay(in ctx: inout GraphicsContext, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+    private func drawSeasonalOutfitOverlay(in ctx: inout GraphicsContext, outfitId: String, cx: CGFloat, eyeY: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
         switch outfitId {
         case "santa_suit":
             // Festive red Santa hat with plush white fur trim, drooping tail & golden jingle bell

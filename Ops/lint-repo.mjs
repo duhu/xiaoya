@@ -246,6 +246,9 @@ for (const rel of [
   "App/Sources/Host/EnglishStudy/EnglishDictationStageView.swift",
   "App/Sources/Host/EnglishStudy/EnglishChoiceTrainingView.swift",
   "App/Sources/Host/EnglishStudy/EnglishTrainingStageShell.swift",
+  "App/Sources/Host/EnglishStudy/EnglishDictationCalendarView.swift",
+  "App/Sources/Host/EnglishStudy/EnglishRecognitionCheckView.swift",
+  "App/Sources/Host/EnglishStudy/NativeEnglishStudyOverlay.swift",
 ]) {
   const full = join(repoRoot, rel);
   if (existsSync(full)) {

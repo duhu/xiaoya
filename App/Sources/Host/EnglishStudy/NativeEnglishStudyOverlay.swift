@@ -233,6 +233,7 @@ struct NativeEnglishStudyOverlay: View {
         let c = controller.counts
         let todayPlans = controller.snapshot?.todayPlans ?? []
         let todayReviews = controller.snapshot?.todayReviewPlans ?? []
+        let threeSkillsDue = controller.snapshot?.threeSkillsDueWords ?? []
 
         return VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .bottom) {
@@ -240,7 +241,7 @@ struct NativeEnglishStudyOverlay: View {
                     Text("今日默写")
                         .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("已会 \(c.mastered) 词 · 待复习错词 \(c.wrong) 词 · 家长后台安排的默写与复习直接显示在这里")
+                    Text("已会 \(c.mastered) 词 · 待复习错词 \(c.wrong) 词 · 四会默写与三会听读认同步自 28 天日历")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
@@ -254,13 +255,18 @@ struct NativeEnglishStudyOverlay: View {
             }
 
             HStack(alignment: .top, spacing: 18) {
-                // Left: Real synced tasks from backend (todayPlans + todayReviewPlans)
+                // Left: Real synced tasks from backend (todayPlans + todayReviewPlans + three-skills recognition)
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("今天要默的词")
+                        Text("今天要默的词（四会）")
                             .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.ink)
                         Spacer()
+                        Button("28 天日历") {
+                            controller.screen = .calendar
+                            Task { await controller.loadEnglishCalendar() }
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         Button("去词库自选") {
                             controller.screen = .cards
                         }
@@ -277,6 +283,33 @@ struct NativeEnglishStudyOverlay: View {
                             ForEach(todayReviews) { rp in
                                 reviewPlanCard(rp)
                             }
+                        }
+                    }
+
+                    if !threeSkillsDue.isEmpty {
+                        XiaoyaHairlineDivider()
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("今日听读认（三会 · \(threeSkillsDue.count) 词）")
+                                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.ink)
+                                Text("不考纸上拼写，听音选义 + 看完整单词跟读，走艾宾浩斯曲线")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            }
+                            Spacer()
+                            Button {
+                                Task {
+                                    await controller.startRecognitionCheck(
+                                        wordIds: threeSkillsDue.map(\.id),
+                                        title: "今日三会词听读认",
+                                        sessionDay: controller.snapshot?.day
+                                    )
+                                }
+                            } label: {
+                                Label("开始听读认", systemImage: "ear.and.waveform")
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                         }
                     }
                 }
