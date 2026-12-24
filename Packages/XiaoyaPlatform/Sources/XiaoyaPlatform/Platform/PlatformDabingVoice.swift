@@ -181,17 +181,20 @@ public struct PlatformSpeechTTSRequest: Codable, Equatable, Sendable {
     public let voiceProfile: String
     public let style: String?
     public let format: String
+    public let pinyin: String?
 
     public init(
         text: String,
         voiceProfile: String = "dabing_default",
         style: String? = nil,
-        format: String = "mp3"
+        format: String = "mp3",
+        pinyin: String? = nil
     ) {
         self.text = text
         self.voiceProfile = voiceProfile
         self.style = style
         self.format = format
+        self.pinyin = pinyin
     }
 }
 

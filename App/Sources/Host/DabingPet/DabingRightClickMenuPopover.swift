@@ -61,7 +61,7 @@ struct DabingRightClickMenuPopover: View {
             }
         }
         .padding(14)
-        .frame(width: 312)
+        .frame(width: 332)
     }
 
     private func tabButton(_ title: String, index: Int) -> some View {
@@ -83,164 +83,182 @@ struct DabingRightClickMenuPopover: View {
     }
 
     private var actionsTabContent: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            // 4 Care Meters
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                miniMeter("心情", value: controller.profile.mood, color: Color(red: 0.89, green: 0.42, blue: 0.55))
-                miniMeter("精力", value: controller.profile.energy, color: Color(red: 0.06, green: 0.72, blue: 0.50))
-                miniMeter("水分", value: controller.profile.hydration, color: Color(red: 0.01, green: 0.52, blue: 0.78))
-                miniMeter("蓬松", value: controller.profile.fluff, color: Color(red: 0.85, green: 0.47, blue: 0.02))
-            }
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 11) {
+                // 4 Care Meters
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    miniMeter("心情", value: controller.profile.mood, color: Color(red: 0.89, green: 0.42, blue: 0.55))
+                    miniMeter("精力", value: controller.profile.energy, color: Color(red: 0.06, green: 0.72, blue: 0.50))
+                    miniMeter("水分", value: controller.profile.hydration, color: Color(red: 0.01, green: 0.52, blue: 0.78))
+                    miniMeter("蓬松", value: controller.profile.fluff, color: Color(red: 0.85, green: 0.47, blue: 0.02))
+                }
 
-            // Action Grid
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                actionTile(
-                    controller.isCheckedInToday ? "已打卡" : "打卡",
-                    symbol: "checkmark.seal.fill",
-                    highlight: !controller.isCheckedInToday
-                ) {
-                    controller.showMenuPopover = false
-                    controller.performDailyCheckIn()
-                }
-                actionTile(
-                    controller.mode == .patrol ? "停下" : "散步",
-                    symbol: "figure.walk"
-                ) {
-                    controller.showMenuPopover = false
-                    controller.togglePatrol(stageSize: stageSize)
-                }
-                actionTile("玩球", symbol: "circle.dotted.circle") {
-                    controller.showMenuPopover = false
-                    controller.throwYarnBall(stageSize: stageSize)
-                }
-                actionTile("零食", symbol: "birthday.cake.fill") {
-                    controller.showMenuPopover = false
-                    controller.feedSnack()
-                }
-                actionTile("喝水", symbol: "drop.fill") {
-                    controller.showMenuPopover = false
-                    controller.drinkWater()
-                }
-                actionTile("梳毛", symbol: "sparkles") {
-                    controller.showMenuPopover = false
-                    controller.groomCoat()
-                }
-                actionTile(
-                    controller.mode == .sleep ? "叫醒" : "打盹",
-                    symbol: controller.mode == .sleep ? "sun.max.fill" : "moon.zzz.fill"
-                ) {
-                    controller.showMenuPopover = false
-                    controller.toggleSleep()
-                }
-                actionTile("收起", symbol: "eye.slash") {
-                    controller.showMenuPopover = false
-                    controller.toggleVisible()
-                }
-            }
-
-            Button {
-                controller.showMenuPopover = false
-                praiseService.openArchive()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(accent)
-                    Text("大饼通关日记")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text(praiseService.records.isEmpty ? "暂无记录" : "\(praiseService.records.count) 篇")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .xiaoyaPointerHover()
-
-            Divider()
-
-            // Inline Scarf Picker
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("围巾装扮")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(controller.scarfStyle.name)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                HStack(spacing: 10) {
-                    ForEach(DabingScarfStyle.all) { style in
-                        let active = style.id == controller.profile.scarfId
-                        Button {
-                            controller.selectScarf(style)
-                        } label: {
-                            Circle()
-                                .fill(style.main)
-                                .frame(width: 24, height: 24)
-                                .overlay(
-                                    Circle().stroke(active ? Color.primary : Color.white.opacity(0.65), lineWidth: active ? 2.4 : 1)
-                                )
-                                .shadow(color: active ? style.main.opacity(0.45) : .clear, radius: 4)
-                        }
-                        .buttonStyle(.plain)
-                        .help(style.name)
+                // Action Grid
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                    actionTile(
+                        controller.isCheckedInToday ? "已打卡" : "打卡",
+                        symbol: "checkmark.seal.fill",
+                        highlight: !controller.isCheckedInToday
+                    ) {
+                        controller.showMenuPopover = false
+                        controller.performDailyCheckIn()
+                    }
+                    actionTile(
+                        controller.mode == .patrol ? "停下" : "散步",
+                        symbol: "figure.walk"
+                    ) {
+                        controller.showMenuPopover = false
+                        controller.togglePatrol(stageSize: stageSize)
+                    }
+                    actionTile("玩球", symbol: "circle.dotted.circle") {
+                        controller.showMenuPopover = false
+                        controller.throwYarnBall(stageSize: stageSize)
+                    }
+                    actionTile("零食", symbol: "birthday.cake.fill") {
+                        controller.showMenuPopover = false
+                        controller.feedSnack()
+                    }
+                    actionTile("喝水", symbol: "drop.fill") {
+                        controller.showMenuPopover = false
+                        controller.drinkWater()
+                    }
+                    actionTile("梳毛", symbol: "sparkles") {
+                        controller.showMenuPopover = false
+                        controller.groomCoat()
+                    }
+                    actionTile(
+                        controller.mode == .sleep ? "叫醒" : "打盹",
+                        symbol: controller.mode == .sleep ? "sun.max.fill" : "moon.zzz.fill"
+                    ) {
+                        controller.showMenuPopover = false
+                        controller.toggleSleep()
+                    }
+                    actionTile("收起", symbol: "eye.slash") {
+                        controller.showMenuPopover = false
+                        controller.toggleVisible()
                     }
                 }
-            }
 
-            // Inline Outfit Picker (lets kids & parents remove Santa hat/collar or switch unlocked outfits directly)
-            let unlockedOutfits = growth.snapshot.outfitCatalog.filter { growth.snapshot.unlockedOutfits.contains($0.id) }
-            if !unlockedOutfits.isEmpty || controller.profile.outfitId != "none" {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("节日套装")
+                Button {
+                    controller.showMenuPopover = false
+                    praiseService.openArchive()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                        Text("大饼通关日记")
                             .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(praiseService.records.isEmpty ? "暂无记录" : "\(praiseService.records.count) 篇")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+
+                Divider()
+
+                // Inline Scarf Picker (auto-wraps cleanly as more scarves are added)
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("围巾装扮")
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        let currentOutfitName = unlockedOutfits.first(where: { $0.id == controller.profile.outfitId })?.name ?? "无（原版）"
-                        Text(currentOutfitName)
-                            .font(.system(size: 14, weight: .medium))
+                        Text(controller.scarfStyle.name)
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 5) {
-                        optionChip("无", selected: controller.profile.outfitId == "none") {
-                            controller.selectOutfit("none")
+                    DabingFlowLayout(horizontalSpacing: 10, verticalSpacing: 8) {
+                        ForEach(DabingScarfStyle.all) { style in
+                            let active = style.id == controller.profile.scarfId
+                            Button {
+                                controller.selectScarf(style)
+                            } label: {
+                                Circle()
+                                    .fill(style.main)
+                                    .frame(width: 24, height: 24)
+                                    .overlay(
+                                        Circle().stroke(active ? Color.primary : Color.white.opacity(0.65), lineWidth: active ? 2.4 : 1)
+                                    )
+                                    .shadow(color: active ? style.main.opacity(0.45) : .clear, radius: 4)
+                            }
+                            .buttonStyle(.plain)
+                            .xiaoyaPointerHover()
+                            .help(style.name)
                         }
-                        ForEach(unlockedOutfits) { outfit in
-                            let shortName = outfit.id == "santa_suit" ? "圣诞帽"
-                                : (outfit.id == "winter_cape" ? "冬日斗篷"
-                                   : (outfit.id == "star_crown" ? "星光皇冠" : outfit.name))
-                            optionChip(shortName, selected: controller.profile.outfitId == outfit.id) {
-                                controller.selectOutfit(outfit.id)
+                    }
+                }
+
+                // Inline Outfit Picker (filters out duplicate "none" catalog entry and wraps cleanly)
+                let unlockedOutfits = growth.snapshot.outfitCatalog.filter {
+                    $0.id != "none" && growth.snapshot.unlockedOutfits.contains($0.id)
+                }
+                if !unlockedOutfits.isEmpty || controller.profile.outfitId != "none" {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text("节日套装")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            let currentOutfitName = unlockedOutfits.first(where: { $0.id == controller.profile.outfitId })?.name ?? "无"
+                            Text(currentOutfitName)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        DabingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                            optionChip("无", selected: controller.profile.outfitId == "none") {
+                                controller.selectOutfit("none")
+                            }
+                            ForEach(unlockedOutfits) { outfit in
+                                let shortName = outfit.id == "santa_suit" ? "圣诞帽"
+                                    : (outfit.id == "winter_cape" ? "冬日斗篷"
+                                       : (outfit.id == "star_crown" ? "星光皇冠" : outfit.name))
+                                optionChip(shortName, selected: controller.profile.outfitId == outfit.id) {
+                                    controller.selectOutfit(outfit.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Inline Head Accessory Picker (wraps cleanly and reflects active headwear state)
+                let effectiveAccessory: DabingAccessory = (
+                    DabingLookResolver.outfitsSuppressingHeadwear.contains(controller.profile.outfitId) && s.accessory != .glasses
+                ) ? .none : s.accessory
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("头饰配饰")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(effectiveAccessory.label)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    DabingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                        ForEach(DabingAccessory.allCases) { acc in
+                            optionChip(acc.label, selected: effectiveAccessory == acc) {
+                                controller.selectAccessory(acc)
                             }
                         }
                     }
                 }
             }
-
-            // Inline Head Accessory Picker
-            VStack(alignment: .leading, spacing: 6) {
-                Text("头饰配饰")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 5) {
-                    ForEach(DabingAccessory.allCases) { acc in
-                        optionChip(acc.label, selected: s.accessory == acc && (controller.profile.outfitId == "none" || acc == .glasses)) {
-                            controller.selectAccessory(acc)
-                        }
-                    }
-                }
-            }
+            .padding(.trailing, 2)
         }
+        .frame(maxHeight: 460)
     }
 
     private var settingsTabContent: some View {
@@ -529,27 +547,32 @@ struct DabingRightClickMenuPopover: View {
     private func settingChipRow<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
+            DabingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                 content()
             }
         }
     }
 
     private func optionChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(.system(size: 14, weight: .semibold))
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 5)
-            .background(
-                selected ? accent.opacity(0.22) : Color.primary.opacity(0.07),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(selected ? accent : Color.clear, lineWidth: 1.2)
-            )
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    selected ? accent.opacity(0.22) : Color.primary.opacity(0.07),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule().stroke(selected ? accent : Color.clear, lineWidth: 1.2)
+                )
+        }
+        .buttonStyle(.plain)
+        .xiaoyaPointerHover()
     }
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -559,5 +582,65 @@ struct DabingRightClickMenuPopover: View {
         }
         .toggleStyle(.switch)
         .controlSize(.mini)
+    }
+}
+
+private struct DabingFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentRowHeight: CGFloat = 0
+        var totalHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + horizontalSpacing + size.width > maxWidth {
+                usedWidth = max(usedWidth, currentX)
+                totalHeight += currentRowHeight + verticalSpacing
+                currentX = size.width
+                currentRowHeight = size.height
+            } else {
+                currentX = currentX == 0 ? size.width : currentX + horizontalSpacing + size.width
+                currentRowHeight = max(currentRowHeight, size.height)
+            }
+        }
+        usedWidth = max(usedWidth, currentX)
+        totalHeight += currentRowHeight
+        let resolvedWidth = maxWidth.isFinite ? maxWidth : usedWidth
+        return CGSize(width: resolvedWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var rows: [[(LayoutSubview, CGSize)]] = [[]]
+        var currentX: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].isEmpty && currentX + horizontalSpacing + size.width > bounds.width {
+                rows.append([(subview, size)])
+                currentX = size.width
+            } else {
+                rows[rows.count - 1].append((subview, size))
+                currentX = currentX == 0 ? size.width : currentX + horizontalSpacing + size.width
+            }
+        }
+
+        var y = bounds.minY
+        for row in rows {
+            let rowHeight = row.map(\.1.height).max() ?? 0
+            var x = bounds.minX
+            for (subview, size) in row {
+                subview.place(
+                    at: CGPoint(x: x, y: y + (rowHeight - size.height) / 2),
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + horizontalSpacing
+            }
+            y += rowHeight + verticalSpacing
+        }
     }
 }

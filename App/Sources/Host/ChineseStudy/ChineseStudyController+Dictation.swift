@@ -118,7 +118,7 @@ extension ChineseStudyController {
         isAutoPlaying = isAuto
         presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
         if !dictationQueue.isEmpty {
-            startDictationPrefetch(words: dictationQueue.map { spokenDictationPrompt(for: $0) })
+            startDictationPrefetch(items: dictationQueue)
         }
     }
 
@@ -705,7 +705,7 @@ extension ChineseStudyController {
         speakTask?.cancel()
         speakTask = Task { @MainActor [weak self] in
             guard let self, self.speechGeneration == gen else { return }
-            if let prepared = await self.resolveDictationAudio(for: spoken, generation: gen),
+            if let prepared = await self.resolveDictationAudio(for: spoken, style: "dictation_single", generation: gen),
                !Task.isCancelled, self.speechGeneration == gen {
                 XiaoyaVoicePlayer.shared.playAudioData(
                     prepared.data,
@@ -723,13 +723,16 @@ extension ChineseStudyController {
         }
     }
 
-    /// Reads ONLY the current word at full loud clear volume (expanding single characters to e.g. "温暖的温"),
-    /// waits exactly 1.0s, reads a second time, and then waits quietly (manual) or triggers countdown (auto).
+    /// Reads the current word with natural teacher-style phrasing and organic breath pause
+    /// ("请写，词语……，词语。") in a single continuous cloud utterance so the two readings have
+    /// genuine human cadence instead of replaying an identical waveform twice. Falls back to
+    /// two-pass local speech when cloud TTS is unavailable.
     func speakCurrentWord(autoAdvanceAfter: Bool) {
         guard let item = currentDictationItem else { return }
         let word = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !word.isEmpty else { return }
         let spokenText = spokenDictationPrompt(for: item)
+        let explicitPinyin = item.pinyin.trimmingCharacters(in: .whitespacesAndNewlines)
 
         speechGeneration += 1
         let gen = speechGeneration
@@ -748,26 +751,41 @@ extension ChineseStudyController {
                 }
             }
 
-            // Prepare cached or platform TTS audio once so both passes play instantaneously at full volume
-            let preparedAudio = await self.resolveDictationAudio(for: spokenText, generation: gen)
+            let preparedAudio = await self.resolveDictationAudio(
+                for: spokenText,
+                pinyin: explicitPinyin.isEmpty ? nil : explicitPinyin,
+                style: "dictation_natural",
+                generation: gen
+            )
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            if preparedAudio == nil && XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
-                self.showBanner("云端报读暂时超时，本次已临时切换本机读词")
+
+            if let preparedAudio {
+                // Cloud audio already contains a natural teacher-style two-pass utterance with breath pause.
+                self.dictationReadPass = 1
+                let passIndicatorTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(1800))
+                    guard !Task.isCancelled, let self, self.speechGeneration == gen, self.isDictationSpeaking else { return }
+                    self.dictationReadPass = 2
+                }
+                defer { passIndicatorTask.cancel() }
+                await self.playSingleDictationPass(word: spokenText, preparedAudio: preparedAudio, generation: gen)
+                guard !Task.isCancelled, self.speechGeneration == gen else { return }
+            } else {
+                if XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
+                    self.showBanner("云端报读暂时超时，本次已临时切换本机读词")
+                }
+                // System fallback: keep explicit two-pass pause cadence.
+                self.dictationReadPass = 1
+                await self.playSingleDictationPass(word: spokenText, preparedAudio: nil, generation: gen)
+                guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, self.speechGeneration == gen else { return }
+
+                self.dictationReadPass = 2
+                await self.playSingleDictationPass(word: spokenText, preparedAudio: nil, generation: gen)
+                guard !Task.isCancelled, self.speechGeneration == gen else { return }
             }
-
-            // Pass 1: Read current word loudly & clearly
-            self.dictationReadPass = 1
-            await self.playSingleDictationPass(word: spokenText, preparedAudio: preparedAudio, generation: gen)
-            guard !Task.isCancelled, self.speechGeneration == gen else { return }
-
-            // Exact 1.0 second natural pause before repeating
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, self.speechGeneration == gen else { return }
-
-            // Pass 2: Read current word a second time
-            self.dictationReadPass = 2
-            await self.playSingleDictationPass(word: spokenText, preparedAudio: preparedAudio, generation: gen)
-            guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             self.isDictationSpeaking = false
             self.dictationReadPass = 0
@@ -778,7 +796,20 @@ extension ChineseStudyController {
         }
     }
 
-    func resolveDictationAudio(for word: String, generation gen: Int) async -> (data: Data, playbackSpeed: Float)? {
+    private func dictationLocalCacheKey(text: String, style: String, pinyin: String?) -> String {
+        var key = "\(style)|\(text)"
+        if let py = pinyin?.trimmingCharacters(in: .whitespacesAndNewlines), !py.isEmpty {
+            key += "|py:\(py)"
+        }
+        return key
+    }
+
+    func resolveDictationAudio(
+        for word: String,
+        pinyin: String? = nil,
+        style: String = "dictation_single",
+        generation gen: Int
+    ) async -> (data: Data, playbackSpeed: Float)? {
         if !XiaoyaOSKernel.shared.hasPlatformTTSConfigured && scope != nil {
             await XiaoyaOSKernel.shared.refreshModelRegistry()
             guard !Task.isCancelled, speechGeneration == gen else { return nil }
@@ -786,13 +817,20 @@ extension ChineseStudyController {
         guard XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return nil }
         let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
         let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: "dictation", modelRevision: modelRev)
-        if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: word, voiceId: cacheScope) {
+        let localKey = dictationLocalCacheKey(text: word, style: style, pinyin: pinyin)
+        if let cached = XiaoyaVoicePlayer.shared.cachedAudioData(text: localKey, voiceId: cacheScope) {
             let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(forRole: "dictation", modelRevision: modelRev)
             return (cached, speed)
         }
         for attempt in 1...2 {
             do {
-                let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
+                let req = PlatformSpeechTTSRequest(
+                    text: word,
+                    voiceProfile: "dictation",
+                    style: style,
+                    format: "wav",
+                    pinyin: pinyin
+                )
                 let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
                 guard !Task.isCancelled, speechGeneration == gen else { return nil }
                 let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
@@ -801,7 +839,7 @@ extension ChineseStudyController {
                     forRole: "dictation",
                     modelRevision: modelRev
                 )
-                XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
+                XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: localKey, voiceId: resolvedScope, mimeType: tts.mimeType)
                 return (tts.audioData, tts.playbackSpeed)
             } catch {
                 NSLog("[ChineseStudy] Dictation TTS attempt %d failed for '%@': %@", attempt, word, error.localizedDescription)
@@ -814,10 +852,10 @@ extension ChineseStudyController {
     }
 
     /// Quietly warms the local LRU disk cache for upcoming dictation words so switching words has zero wait.
-    func startDictationPrefetch(words: [String]) {
+    func startDictationPrefetch(items: [ChineseStudyDictationItem]) {
         dictationPrefetchTask?.cancel()
-        let uniqueUpcoming = Array(words.dropFirst().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        guard !uniqueUpcoming.isEmpty else { return }
+        let upcoming = Array(items.dropFirst())
+        guard !upcoming.isEmpty else { return }
         dictationPrefetchTask = Task { @MainActor [weak self] in
             // Yield slightly so the very first word starts synthesizing immediately without contention.
             try? await Task.sleep(for: .milliseconds(650))
@@ -827,16 +865,27 @@ extension ChineseStudyController {
             }
             guard !Task.isCancelled, self.screen == .dictation, XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return }
             var seen = Set<String>()
-            for word in uniqueUpcoming {
+            for item in upcoming {
                 guard !Task.isCancelled, self.screen == .dictation else { break }
-                guard seen.insert(word).inserted else { continue }
+                let prompt = self.spokenDictationPrompt(for: item).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !prompt.isEmpty else { continue }
+                let py = item.pinyin.trimmingCharacters(in: .whitespacesAndNewlines)
+                let optionalPy = py.isEmpty ? nil : py
+                let localKey = self.dictationLocalCacheKey(text: prompt, style: "dictation_natural", pinyin: optionalPy)
+                guard seen.insert(localKey).inserted else { continue }
                 let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
                 let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: "dictation", modelRevision: modelRev)
-                if XiaoyaVoicePlayer.shared.cachedAudioData(text: word, voiceId: cacheScope) != nil {
+                if XiaoyaVoicePlayer.shared.cachedAudioData(text: localKey, voiceId: cacheScope) != nil {
                     continue
                 }
                 do {
-                    let req = PlatformSpeechTTSRequest(text: word, voiceProfile: "dictation", style: "clear", format: "wav")
+                    let req = PlatformSpeechTTSRequest(
+                        text: prompt,
+                        voiceProfile: "dictation",
+                        style: "dictation_natural",
+                        format: "wav",
+                        pinyin: optionalPy
+                    )
                     let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
                     guard !Task.isCancelled, self.screen == .dictation else { break }
                     let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
@@ -845,7 +894,7 @@ extension ChineseStudyController {
                         forRole: "dictation",
                         modelRevision: modelRev
                     )
-                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: word, voiceId: resolvedScope, mimeType: tts.mimeType)
+                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: localKey, voiceId: resolvedScope, mimeType: tts.mimeType)
                 } catch {
                     // Stop background warming on transient failure; active word playback still retries on demand.
                     break
