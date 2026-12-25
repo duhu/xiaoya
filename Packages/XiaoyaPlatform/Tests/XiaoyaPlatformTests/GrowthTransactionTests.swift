@@ -161,8 +161,10 @@ struct LearningCardSnapshotTests {
           "learningCards":{
             "wallet":{"available":0,"locked":2,"spent":7,"earned":9,"manual":2,"opening":5,"auto":2},
             "catalog":[{"id":"001","name":"星海书鲸","subject":"阅读","description":"读完一章",
-              "points":2,"earned":4,"bonusUsed":false,"round":{"on":true,"goal":3,"qty":1,"bonus":false}}],
-            "rules":{"001":{"on":false,"goal":5,"qty":2,"bonus":false}},
+              "points":2,"earned":4,"bonusUsed":false,"round":{"on":true,"goal":3,"qty":1,"bonus":false}},
+              {"id":"011","name":"金印灵猫","subject":"默写全对","description":"包含学校和在家默写全对，达标由家长手动发 1 张",
+              "points":0,"earned":0,"bonusUsed":false,"manualOnly":true,"round":{"on":false,"goal":1,"qty":1,"bonus":false}}],
+            "rules":{"001":{"on":false,"goal":5,"qty":2,"bonus":false},"011":{"on":false,"goal":1,"qty":1,"bonus":false}},
             "cardsOnly":true,"revision":3,"prices":{"scarf":2,"winter_cape":4}
           }
         }
@@ -174,8 +176,12 @@ struct LearningCardSnapshotTests {
         let album = try #require(snapshot.learningCards)
         let whale = try #require(album.catalog.first)
         #expect(whale.isLit)
+        #expect(!whale.isManualOnly)
         #expect(whale.remaining == 1)
         #expect(!album.isActive(whale))
+        let cat = try #require(album.catalog.first(where: { $0.id == "011" }))
+        #expect(cat.isManualOnly)
+        #expect(!cat.isLit)
         #expect(album.wallet.available == 0)
         #expect(album.wallet.earned == album.wallet.spent + album.wallet.locked)
         #expect(album.price(for: "scarf") == 2)

@@ -444,6 +444,8 @@ public struct PlatformLearningCards: Codable, Equatable, Sendable {
         public let earned, points: Int
         public let round: Rule
         public let bonusUsed: Bool
+        public let manualOnly: Bool?
+        public var isManualOnly: Bool { manualOnly == true }
         public var isLit: Bool { earned > 0 }
         public var remaining: Int { max(0, round.goal - points) }
     }

@@ -17,6 +17,9 @@ extension PlatformLearningCards.Card {
         case "008": "atom"
         case "009": "checkmark.circle"
         case "010": "calendar"
+        case "011": "checkmark.seal"
+        case "012": "bolt.circle"
+        case "013": "sparkles"
         default: "rectangle.stack"
         }
     }
@@ -27,12 +30,15 @@ extension PlatformLearningCards.Card {
         case "002": "默写或重默一次"
         case "003": "做完一份口算作业"
         case "004": "听读或写一篇诗文"
-        case "005": "用时钟专注至少 30 秒"
+        case "005": "每日用时钟专注合计满 60 分钟"
         case "006": "写完字，给自己打分"
         case "007": "做英语作业或练 5 道词汇题"
         case "008": "做完一份科学作业"
         case "009": "改错词、练错字或重做错题"
         case "010": "做完一项练习或作业"
+        case "011": "学校或在家默写全对，手动打卡"
+        case "012": "8 分钟内口算 100% 正确"
+        case "013": "按整洁标准完成语文作业"
         default: XiaoyaTextSanitizer.clean(description)
         }
     }
@@ -41,8 +47,12 @@ extension PlatformLearningCards.Card {
     var practiceDetails: String {
         switch id {
         case "002": "默写或重默至少一个词，完成后提交。"
+        case "005": "每日用专注时钟合计满 60 分钟记 1 天，作业折算时间不计。"
         case "006": "写完字，给五项都打好分，再提交。"
         case "010": "练习和普通作业都算，不用连续做。"
+        case "011": "包含学校默写和在家默写，全对即可由家长手动发 1 张。"
+        case "012": "8 分钟内完成口算且 100% 正确率，即可由家长手动发 1 张。"
+        case "013": "满足以下任意一项即可由家长手动发 1 张：\n• 语文抄写一页，少于 1 处涂改\n• 卷子阅读理解，少于 1 处涂改\n• 作文，少于 3 处涂改\n• 同步一课，少于 1 处涂改"
         default: XiaoyaTextSanitizer.clean(description)
         }
     }
@@ -185,7 +195,7 @@ struct ForestCardAlbum: View {
                         .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
                     Image(systemName: "info.circle").font(.system(size: 15, weight: .medium))
                 }
-                .foregroundStyle(album.isActive(card) ? accentInk : XiaoyaPalette.secondaryInk)
+                .foregroundStyle((card.isManualOnly || album.isActive(card)) ? accentInk : XiaoyaPalette.secondaryInk)
                 .padding(.horizontal, 8)
                 .frame(minHeight: 32)
             }
@@ -198,6 +208,9 @@ struct ForestCardAlbum: View {
     }
 
     private func awardDescription(_ card: Card) -> String {
+        if card.isManualOnly {
+            return card.isLit ? "已得 \(card.earned) 张 · 手动发卡" : "达标由家长发 1 张"
+        }
         guard album.isActive(card) else { return "已暂停，进度保留" }
         let remaining = "还差 \(card.remaining) \(card.progressUnit)"
         return card.isLit ? "\(remaining)得 \(card.round.qty) 张" : "\(remaining)就点亮"
@@ -208,7 +221,11 @@ struct ForestCardAlbum: View {
             XiaoyaSectionHeader(title: XiaoyaTextSanitizer.clean(card.name), symbol: card.subjectIcon,
                                 trailingText: "已得到 \(card.earned) 张", tint: accentInk)
             XiaoyaHairlineDivider()
-            if album.isActive(card) {
+            if card.isManualOnly {
+                Text(card.practiceDetails)
+                Text("这张卡暂由家长核对后手动发放，每次达标得 1 张。")
+                    .foregroundStyle(accentInk)
+            } else if album.isActive(card) {
                 Text(card.practiceDetails)
                 Text("每天记一次。攒满 \(card.round.goal) \(card.progressUnit)得 \(card.round.qty) 张。")
                 if let condition = card.bonusCondition {
@@ -262,10 +279,15 @@ struct ForestCardAlbum: View {
     }
 
     private func row(_ card: Card, selected: Bool) -> some View {
-        let active = album.isActive(card)
+        let manual = card.isManualOnly
+        let active = manual || album.isActive(card)
         let status = card.isLit ? "累计 \(card.earned) 张" : "未点亮"
         let subject = XiaoyaTextSanitizer.clean(card.subject)
-        let progress = "\(card.points) / \(card.round.goal) \(card.progressUnit)"
+        let progress = manual
+            ? (card.isLit ? "已得 \(card.earned) 张" : "手动发 1 张")
+            : "\(card.points) / \(card.round.goal) \(card.progressUnit)"
+        let trackValue = manual ? Double(card.isLit ? 1 : 0) : Double(card.points)
+        let trackTotal = manual ? 1.0 : Double(max(1, card.round.goal))
         return HStack(spacing: 12) {
             Capsule()
                 .fill(selected ? accent : Color.clear)
@@ -289,7 +311,7 @@ struct ForestCardAlbum: View {
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .fixedSize()
                 }
-                XiaoyaProgressTrack(value: Double(card.points), total: Double(max(1, card.round.goal)),
+                XiaoyaProgressTrack(value: trackValue, total: trackTotal,
                                     accent: active ? accent : XiaoyaPalette.secondaryInk, height: 5)
             }
         }
@@ -297,7 +319,7 @@ struct ForestCardAlbum: View {
         .padding(.trailing, 9)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(subject)，\(XiaoyaTextSanitizer.clean(card.name))")
-        .accessibilityValue("\(active ? "" : "暂停，")\(status)，\(progress)")
+        .accessibilityValue("\(manual ? "手动发卡，" : (active ? "" : "暂停，"))\(status)，\(progress)")
     }
 
     @ViewBuilder
@@ -318,10 +340,12 @@ struct ForestCardAlbum: View {
 
     private static let images: [String: NSImage] = {
         var result: [String: NSImage] = [:]
-        for number in 1...10 {
-            let id = String(format: "%03d", number)
-            if let url = Bundle.main.url(forResource: id, withExtension: "webp", subdirectory: "GrowthCards") {
-                result[id] = NSImage(contentsOf: url)
+        if let urls = Bundle.main.urls(forResourcesWithExtension: "webp", subdirectory: "GrowthCards") {
+            for url in urls {
+                let id = url.deletingPathExtension().lastPathComponent
+                if let img = NSImage(contentsOf: url) {
+                    result[id] = img
+                }
             }
         }
         return result

@@ -761,22 +761,27 @@ struct NativeFootprintsOverlay: View {
     }
 
     private func collectionRules(_ album: PlatformLearningCards) -> some View {
-        let active = album.catalog.filter { album.isActive($0) }
+        let active = album.catalog.filter { !$0.isManualOnly && album.isActive($0) }
+        let manual = album.catalog.filter(\.isManualOnly)
         let subjects = active.filter { $0.id != "010" }.map { XiaoyaTextSanitizer.clean($0.subject) }
+        let manualSubjects = manual.map { XiaoyaTextSanitizer.clean($0.subject) }
         return ruleTopic("rectangle.stack", "守护兽卡怎么攒？",
-                         active.isEmpty ? "集卡暂停了，进度还在。" : "每天认真练习，攒满进度就得卡。") {
+                         (active.isEmpty && manual.isEmpty) ? "集卡暂停了，进度还在。" : "每天认真练习，攒满进度就得卡。") {
             if !subjects.isEmpty {
                 ruleLine("可以练", subjects.joined(separator: "、"))
             }
             if active.contains(where: { $0.id == "010" }) {
                 ruleLine("坚持卡", "做完一项练习或作业就记一天，不用连续。")
             }
+            if !manualSubjects.isEmpty {
+                ruleLine("专项挑战", "\(manualSubjects.joined(separator: "、"))（达标由家长手动发 1 张）。")
+            }
             ForEach(active.filter { $0.bonusCondition != nil }) { card in
                 if let condition = card.bonusCondition {
                     ruleLine("\(XiaoyaTextSanitizer.clean(card.subject))加分", "\(condition)，多记 1 格。")
                 }
             }
-            if !active.isEmpty {
+            if !active.isEmpty || !manual.isEmpty {
                 ruleLine("看进度", "在「我的卡册」点科目就能看目标。")
             }
         }
