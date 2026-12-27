@@ -614,6 +614,16 @@ struct EnglishSourcePickerButton: View {
 
     @State private var isPresented: Bool = false
     @State private var selectedBookId: String? = nil
+    @State private var multiSelectMode: Bool = false
+    @State private var pendingSources: [EnglishTrainingSource] = []
+
+    private var customWordbooks: [EnglishWordbookSummary] {
+        study.wordbooks.filter { $0.level == "CUSTOM" || $0.isPublic == false }
+    }
+
+    private var publicWordbooks: [EnglishWordbookSummary] {
+        study.wordbooks.filter { !($0.level == "CUSTOM" || $0.isPublic == false) }
+    }
 
     private var activePreviewBook: EnglishWordbookSummary? {
         if let id = selectedBookId, let found = study.wordbooks.first(where: { $0.id == id }) {
@@ -623,15 +633,30 @@ struct EnglishSourcePickerButton: View {
            let found = study.wordbooks.first(where: { $0.id == bookId }) {
             return found
         }
-        return study.wordbooks.first
+        return customWordbooks.first ?? publicWordbooks.first ?? study.wordbooks.first
     }
 
     var body: some View {
         Button {
             if case let .wordbook(bookId, _, _, _) = training.source {
                 selectedBookId = bookId
+                multiSelectMode = false
+                pendingSources = []
+            } else if case let .merged(sources) = training.source {
+                multiSelectMode = true
+                pendingSources = sources
+                if let firstBook = sources.first(where: {
+                    if case .wordbook = $0 { return true }
+                    return false
+                }), case let .wordbook(bookId, _, _, _) = firstBook {
+                    selectedBookId = bookId
+                } else {
+                    selectedBookId = customWordbooks.first?.id ?? study.wordbooks.first?.id
+                }
             } else {
-                selectedBookId = study.wordbooks.first?.id
+                multiSelectMode = false
+                pendingSources = []
+                selectedBookId = customWordbooks.first?.id ?? study.wordbooks.first?.id
             }
             isPresented.toggle()
         } label: {
@@ -658,124 +683,211 @@ struct EnglishSourcePickerButton: View {
     }
 
     private var popoverContent: some View {
-        HStack(alignment: .top, spacing: 0) {
-            // Left Column: Quick Scopes + All Wordbooks
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 4) {
-                    quickRow(title: "智能推荐（错词优先）", subtitle: "个人词池不足 5 词自动补词", source: .smartDue)
-                    if study.wrongOrLearningCount > 0 {
-                        quickRow(title: "仅错词本", subtitle: "\(study.wrongOrLearningCount) 词", source: .wrongOnly)
-                    }
-                    if study.lookupWordCount > 0 {
-                        quickRow(title: "随手查词本", subtitle: "\(study.lookupWordCount) 词", source: .lookup)
-                    }
-
-                    if !study.wordbooks.isEmpty {
-                        XiaoyaHairlineDivider()
-                            .padding(.vertical, 4)
-                        Text("教材词库（点选右侧挑单元）")
-                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 2)
-
-                        ForEach(study.wordbooks) { wb in
-                            let focused = activePreviewBook?.id == wb.id
-                            Button {
-                                if let units = wb.units, !units.isEmpty {
-                                    selectedBookId = wb.id
-                                } else {
-                                    applySource(.wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: ""))
-                                }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(wb.title)
-                                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: focused ? .semibold : .medium))
-                                            .foregroundStyle(focused ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
-                                            .lineLimit(1)
-                                        Text("\(wb.wordCount) 词")
-                                            .font(XiaoyaType.rounded(XiaoyaType.floor))
-                                            .monospacedDigit()
-                                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                    }
-                                    Spacer(minLength: 4)
-                                    if let units = wb.units, !units.isEmpty {
-                                        Image(systemName: "chevron.right")
-                                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
-                                            .foregroundStyle(focused ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.tertiaryInk)
-                                    }
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(focused ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(EnglishTrainingHoverStyle())
+        VStack(spacing: 0) {
+            // Top toggle bar for optional multi-source merge
+            HStack(spacing: 8) {
+                Text(multiSelectMode ? "勾选多个词本/单元，合并去重开练" : "选择词源（也可多选合并）")
+                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                Spacer()
+                Button {
+                    multiSelectMode.toggle()
+                    if multiSelectMode && pendingSources.isEmpty {
+                        if case let .merged(existing) = training.source {
+                            pendingSources = existing
+                        } else if case .wordbook = training.source {
+                            pendingSources = [training.source]
                         }
                     }
+                } label: {
+                    Text(multiSelectMode ? "切回单选" : "多选合并")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(multiSelectMode ? .white : XiaoyaAccentContrast(accent).onPaper)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(multiSelectMode ? accent : accent.opacity(0.12), in: Capsule())
                 }
-                .padding(10)
+                .buttonStyle(EnglishTrainingHoverStyle())
             }
-            .frame(width: 268)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(XiaoyaPalette.cardSurface)
 
-            Rectangle()
-                .fill(XiaoyaPalette.hairline)
-                .frame(width: 1)
+            XiaoyaHairlineDivider()
 
-            // Right Column: Units / Topics for Focused Wordbook
-            ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let book = activePreviewBook {
-                        Text(book.title)
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .bold))
-                            .foregroundStyle(XiaoyaPalette.ink)
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 4)
-
-                        let isWholeSelected = isSourceSelected(.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: ""))
-                        unitOptionRow(
-                            title: "全书随机",
-                            countText: "\(book.wordCount) 词",
-                            selected: isWholeSelected
-                        ) {
-                            applySource(.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: ""))
+            HStack(alignment: .top, spacing: 0) {
+                // Left Column: Quick Scopes + Custom Wordbooks + Public Wordbooks
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        quickRow(title: "智能推荐（错词优先）", subtitle: "个人词池不足 5 词自动补词", source: .smartDue)
+                        if study.wrongOrLearningCount > 0 {
+                            quickRow(title: "仅错词本", subtitle: "\(study.wrongOrLearningCount) 词", source: .wrongOnly)
+                        }
+                        if study.lookupWordCount > 0 {
+                            quickRow(title: "随手查词本", subtitle: "\(study.lookupWordCount) 词", source: .lookup)
                         }
 
-                        if let units = book.units, !units.isEmpty {
+                        if !customWordbooks.isEmpty {
                             XiaoyaHairlineDivider()
                                 .padding(.vertical, 4)
-                            ForEach(units) { u in
-                                let target = EnglishTrainingSource.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: u.unitTag)
-                                unitOptionRow(
-                                    title: u.unitTag,
-                                    countText: "\(u.count) 词",
-                                    selected: isSourceSelected(target)
-                                ) {
-                                    applySource(target)
-                                }
+                            Text("我的自定义词本")
+                                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 2)
+
+                            ForEach(customWordbooks) { wb in
+                                wordbookLeftRow(wb)
                             }
                         }
-                    } else {
-                        Text("暂无可用词库")
-                            .font(XiaoyaType.rounded(XiaoyaType.caption))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            .padding(12)
+
+                        if !publicWordbooks.isEmpty {
+                            XiaoyaHairlineDivider()
+                                .padding(.vertical, 4)
+                            Text("教材词库（点选右侧挑单元）")
+                                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 2)
+
+                            ForEach(publicWordbooks) { wb in
+                                wordbookLeftRow(wb)
+                            }
+                        }
                     }
+                    .padding(10)
                 }
-                .padding(10)
+                .frame(width: 268)
+
+                Rectangle()
+                    .fill(XiaoyaPalette.hairline)
+                    .frame(width: 1)
+
+                // Right Column: Units / Topics for Focused Wordbook
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let book = activePreviewBook {
+                            Text(book.title)
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .bold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 4)
+
+                            let wholeTarget = EnglishTrainingSource.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: "")
+                            unitOptionRow(
+                                title: "全书随机",
+                                countText: "\(book.wordCount) 词",
+                                selected: isSourceHighlighted(wholeTarget)
+                            ) {
+                                handleSourceTap(wholeTarget)
+                            }
+
+                            if let units = book.units, !units.isEmpty {
+                                XiaoyaHairlineDivider()
+                                    .padding(.vertical, 4)
+                                ForEach(units) { u in
+                                    let target = EnglishTrainingSource.wordbook(bookId: book.id, bookCode: book.code, title: book.title, unitTag: u.unitTag)
+                                    unitOptionRow(
+                                        title: u.unitTag.isEmpty ? "未分组" : u.unitTag,
+                                        countText: "\(u.count) 词",
+                                        selected: isSourceHighlighted(target)
+                                    ) {
+                                        handleSourceTap(target)
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("暂无可用词库")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                .padding(12)
+                        }
+                    }
+                    .padding(10)
+                }
+                .frame(width: 230)
             }
-            .frame(width: 230)
+            .frame(height: 356)
+
+            if multiSelectMode {
+                XiaoyaHairlineDivider()
+                HStack(spacing: 8) {
+                    Text(pendingSources.isEmpty ? "请勾选至少 1 个词本或单元" : "已选 \(pendingSources.count) 项")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Spacer()
+                    if !pendingSources.isEmpty {
+                        Button("清空") {
+                            pendingSources.removeAll()
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    }
+                    Button("合并开练") {
+                        let next: EnglishTrainingSource = pendingSources.count == 1 ? pendingSources[0] : .merged(sources: pendingSources)
+                        applySource(next)
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    .disabled(pendingSources.isEmpty)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(XiaoyaPalette.cardSurface)
+            }
         }
-        .frame(height: 390)
         .background(XiaoyaPalette.cardSurface)
     }
 
-    private func quickRow(title: String, subtitle: String, source: EnglishTrainingSource) -> some View {
-        let selected = isSourceSelected(source)
+    private func wordbookLeftRow(_ wb: EnglishWordbookSummary) -> some View {
+        let focused = activePreviewBook?.id == wb.id
+        let isCustom = wb.level == "CUSTOM" || wb.isPublic == false
         return Button {
-            applySource(source)
+            if let units = wb.units, !units.isEmpty {
+                selectedBookId = wb.id
+            } else {
+                handleSourceTap(.wordbook(bookId: wb.id, bookCode: wb.code, title: wb.title, unitTag: ""))
+            }
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(wb.title)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: focused ? .semibold : .medium))
+                            .foregroundStyle(focused ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
+                            .lineLimit(1)
+                        if isCustom {
+                            Text("自定义")
+                                .font(XiaoyaType.rounded(9, weight: .semibold))
+                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(accent.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    Text("\(wb.wordCount) 词")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                }
+                Spacer(minLength: 4)
+                if let units = wb.units, !units.isEmpty {
+                    Image(systemName: "chevron.right")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(focused ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.tertiaryInk)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(focused ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EnglishTrainingHoverStyle())
+    }
+
+    private func quickRow(title: String, subtitle: String, source: EnglishTrainingSource) -> some View {
+        let selected = isSourceHighlighted(source)
+        return Button {
+            handleSourceTap(source)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
@@ -829,8 +941,23 @@ struct EnglishSourcePickerButton: View {
         .buttonStyle(EnglishTrainingHoverStyle())
     }
 
-    private func isSourceSelected(_ candidate: EnglishTrainingSource) -> Bool {
-        training.source == candidate
+    private func isSourceHighlighted(_ candidate: EnglishTrainingSource) -> Bool {
+        if multiSelectMode {
+            return pendingSources.contains(candidate)
+        }
+        return training.source == candidate
+    }
+
+    private func handleSourceTap(_ candidate: EnglishTrainingSource) {
+        if multiSelectMode {
+            if let idx = pendingSources.firstIndex(of: candidate) {
+                pendingSources.remove(at: idx)
+            } else {
+                pendingSources.append(candidate)
+            }
+        } else {
+            applySource(candidate)
+        }
     }
 
     private func applySource(_ next: EnglishTrainingSource) {

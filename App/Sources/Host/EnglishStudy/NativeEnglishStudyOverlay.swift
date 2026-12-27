@@ -584,6 +584,32 @@ struct NativeEnglishStudyOverlay: View {
                     await controller.startDictation(title: "今日待默写")
                 }
             }
+        case let .merged(sources):
+            var groups: [EnglishPlanScope] = []
+            for sub in sources {
+                switch sub {
+                case let .wordbook(_, bookCode, _, unitTag):
+                    groups.append(EnglishPlanScope(
+                        book: bookCode,
+                        units: unitTag.isEmpty ? nil : [unitTag],
+                        includeMastered: true
+                    ))
+                case .wrongOnly:
+                    groups.append(EnglishPlanScope(onlyWrong: true, includeMastered: false))
+                case .lookup:
+                    let ids = controller.words.filter { $0.sourceType == "lookup" }.map(\.id)
+                    if !ids.isEmpty {
+                        groups.append(EnglishPlanScope(wordIds: ids, includeMastered: true))
+                    }
+                default:
+                    break
+                }
+            }
+            let scope = EnglishPlanScope(groups: groups.isEmpty ? nil : groups, orderMode: "random", limit: limit, includeMastered: true)
+            let label = "\(controller.training.source.label) 随机\(limit)词"
+            Task {
+                await controller.startDictation(kind: "dictation_once", scope: scope, title: label)
+            }
         }
     }
 

@@ -12,6 +12,7 @@ enum EnglishTrainingSource: Equatable, Hashable {
     case wrongOnly
     case lookup
     case wordbook(bookId: String, bookCode: String, title: String, unitTag: String)
+    case merged(sources: [EnglishTrainingSource])
 
     var label: String {
         switch self {
@@ -20,6 +21,12 @@ enum EnglishTrainingSource: Equatable, Hashable {
         case .lookup: return "查词本"
         case let .wordbook(_, _, title, unitTag):
             return unitTag.isEmpty ? title : "\(title) · \(unitTag)"
+        case let .merged(sources):
+            if sources.count == 1, let only = sources.first {
+                return only.label
+            }
+            let titles = sources.prefix(2).map(\.label).joined(separator: " + ")
+            return sources.count > 2 ? "\(titles) 等\(sources.count)项" : titles
         }
     }
 }
@@ -470,9 +477,13 @@ final class EnglishTrainingController: ObservableObject {
     // MARK: - Word Source Resolution
 
     private func loadCardsForCurrentSource() async -> (targets: [EnglishTrainingWordCard], pool: [EnglishTrainingWordCard]) {
+        await loadCards(for: source)
+    }
+
+    private func loadCards(for targetSource: EnglishTrainingSource) async -> (targets: [EnglishTrainingWordCard], pool: [EnglishTrainingWordCard]) {
         let personalCards = study.words.map(\.asTrainingCard)
 
-        switch source {
+        switch targetSource {
         case .smartDue:
             if personalCards.count >= 5 {
                 let prioritized = personalCards.sorted { lhs, rhs in
@@ -515,6 +526,20 @@ final class EnglishTrainingController: ObservableObject {
         case let .wordbook(bookId, _, _, unitTag):
             let bookCards = await fetchWordbookCards(bookId: bookId, unitTag: unitTag)
             return (bookCards, mergePool(primary: bookCards + personalCards))
+
+        case let .merged(sources):
+            var seen = Set<String>()
+            var combined: [EnglishTrainingWordCard] = []
+            for sub in sources {
+                let resolved = await loadCards(for: sub)
+                for card in resolved.targets {
+                    let key = card.normalizedWord.lowercased()
+                    if seen.insert(key).inserted {
+                        combined.append(card)
+                    }
+                }
+            }
+            return (combined, mergePool(primary: combined + personalCards))
         }
     }
 
