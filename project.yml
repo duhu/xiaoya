@@ -46,8 +46,8 @@ targets:
       properties:
         CFBundleDisplayName: "$(XIAOYA_DISPLAY_NAME)"
         CFBundleIconFile: AppIcon.icns
-        CFBundleShortVersionString: "1.2.81"
-        CFBundleVersion: "125"
+        CFBundleShortVersionString: "1.2.82"
+        CFBundleVersion: "126"
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           # macOS 14+ requires a numeric IP exception for the Tailscale address range.
