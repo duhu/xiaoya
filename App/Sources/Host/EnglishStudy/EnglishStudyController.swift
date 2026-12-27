@@ -73,6 +73,39 @@ enum EnglishDictationPhase: Equatable {
     case completed
 }
 
+enum EnglishPhotoWorkbenchPurpose: Equatable {
+    case dictationGrading
+    case wordExtraction
+}
+
+struct EnglishExtractedWordSelection: Identifiable, Equatable {
+    let id: String
+    var word: String
+    var zh: String
+    let pos: String
+    let phoneticUs: String
+    var masteryLevel: String
+    let alreadyInMyWords: Bool
+    let existingBooks: [String]
+    var isSelected: Bool
+
+    var isThreeSkills: Bool { masteryLevel == "three_skills" }
+
+    var formattedImportLine: String {
+        let levelText = isThreeSkills ? "三会" : "四会"
+        let cleanZh = zh
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: ",", with: " ")
+            .replacingOccurrences(of: "，", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanZh.isEmpty {
+            return "\(word), , \(levelText)"
+        }
+        return "\(word), \(cleanZh), \(levelText)"
+    }
+}
+
 enum EnglishQuickQuizMode: String, CaseIterable, Equatable {
     case enToZh = "quick_zh"
     case zhAudioToEn = "quick_en"
@@ -173,13 +206,19 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var dictationSummary: EnglishDictationSummary? = nil
     @Published var isSubmittingDictation: Bool = false
 
-    // Dictation Photo AI Grading (reuses ChinesePhotoGradingWorkbenchView)
+    // Dictation Photo AI Grading & Word Extraction (reuses ChinesePhotoGradingWorkbenchView)
     @Published var isShowingPhotoWorkbench: Bool = false
+    @Published var photoWorkbenchPurpose: EnglishPhotoWorkbenchPurpose = .dictationGrading
     @Published var isGradingDictationPhoto: Bool = false
     @Published var dictationPhotoError: String? = nil
     @Published var dictationPhotoPages: [Data] = []
     @Published var dictationAIGradeItems: [String: EnglishDictationAIGradeItem] = [:]
     @Published var dictationAIOverallComment: String? = nil
+    @Published var isExtractingPhotoWords: Bool = false
+    @Published var extractedPhotoWords: [EnglishExtractedWordSelection] = []
+    @Published var photoExtractError: String? = nil
+    @Published var photoExtractDurationMs: Int? = nil
+    private var photoExtractTask: Task<Void, Never>? = nil
     static let maxDictationPhotoPages = 4
     lazy var photoWorkbenchController: ChineseStudyController = ChineseStudyController(pairing: pairing)
 
@@ -1377,14 +1416,122 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func openPhotoGradingWorkbench() {
         guard !dictationQueue.isEmpty else { return }
         stopSpeech()
+        photoWorkbenchPurpose = .dictationGrading
         photoWorkbenchController.aiGradingVisual = nil
         photoWorkbenchController.activeCaptureMode = .gradeDictation
         isShowingPhotoWorkbench = true
     }
 
+    func openPhotoWordExtractWorkbench() {
+        stopSpeech()
+        photoExtractTask?.cancel()
+        photoExtractTask = nil
+        isExtractingPhotoWords = false
+        extractedPhotoWords = []
+        photoExtractError = nil
+        photoExtractDurationMs = nil
+        photoWorkbenchPurpose = .wordExtraction
+        photoWorkbenchController.aiGradingVisual = nil
+        photoWorkbenchController.activeCaptureMode = .extractWords
+        isShowingPhotoWorkbench = true
+    }
+
+    func resetPhotoWordExtraction() {
+        photoExtractTask?.cancel()
+        photoExtractTask = nil
+        isExtractingPhotoWords = false
+        extractedPhotoWords = []
+        photoExtractError = nil
+        photoExtractDurationMs = nil
+        photoWorkbenchController.aiGradingVisual = nil
+        photoWorkbenchController.activeCaptureMode = .extractWords
+    }
+
     func dismissPhotoGradingWorkbench() {
+        photoExtractTask?.cancel()
+        photoExtractTask = nil
+        isExtractingPhotoWords = false
         isShowingPhotoWorkbench = false
         photoWorkbenchController.activeCaptureMode = nil
+        photoWorkbenchController.aiGradingVisual = nil
+    }
+
+    func extractWordsFromImages(_ imagesData: [Data]) async throws -> [EnglishExtractedWordSelection] {
+        let limited = Array(imagesData.prefix(Self.maxDictationPhotoPages))
+        let res = try await pairing.extractEnglishWordsFromImages(imagesData: limited)
+        return res.candidates.map { cand in
+            EnglishExtractedWordSelection(
+                id: cand.id,
+                word: cand.word,
+                zh: cand.zh,
+                pos: cand.pos,
+                phoneticUs: cand.phoneticUs,
+                masteryLevel: cand.masteryLevel == "three_skills" ? "three_skills" : "four_skills",
+                alreadyInMyWords: cand.alreadyInMyWords,
+                existingBooks: cand.existingBooks,
+                isSelected: true
+            )
+        }
+    }
+
+    func handleWorkbenchExtractedWordPhoto(_ photo: XiaoyaDeskCapturedPhoto) {
+        photoExtractTask?.cancel()
+        photoExtractError = nil
+        extractedPhotoWords = []
+        photoExtractDurationMs = nil
+        isExtractingPhotoWords = true
+
+        photoWorkbenchController.activeCaptureMode = nil
+        var initial = ChineseAIGradingVisualState.initial(mode: .extractWords, pagesData: [photo.jpegData])
+        initial.stageLabel = "小芽正在识别照片中的英语词汇…"
+        initial.progress = 0.30
+        photoWorkbenchController.aiGradingVisual = initial
+
+        photoExtractTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isExtractingPhotoWords = false
+                self.photoExtractTask = nil
+            }
+            do {
+                let res = try await self.pairing.extractEnglishWordsFromImages(imagesData: [photo.jpegData])
+                guard !Task.isCancelled else { return }
+                let items = res.candidates.map { cand in
+                    EnglishExtractedWordSelection(
+                        id: cand.id,
+                        word: cand.word,
+                        zh: cand.zh,
+                        pos: cand.pos,
+                        phoneticUs: cand.phoneticUs,
+                        masteryLevel: cand.masteryLevel == "three_skills" ? "three_skills" : "four_skills",
+                        alreadyInMyWords: cand.alreadyInMyWords,
+                        existingBooks: cand.existingBooks,
+                        isSelected: true
+                    )
+                }
+                self.extractedPhotoWords = items
+                self.photoExtractDurationMs = res.durationMs
+                if var state = self.photoWorkbenchController.aiGradingVisual {
+                    state.isScanning = false
+                    state.isComplete = true
+                    state.progress = 1.0
+                    state.stageLabel = items.isEmpty
+                        ? "未识别到明确英文单词，可重拍或换图"
+                        : "识别完成：共提取 \(items.count) 词，请勾选后录入单词本"
+                    self.photoWorkbenchController.aiGradingVisual = state
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                self.photoExtractError = error.localizedDescription
+                if var state = self.photoWorkbenchController.aiGradingVisual {
+                    state.isScanning = false
+                    state.errorMessage = error.localizedDescription
+                    state.stageLabel = "拍照识词失败，请重拍或换图重试"
+                    self.photoWorkbenchController.aiGradingVisual = state
+                }
+            }
+        }
     }
 
     func handleWorkbenchCapturedPages(_ photos: [XiaoyaDeskCapturedPhoto]) {

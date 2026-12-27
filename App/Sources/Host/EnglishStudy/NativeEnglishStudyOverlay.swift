@@ -35,7 +35,7 @@ struct NativeEnglishStudyOverlay: View {
 
     private var focusedSubpageTitle: String {
         if controller.isShowingPhotoWorkbench {
-            return "英语默写拍照批改"
+            return controller.photoWorkbenchPurpose == .wordExtraction ? "英语拍照识词" : "英语默写拍照批改"
         }
         switch controller.screen {
         case .dictation:
@@ -56,7 +56,7 @@ struct NativeEnglishStudyOverlay: View {
 
     private var sectionSubtitle: String {
         if controller.isShowingPhotoWorkbench {
-            return "拍照打分工作台"
+            return controller.photoWorkbenchPurpose == .wordExtraction ? "拍照识词入库" : "拍照打分工作台"
         }
         switch controller.screen {
         case .today: return "今日默写"
@@ -123,7 +123,8 @@ struct NativeEnglishStudyOverlay: View {
             },
             headerLeading: {
                 if controller.isShowingPhotoWorkbench {
-                    subpageReturnBar(backLabel: "返回核对", title: focusedSubpageTitle) {
+                    let backText = controller.photoWorkbenchPurpose == .wordExtraction ? "返回词库" : "返回核对"
+                    subpageReturnBar(backLabel: backText, title: focusedSubpageTitle) {
                         controller.dismissPhotoGradingWorkbench()
                     }
                 } else if isInFocusedSubpage {
@@ -165,19 +166,46 @@ struct NativeEnglishStudyOverlay: View {
             },
             content: {
                 if controller.isShowingPhotoWorkbench {
-                    ChinesePhotoGradingWorkbenchView(
-                        controller: controller.photoWorkbenchController,
-                        initialMode: .gradeDictation,
-                        brandGreen: accent,
-                        customModeTitle: "英语默写拍照批改",
-                        onExternalDictationPages: { photos in
-                            controller.handleWorkbenchCapturedPages(photos)
-                        },
-                        onCloseWindow: {
-                            controller.dismissPhotoGradingWorkbench()
-                        }
-                    )
-                    .transition(.opacity)
+                    if controller.photoWorkbenchPurpose == .wordExtraction {
+                        ChinesePhotoGradingWorkbenchView(
+                            controller: controller.photoWorkbenchController,
+                            initialMode: .extractWords,
+                            brandGreen: accent,
+                            customModeTitle: "英语拍照识词",
+                            onExternalExtractPhoto: { photo in
+                                controller.handleWorkbenchExtractedWordPhoto(photo)
+                            },
+                            externalRightReportContent: {
+                                AnyView(
+                                    EnglishPhotoWordExtractResultView(
+                                        controller: controller,
+                                        accent: accent,
+                                        initialBookCode: controller.activeWordbook?.code ?? (controller.wordbooks.first?.code ?? ""),
+                                        initialUnitTag: controller.selectedUnitTag
+                                    )
+                                )
+                            },
+                            hideDefaultConfirmButton: true,
+                            onCloseWindow: {
+                                controller.dismissPhotoGradingWorkbench()
+                            }
+                        )
+                        .transition(.opacity)
+                    } else {
+                        ChinesePhotoGradingWorkbenchView(
+                            controller: controller.photoWorkbenchController,
+                            initialMode: .gradeDictation,
+                            brandGreen: accent,
+                            customModeTitle: "英语默写拍照批改",
+                            onExternalDictationPages: { photos in
+                                controller.handleWorkbenchCapturedPages(photos)
+                            },
+                            onCloseWindow: {
+                                controller.dismissPhotoGradingWorkbench()
+                            }
+                        )
+                        .transition(.opacity)
+                    }
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
                         Group {
