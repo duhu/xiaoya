@@ -325,4 +325,42 @@ struct PlatformEnglishStudyTests {
         #expect(word.wrongCount == 2)
         #expect(word.tagSummary == "PU5 / U1 / L1")
     }
+
+    @Test("Decodes English photo word extraction candidates response")
+    func decodesPhotoWordExtractResponse() throws {
+        let json = """
+        {
+          "candidates": [
+            {
+              "word": "astronaut",
+              "normalizedWord": "astronaut",
+              "zh": "宇航员",
+              "pos": "n.",
+              "phoneticUs": "/ˈæstrənɔːt/",
+              "masteryLevel": "four_skills",
+              "confidence": 0.96,
+              "alreadyInMyWords": true,
+              "existingBooks": ["PU5"]
+            },
+            {
+              "word": "planetarium",
+              "zh": "天文馆",
+              "masteryLevel": "three_skills"
+            }
+          ],
+          "pageCount": 1,
+          "modelName": "Vision",
+          "durationMs": 820
+        }
+        """
+        let decoded = try JSONDecoder().decode(EnglishWordExtractResponse.self, from: Data(json.utf8))
+        #expect(decoded.pageCount == 1)
+        #expect(decoded.candidates.count == 2)
+        #expect(decoded.candidates[0].word == "astronaut")
+        #expect(decoded.candidates[0].alreadyInMyWords == true)
+        #expect(decoded.candidates[0].existingBooks == ["PU5"])
+        #expect(decoded.candidates[1].normalizedWord == "planetarium")
+        #expect(decoded.candidates[1].masteryLevel == "three_skills")
+        #expect(decoded.candidates[1].alreadyInMyWords == false)
+    }
 }

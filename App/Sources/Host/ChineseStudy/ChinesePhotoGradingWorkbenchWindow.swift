@@ -15,6 +15,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
     let brandGreen: Color
     var customModeTitle: String? = nil
     var onExternalDictationPages: (([XiaoyaDeskCapturedPhoto]) -> Void)? = nil
+    var onExternalExtractPhoto: ((XiaoyaDeskCapturedPhoto) -> Void)? = nil
+    var externalRightReportContent: (() -> AnyView)? = nil
+    var hideDefaultConfirmButton: Bool = false
     let onCloseWindow: () -> Void
 
     @StateObject private var cameraEngine = ExamDeskCameraEngine()
@@ -182,11 +185,19 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         .xiaoyaPointerHover()
                     }
 
-                    Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
-                        controller.dismissAIGradingVisualAndContinue()
-                        onCloseWindow()
+                    if hideDefaultConfirmButton {
+                        Button("重拍 / 换图") {
+                            restartCapture()
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                        .xiaoyaPointerHover()
+                    } else {
+                        Button(visual.errorMessage != nil ? fallbackButtonTitle : confirmButtonTitle) {
+                            controller.dismissAIGradingVisualAndContinue()
+                            onCloseWindow()
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                     }
-                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                 }
             }
         }
@@ -1159,7 +1170,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     private var rightReportPane: some View {
         VStack(spacing: 0) {
-            if let visual = controller.aiGradingVisual {
+            if let externalRightReportContent, isShowingGrading {
+                externalRightReportContent()
+            } else if let visual = controller.aiGradingVisual {
                 if let err = visual.errorMessage {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -1859,6 +1872,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
             mimeType: "image/jpeg",
             sourceLabel: stagedSourceLabel.isEmpty ? "书桌照片" : stagedSourceLabel
         )
+        if activeMode == .extractWords, let onExternalExtractPhoto {
+            onExternalExtractPhoto(photo)
+            return
+        }
         controller.handleCapturedPhoto(photo, mode: activeMode)
     }
 

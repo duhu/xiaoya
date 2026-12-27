@@ -1,5 +1,9 @@
+import AppKit
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import XiaoyaCore
+import XiaoyaDeskCapture
 import XiaoyaPlatform
 import XiaoyaUI
 
@@ -93,6 +97,13 @@ struct EnglishWordCardView: View {
                     .overlay(Capsule().strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1))
                     .disabled(controller.catalogTotal == 0)
                 }
+
+                Button {
+                    controller.openPhotoWordExtractWorkbench()
+                } label: {
+                    Label("拍照识词", systemImage: "camera.viewfinder")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
                 Button {
                     isShowingAddWordSheet = true
@@ -868,6 +879,10 @@ private struct EnglishAddWordSheet: View {
     @State private var addToTodayCalendar: Bool = false
     @State private var rawLines: String = ""
     @State private var isSubmitting = false
+    @State private var isExtractingImages = false
+    @State private var photoExtractNotice: String? = nil
+    @State private var photoExtractIsError: Bool = false
+    @State private var inlineCandidates: [EnglishExtractedWordSelection] = []
 
     private var customWordbooks: [EnglishWordbookSummary] {
         controller.wordbooks.filter { $0.level == "CUSTOM" || $0.isPublic == false }
@@ -993,6 +1008,143 @@ private struct EnglishAddWordSheet: View {
                     .font(XiaoyaType.rounded(XiaoyaType.subhead))
             }
 
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("拍照 / 上传图片识词")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                        Text("拍课本单词表、绘本或选本机照片（最多 4 张），自动识别后勾选录入")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    }
+                    Spacer()
+                    Button {
+                        dismiss()
+                        controller.openPhotoWordExtractWorkbench()
+                    } label: {
+                        Label("拍照 / 手机扫码", systemImage: "camera.viewfinder")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(isExtractingImages || isSubmitting)
+
+                    Button {
+                        pickAndExtractLocalImages()
+                    } label: {
+                        Label(isExtractingImages ? "识别中…" : "选图片识词", systemImage: "photo.on.rectangle")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                    .disabled(isExtractingImages || isSubmitting)
+                }
+
+                if let notice = photoExtractNotice, !notice.isEmpty {
+                    Text(notice)
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                        .foregroundStyle(photoExtractIsError ? XiaoyaPalette.statusCoral : XiaoyaAccentContrast(accent).onPaper)
+                }
+
+                if !inlineCandidates.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            let selectedCnt = inlineCandidates.filter(\.isSelected).count
+                            Text("已识别 \(inlineCandidates.count) 词，已勾选 \(selectedCnt) 词")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            Spacer()
+                            Button("全选") {
+                                for idx in inlineCandidates.indices { inlineCandidates[idx].isSelected = true }
+                                syncInlineCandidatesToRawLines()
+                            }
+                            .buttonStyle(.plain)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+
+                            Button("仅选新词") {
+                                for idx in inlineCandidates.indices {
+                                    inlineCandidates[idx].isSelected = !inlineCandidates[idx].alreadyInMyWords
+                                }
+                                syncInlineCandidatesToRawLines()
+                            }
+                            .buttonStyle(.plain)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+
+                            Button("清空勾选") {
+                                for idx in inlineCandidates.indices { inlineCandidates[idx].isSelected = false }
+                                syncInlineCandidatesToRawLines()
+                            }
+                            .buttonStyle(.plain)
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
+
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(spacing: 5) {
+                                ForEach(inlineCandidates.indices, id: \.self) { idx in
+                                    let item = inlineCandidates[idx]
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            inlineCandidates[idx].isSelected.toggle()
+                                            syncInlineCandidatesToRawLines()
+                                        } label: {
+                                            Image(systemName: item.isSelected ? "checkmark.square.fill" : "square")
+                                                .font(XiaoyaType.rounded(15, weight: .semibold))
+                                                .foregroundStyle(item.isSelected ? accent : XiaoyaPalette.tertiaryInk)
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Text(item.word)
+                                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                                            .foregroundStyle(XiaoyaPalette.ink)
+                                        if !item.phoneticUs.isEmpty {
+                                            Text(item.phoneticUs)
+                                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                        }
+                                        Text(item.zh.isEmpty ? "（自动补全释义）" : item.zh)
+                                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        if item.alreadyInMyWords {
+                                            Text("已在词库")
+                                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                        }
+                                        Button(item.isThreeSkills ? "三会" : "四会") {
+                                            inlineCandidates[idx].masteryLevel = item.isThreeSkills ? "four_skills" : "three_skills"
+                                            syncInlineCandidatesToRawLines()
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .foregroundStyle(item.isThreeSkills ? Color(red: 0.56, green: 0.36, blue: 0.08) : XiaoyaAccentContrast(accent).onPaper)
+                                        .background(item.isThreeSkills ? Color.orange.opacity(0.14) : accent.opacity(0.14), in: Capsule())
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(item.isSelected ? XiaoyaPalette.cardSurface : XiaoyaPalette.subtleSurface.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 150)
+                    }
+                    .padding(10)
+                    .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(XiaoyaPalette.hairline, lineWidth: 1)
+                    )
+                }
+            }
+            .padding(12)
+            .background(accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(accent.opacity(0.24), style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
+            )
+
             VStack(alignment: .leading, spacing: 6) {
                 Text("单词清单（每行一词，支持逗号或 Tab 分隔释义与级别）")
                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
@@ -1093,6 +1245,477 @@ private struct EnglishAddWordSheet: View {
                 }
             }
             unitTag = initialUnitTag
+        }
+    }
+
+    private func syncInlineCandidatesToRawLines() {
+        rawLines = inlineCandidates
+            .filter(\.isSelected)
+            .map(\.formattedImportLine)
+            .joined(separator: "\n")
+    }
+
+    private func pickAndExtractLocalImages() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.jpeg, .png, .heic, .image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        let urls = Array(panel.urls.prefix(EnglishStudyController.maxDictationPhotoPages))
+        guard !urls.isEmpty else { return }
+
+        var encodedPages: [Data] = []
+        for url in urls {
+            guard let raw = try? Data(contentsOf: url),
+                  let jpeg = encodeUploadImageJPEG(raw) else { continue }
+            encodedPages.append(jpeg)
+        }
+        guard !encodedPages.isEmpty else {
+            photoExtractIsError = true
+            photoExtractNotice = "无法读取所选图片，请换用 JPG/PNG/HEIC 图片重试。"
+            return
+        }
+
+        isExtractingImages = true
+        photoExtractIsError = false
+        photoExtractNotice = "正在识别 \(encodedPages.count) 张照片中的英文词汇，请稍候…"
+        Task {
+            defer { isExtractingImages = false }
+            do {
+                var items = try await controller.extractWordsFromImages(encodedPages)
+                if items.isEmpty {
+                    inlineCandidates = []
+                    photoExtractIsError = true
+                    photoExtractNotice = "未识别到明显的英语单词，请换张更清晰的照片重试。"
+                    return
+                }
+                for idx in items.indices {
+                    if items[idx].masteryLevel != "three_skills" {
+                        items[idx].masteryLevel = masteryLevel
+                    }
+                }
+                inlineCandidates = items
+                syncInlineCandidatesToRawLines()
+                photoExtractIsError = false
+                photoExtractNotice = "已识别 \(items.count) 个单词，请勾选需要录入的词汇后点击「确认添加」。"
+            } catch {
+                photoExtractIsError = true
+                photoExtractNotice = "拍照识词失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func encodeUploadImageJPEG(_ rawData: Data) -> Data? {
+        guard let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: rawData) else { return nil }
+        let maxLongEdge: CGFloat = 2048
+        let w = CGFloat(cg.width), h = CGFloat(cg.height)
+        let longest = max(w, h)
+        let finalImage: CGImage
+        if longest > maxLongEdge {
+            let scale = maxLongEdge / longest
+            let nw = max(1, Int((w * scale).rounded()))
+            let nh = max(1, Int((h * scale).rounded()))
+            if let ctx = CGContext(
+                data: nil, width: nw, height: nh,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) {
+                ctx.interpolationQuality = .high
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: nw, height: nh))
+                finalImage = ctx.makeImage() ?? cg
+            } else {
+                finalImage = cg
+            }
+        } else {
+            finalImage = cg
+        }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, finalImage, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+}
+
+struct EnglishPhotoWordExtractResultView: View {
+    @ObservedObject var controller: EnglishStudyController
+    let accent: Color
+    let initialBookCode: String
+    let initialUnitTag: String
+
+    @AppStorage("xiaoya.eng.lastImportTarget") private var lastImportTarget: String = ""
+    @State private var targetSelection: String = ""
+    @State private var newBookTitle: String = ""
+    @State private var unitTag: String = ""
+    @State private var addToTodayCalendar: Bool = false
+    @State private var isCommitting: Bool = false
+
+    private var customWordbooks: [EnglishWordbookSummary] {
+        controller.wordbooks.filter { $0.level == "CUSTOM" || $0.isPublic == false }
+    }
+
+    private var publicWordbooks: [EnglishWordbookSummary] {
+        controller.wordbooks.filter { !($0.level == "CUSTOM" || $0.isPublic == false) }
+    }
+
+    private var selectedWordbook: EnglishWordbookSummary? {
+        if targetSelection.hasPrefix("wb:") {
+            let bid = String(targetSelection.dropFirst(3))
+            return controller.wordbooks.first(where: { $0.id == bid })
+        }
+        if targetSelection.hasPrefix("code:") {
+            let code = String(targetSelection.dropFirst(5))
+            return controller.wordbooks.first(where: { $0.code == code })
+        }
+        return nil
+    }
+
+    private var availableUnits: [String] {
+        selectedWordbook?.units?.map(\.unitTag) ?? []
+    }
+
+    private var selectedWords: [EnglishExtractedWordSelection] {
+        controller.extractedPhotoWords.filter(\.isSelected)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if controller.isExtractingPhotoWords {
+                VStack(spacing: 14) {
+                    Spacer()
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(accent)
+                    Text("小芽 AI 正在识别照片中的英语单词…")
+                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text("识别完成后可勾选单词、调整四会/三会与释义，再一键录入单词本")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let err = controller.photoExtractError, !err.isEmpty {
+                VStack(spacing: 14) {
+                    Spacer()
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(XiaoyaType.rounded(26, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.statusCoral)
+                    Text("拍照识词未成功")
+                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text(err)
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .multilineTextAlignment(.center)
+                    Button("重新拍照 / 换图") {
+                        controller.resetPhotoWordExtraction()
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    Spacer()
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if controller.extractedPhotoWords.isEmpty {
+                VStack(spacing: 14) {
+                    Spacer()
+                    Image(systemName: "text.magnifyingglass")
+                        .font(XiaoyaType.rounded(26, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Text("未识别到明显的英语单词")
+                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                    Text("建议拍近一点或用红框圈出单词表区域，再试一次")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Button("重新拍照 / 换图") {
+                        controller.resetPhotoWordExtraction()
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    Spacer()
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                headerSummaryBar
+                candidatesList
+                XiaoyaHairlineDivider()
+                importTargetFooter
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            resolveInitialTarget()
+        }
+    }
+
+    private var headerSummaryBar: some View {
+        let total = controller.extractedPhotoWords.count
+        let newCount = controller.extractedPhotoWords.filter { !$0.alreadyInMyWords }.count
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("勾选要录入单词本的词汇")
+                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Text("共识别 \(total) 词（新词 \(newCount)）· 已选 \(selectedWords.count) 词")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
+            Spacer()
+            Button("全选") {
+                for idx in controller.extractedPhotoWords.indices {
+                    controller.extractedPhotoWords[idx].isSelected = true
+                }
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+            Button("仅选新词") {
+                for idx in controller.extractedPhotoWords.indices {
+                    controller.extractedPhotoWords[idx].isSelected = !controller.extractedPhotoWords[idx].alreadyInMyWords
+                }
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+            Button("清空") {
+                for idx in controller.extractedPhotoWords.indices {
+                    controller.extractedPhotoWords[idx].isSelected = false
+                }
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+        }
+    }
+
+    private var candidatesList: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(spacing: 8) {
+                ForEach(controller.extractedPhotoWords.indices, id: \.self) { idx in
+                    let item = controller.extractedPhotoWords[idx]
+                    HStack(spacing: 10) {
+                        Button {
+                            controller.extractedPhotoWords[idx].isSelected.toggle()
+                        } label: {
+                            Image(systemName: item.isSelected ? "checkmark.square.fill" : "square")
+                                .font(XiaoyaType.rounded(17, weight: .semibold))
+                                .foregroundStyle(item.isSelected ? accent : XiaoyaPalette.tertiaryInk)
+                        }
+                        .buttonStyle(.plain)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(item.word)
+                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                                    .foregroundStyle(XiaoyaPalette.ink)
+                                if !item.phoneticUs.isEmpty {
+                                    Text(item.phoneticUs)
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                }
+                                if item.alreadyInMyWords {
+                                    Text("已在词库")
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                                } else {
+                                    Text("新词")
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .foregroundStyle(Color(red: 0.11, green: 0.42, blue: 0.22))
+                                        .background(Color.green.opacity(0.13), in: Capsule())
+                                }
+                            }
+                            TextField("中文释义（留空则入库后自动补全）", text: $controller.extractedPhotoWords[idx].zh)
+                                .textFieldStyle(.plain)
+                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
+
+                        Spacer(minLength: 6)
+
+                        Button(item.isThreeSkills ? "三会" : "四会") {
+                            controller.extractedPhotoWords[idx].masteryLevel = item.isThreeSkills ? "four_skills" : "three_skills"
+                        }
+                        .buttonStyle(.plain)
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(item.isThreeSkills ? Color(red: 0.56, green: 0.36, blue: 0.08) : XiaoyaAccentContrast(accent).onPaper)
+                        .background(item.isThreeSkills ? Color.orange.opacity(0.14) : accent.opacity(0.14), in: Capsule())
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        item.isSelected ? XiaoyaPalette.cardSurface : XiaoyaPalette.subtleSurface.opacity(0.6),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(item.isSelected ? accent.opacity(0.32) : XiaoyaPalette.hairline, lineWidth: 1)
+                    )
+                }
+            }
+            .padding(.trailing, 4)
+        }
+    }
+
+    private var importTargetFooter: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("录入到单词本")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    Picker("", selection: $targetSelection) {
+                        ForEach(customWordbooks) { wb in
+                            Text("自定义：\(wb.title)（\(wb.wordCount)词）").tag("wb:\(wb.id)")
+                        }
+                        Text("+ 新建自定义词本…").tag("__new__")
+                        Text("仅个人生词本").tag("__personal__")
+                        if !publicWordbooks.isEmpty {
+                            Divider()
+                            ForEach(publicWordbooks) { wb in
+                                Text("\(wb.title) (\(wb.code))").tag("code:\(wb.code)")
+                            }
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 230)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("分组/单元（选填）")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    HStack(spacing: 6) {
+                        TextField("如 绘本1 / Unit 3", text: $unitTag)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 140)
+                        if !availableUnits.isEmpty {
+                            Menu("选单元") {
+                                ForEach(availableUnits, id: \.self) { u in
+                                    Button(u) { unitTag = u }
+                                }
+                            }
+                            .menuStyle(.borderlessButton)
+                        }
+                    }
+                }
+            }
+
+            if targetSelection == "__new__" {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("新自定义词本名称")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    TextField("例如：课外阅读词汇本 / 牛津树生词", text: $newBookTitle)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 320)
+                }
+            }
+
+            HStack {
+                Toggle("同步加入今日日历", isOn: $addToTodayCalendar)
+                    .toggleStyle(.checkbox)
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+
+                Spacer()
+
+                Button {
+                    Task { await commitSelectedWords() }
+                } label: {
+                    Text(isCommitting ? "正在录入…" : "录入所选 \(selectedWords.count) 词到单词本")
+                }
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                .disabled(
+                    isCommitting
+                    || selectedWords.isEmpty
+                    || (targetSelection == "__new__" && newBookTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                )
+            }
+        }
+    }
+
+    private func resolveInitialTarget() {
+        if !lastImportTarget.isEmpty {
+            if lastImportTarget.hasPrefix("wb:"),
+               let bid = Optional(String(lastImportTarget.dropFirst(3))),
+               customWordbooks.contains(where: { $0.id == bid }) {
+                targetSelection = lastImportTarget
+            } else if lastImportTarget == "__personal__" {
+                targetSelection = lastImportTarget
+            }
+        }
+        if targetSelection.isEmpty {
+            if let custom = customWordbooks.first(where: { $0.code == initialBookCode }) ?? customWordbooks.first {
+                targetSelection = "wb:\(custom.id)"
+            } else if !initialBookCode.isEmpty {
+                targetSelection = "code:\(initialBookCode)"
+            } else {
+                targetSelection = "__new__"
+            }
+        }
+        if unitTag.isEmpty {
+            unitTag = initialUnitTag
+        }
+    }
+
+    private func commitSelectedWords() async {
+        let picked = selectedWords
+        guard !picked.isEmpty else { return }
+        isCommitting = true
+        defer { isCommitting = false }
+
+        let lines = picked.map(\.formattedImportLine).joined(separator: "\n")
+        let cleanUnit = unitTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ok: Bool
+        if targetSelection == "__new__" {
+            if let wb = await controller.appendToCustomWordbook(
+                existingBookId: nil,
+                newBookTitle: newBookTitle,
+                tagUnit: cleanUnit,
+                lines: lines,
+                masteryLevel: "four_skills",
+                addToTodayCalendar: addToTodayCalendar
+            ) {
+                lastImportTarget = "wb:\(wb.id)"
+                ok = true
+            } else {
+                ok = false
+            }
+        } else if targetSelection.hasPrefix("wb:") {
+            let bid = String(targetSelection.dropFirst(3))
+            if let wb = await controller.appendToCustomWordbook(
+                existingBookId: bid,
+                newBookTitle: nil,
+                tagUnit: cleanUnit,
+                lines: lines,
+                masteryLevel: "four_skills",
+                addToTodayCalendar: addToTodayCalendar
+            ) {
+                lastImportTarget = "wb:\(wb.id)"
+                ok = true
+            } else {
+                ok = false
+            }
+        } else {
+            let bookCode = targetSelection.hasPrefix("code:") ? String(targetSelection.dropFirst(5)) : ""
+            ok = await controller.importCustomWords(
+                tagBook: bookCode,
+                tagUnit: cleanUnit,
+                lines: lines,
+                masteryLevel: "four_skills",
+                addToTodayCalendar: addToTodayCalendar
+            )
+            if ok { lastImportTarget = targetSelection }
+        }
+        if ok {
+            controller.dismissPhotoGradingWorkbench()
         }
     }
 }

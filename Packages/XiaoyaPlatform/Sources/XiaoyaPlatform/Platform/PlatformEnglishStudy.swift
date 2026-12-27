@@ -907,6 +907,35 @@ extension PlatformPairingClient {
         return try JSONDecoder().decode(EnglishDictationAIGradeResponse.self, from: data)
     }
 
+    public func extractEnglishWordsFromImages(
+        imagesData: [Data]
+    ) async throws -> EnglishWordExtractResponse {
+        struct Body: Encodable {
+            let imagesBase64: [String]
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        guard !imagesData.isEmpty else {
+            throw PlatformPairingError.rejected(code: "INVALID_STUDY_IMAGE", message: "请至少提供 1 张包含英语词汇的照片。")
+        }
+        var request = binding.request(path: "english/words/extract-from-image")
+        request.httpMethod = "POST"
+        request.timeoutInterval = imagesData.count > 1 ? 130 : 90
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            Body(imagesBase64: imagesData.map { $0.base64EncodedString() })
+        )
+        let (data, response) = try await performAIRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordExtractResponse.self, from: data)
+    }
+
     // MARK: - v2 English Wordbank, Mastery Level & Calendar APIs
 
     public func importEnglishWords(
@@ -1343,4 +1372,65 @@ public struct EnglishDictationAIGradeResponse: Decodable, Sendable {
     public let items: [EnglishDictationAIGradeItem]
     public let overallComment: String
     public let pageCount: Int
+}
+
+public struct EnglishExtractedWordCandidate: Decodable, Equatable, Identifiable, Sendable {
+    public var id: String { normalizedWord.isEmpty ? word.lowercased() : normalizedWord }
+    public let word: String
+    public let normalizedWord: String
+    public let zh: String
+    public let pos: String
+    public let phoneticUs: String
+    public let masteryLevel: String
+    public let confidence: Double
+    public let alreadyInMyWords: Bool
+    public let existingBooks: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case word, normalizedWord, zh, pos, phoneticUs, masteryLevel, confidence, alreadyInMyWords, existingBooks
+    }
+
+    public init(
+        word: String,
+        normalizedWord: String = "",
+        zh: String = "",
+        pos: String = "",
+        phoneticUs: String = "",
+        masteryLevel: String = "four_skills",
+        confidence: Double = 0.9,
+        alreadyInMyWords: Bool = false,
+        existingBooks: [String] = []
+    ) {
+        self.word = word
+        self.normalizedWord = normalizedWord.isEmpty ? word.lowercased() : normalizedWord
+        self.zh = zh
+        self.pos = pos
+        self.phoneticUs = phoneticUs
+        self.masteryLevel = masteryLevel
+        self.confidence = confidence
+        self.alreadyInMyWords = alreadyInMyWords
+        self.existingBooks = existingBooks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let word = try c.decode(String.self, forKey: .word)
+        self.word = word
+        self.normalizedWord = (try? c.decode(String.self, forKey: .normalizedWord)) ?? word.lowercased()
+        self.zh = (try? c.decode(String.self, forKey: .zh)) ?? ""
+        self.pos = (try? c.decode(String.self, forKey: .pos)) ?? ""
+        self.phoneticUs = (try? c.decode(String.self, forKey: .phoneticUs)) ?? ""
+        self.masteryLevel = (try? c.decode(String.self, forKey: .masteryLevel)) ?? "four_skills"
+        self.confidence = (try? c.decode(Double.self, forKey: .confidence)) ?? 0.9
+        self.alreadyInMyWords = (try? c.decode(Bool.self, forKey: .alreadyInMyWords)) ?? false
+        self.existingBooks = (try? c.decode([String].self, forKey: .existingBooks)) ?? []
+    }
+}
+
+public struct EnglishWordExtractResponse: Decodable, Equatable, Sendable {
+    public let candidates: [EnglishExtractedWordCandidate]
+    public let pageCount: Int
+    public let modelName: String?
+    public let modelId: String?
+    public let durationMs: Int?
 }
