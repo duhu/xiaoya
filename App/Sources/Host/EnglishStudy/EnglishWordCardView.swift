@@ -860,17 +860,37 @@ private struct EnglishAddWordSheet: View {
     let initialUnitTag: String
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedBookCode: String = ""
+    @AppStorage("xiaoya.eng.lastImportTarget") private var lastImportTarget: String = ""
+    @State private var targetSelection: String = "" // "__new__", "__personal__", "wb:<id>", "code:<code>"
+    @State private var newBookTitle: String = ""
     @State private var unitTag: String = ""
     @State private var masteryLevel: String = "four_skills"
-    @State private var addToTodayCalendar: Bool = true
+    @State private var addToTodayCalendar: Bool = false
     @State private var rawLines: String = ""
     @State private var isSubmitting = false
 
+    private var customWordbooks: [EnglishWordbookSummary] {
+        controller.wordbooks.filter { $0.level == "CUSTOM" || $0.isPublic == false }
+    }
+
+    private var publicWordbooks: [EnglishWordbookSummary] {
+        controller.wordbooks.filter { !($0.level == "CUSTOM" || $0.isPublic == false) }
+    }
+
+    private var selectedWordbook: EnglishWordbookSummary? {
+        if targetSelection.hasPrefix("wb:") {
+            let bid = String(targetSelection.dropFirst(3))
+            return controller.wordbooks.first(where: { $0.id == bid })
+        }
+        if targetSelection.hasPrefix("code:") {
+            let code = String(targetSelection.dropFirst(5))
+            return controller.wordbooks.first(where: { $0.code == code })
+        }
+        return nil
+    }
+
     private var availableUnits: [String] {
-        controller.wordbooks
-            .first(where: { $0.code == selectedBookCode })?
-            .units?.map(\.unitTag) ?? []
+        selectedWordbook?.units?.map(\.unitTag) ?? []
     }
 
     var body: some View {
@@ -880,7 +900,7 @@ private struct EnglishAddWordSheet: View {
                     Text("添加新词到词库")
                         .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("支持单条添加或批量粘贴（每行一个词，可写「word, 中文, 三会」）；系统会自动补全音标、音节和美音")
+                    Text("可新建/追加到自定义词本（不覆盖原有教材标签与四会级别）；系统自动补全音标、音节和美音")
                         .font(XiaoyaType.rounded(XiaoyaType.caption))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
@@ -891,25 +911,32 @@ private struct EnglishAddWordSheet: View {
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("归属词书")
+                    Text("保存到")
                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
-                    Picker("", selection: $selectedBookCode) {
-                        Text("自定义词库").tag("")
-                        ForEach(controller.wordbooks) { wb in
-                            Text("\(wb.title) (\(wb.code))").tag(wb.code)
+                    Picker("", selection: $targetSelection) {
+                        ForEach(customWordbooks) { wb in
+                            Text("自定义：\(wb.title)（\(wb.wordCount)词）").tag("wb:\(wb.id)")
+                        }
+                        Text("+ 新建自定义词本…").tag("__new__")
+                        Text("仅个人生词本").tag("__personal__")
+                        if !publicWordbooks.isEmpty {
+                            Divider()
+                            ForEach(publicWordbooks) { wb in
+                                Text("\(wb.title) (\(wb.code))").tag("code:\(wb.code)")
+                            }
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 210)
+                    .frame(width: 240)
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("归属单元（可选）")
+                    Text("分组/单元（选填）")
                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                     HStack(spacing: 6) {
-                        TextField("如 Unit 3", text: $unitTag)
+                        TextField("如 绘本1 / Unit 3", text: $unitTag)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 140)
                         if !availableUnits.isEmpty {
@@ -921,6 +948,17 @@ private struct EnglishAddWordSheet: View {
                             .menuStyle(.borderlessButton)
                         }
                     }
+                }
+            }
+
+            if targetSelection == "__new__" {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("新自定义词本名称")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    TextField("例如：阅读词汇本 / 牛津树生词", text: $newBookTitle)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 320)
                 }
             }
 
@@ -978,26 +1016,82 @@ private struct EnglishAddWordSheet: View {
                 Button(isSubmitting ? "正在入库…" : "确认添加") {
                     Task {
                         isSubmitting = true
-                        let ok = await controller.importCustomWords(
-                            tagBook: selectedBookCode,
-                            tagUnit: unitTag.trimmingCharacters(in: .whitespacesAndNewlines),
-                            lines: rawLines,
-                            masteryLevel: masteryLevel,
-                            addToTodayCalendar: addToTodayCalendar
-                        )
+                        let cleanUnit = unitTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let ok: Bool
+                        if targetSelection == "__new__" {
+                            if let wb = await controller.appendToCustomWordbook(
+                                existingBookId: nil,
+                                newBookTitle: newBookTitle,
+                                tagUnit: cleanUnit,
+                                lines: rawLines,
+                                masteryLevel: masteryLevel,
+                                addToTodayCalendar: addToTodayCalendar
+                            ) {
+                                lastImportTarget = "wb:\(wb.id)"
+                                ok = true
+                            } else {
+                                ok = false
+                            }
+                        } else if targetSelection.hasPrefix("wb:") {
+                            let bid = String(targetSelection.dropFirst(3))
+                            if let wb = await controller.appendToCustomWordbook(
+                                existingBookId: bid,
+                                newBookTitle: nil,
+                                tagUnit: cleanUnit,
+                                lines: rawLines,
+                                masteryLevel: masteryLevel,
+                                addToTodayCalendar: addToTodayCalendar
+                            ) {
+                                lastImportTarget = "wb:\(wb.id)"
+                                ok = true
+                            } else {
+                                ok = false
+                            }
+                        } else {
+                            let bookCode = targetSelection.hasPrefix("code:") ? String(targetSelection.dropFirst(5)) : ""
+                            ok = await controller.importCustomWords(
+                                tagBook: bookCode,
+                                tagUnit: cleanUnit,
+                                lines: rawLines,
+                                masteryLevel: masteryLevel,
+                                addToTodayCalendar: addToTodayCalendar
+                            )
+                            if ok { lastImportTarget = targetSelection }
+                        }
                         isSubmitting = false
                         if ok { dismiss() }
                     }
                 }
                 .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                .disabled(isSubmitting || rawLines.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(
+                    isSubmitting
+                    || rawLines.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || (targetSelection == "__new__" && newBookTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                )
             }
         }
         .padding(22)
-        .frame(width: 560)
+        .frame(width: 580)
         .background(XiaoyaPalette.stagePaper)
         .onAppear {
-            selectedBookCode = initialBookCode
+            if !lastImportTarget.isEmpty {
+                if lastImportTarget.hasPrefix("wb:"),
+                   let bid = Optional(String(lastImportTarget.dropFirst(3))),
+                   customWordbooks.contains(where: { $0.id == bid }) {
+                    targetSelection = lastImportTarget
+                } else if lastImportTarget == "__personal__" {
+                    targetSelection = lastImportTarget
+                }
+            }
+            if targetSelection.isEmpty {
+                if let custom = customWordbooks.first(where: { $0.code == initialBookCode }) ?? customWordbooks.first {
+                    targetSelection = "wb:\(custom.id)"
+                } else if !initialBookCode.isEmpty {
+                    targetSelection = "code:\(initialBookCode)"
+                } else {
+                    targetSelection = "__new__"
+                }
+            }
             unitTag = initialUnitTag
         }
     }

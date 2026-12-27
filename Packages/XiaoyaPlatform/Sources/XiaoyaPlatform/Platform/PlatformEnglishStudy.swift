@@ -952,6 +952,84 @@ extension PlatformPairingClient {
         return try JSONDecoder().decode(EnglishWordImportResponse.self, from: data)
     }
 
+    public struct EnglishWordbookCreateResponse: Decodable, Sendable {
+        public let wordbook: EnglishWordbookSummary
+    }
+
+    public struct EnglishWordbookAppendResponse: Decodable, Sendable {
+        public let wordbook: EnglishWordbookSummary?
+        public let addedCount: Int
+        public let updatedCount: Int
+        public let createdCount: Int
+    }
+
+    public func createCustomEnglishWordbook(
+        title: String,
+        description: String = ""
+    ) async throws -> EnglishWordbookSummary {
+        struct Body: Encodable {
+            let title: String
+            let description: String
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "english/wordbooks")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(Body(title: title, description: description))
+        let (data, response) = try await performRawRequest(req)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordbookCreateResponse.self, from: data).wordbook
+    }
+
+    public func appendEnglishWordbookEntries(
+        bookId: String,
+        tagUnit: String,
+        lines: String,
+        masteryLevel: String = "four_skills",
+        addToDay: String? = nil,
+        autoEnrich: Bool = true
+    ) async throws -> EnglishWordbookAppendResponse {
+        struct Body: Encodable {
+            let tagUnit: String
+            let lines: String
+            let masteryLevel: String
+            let addToDay: String?
+            let autoEnrich: Bool
+            let syncToMyWords: Bool
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "english/wordbooks/\(bookId)/entries")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(
+            Body(
+                tagUnit: tagUnit,
+                lines: lines,
+                masteryLevel: masteryLevel,
+                addToDay: addToDay,
+                autoEnrich: autoEnrich,
+                syncToMyWords: true
+            )
+        )
+        let (data, response) = try await performRawRequest(req)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordbookAppendResponse.self, from: data)
+    }
+
     public func setEnglishWordsMasteryLevel(
         wordIds: [String] = [],
         bookCode: String = "",

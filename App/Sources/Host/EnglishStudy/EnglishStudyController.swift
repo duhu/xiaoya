@@ -568,6 +568,52 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
+    func appendToCustomWordbook(
+        existingBookId: String?,
+        newBookTitle: String?,
+        tagUnit: String,
+        lines: String,
+        masteryLevel: String,
+        addToTodayCalendar: Bool
+    ) async -> EnglishWordbookSummary? {
+        let trimmed = lines.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            var resolvedBookId = (existingBookId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var resolvedTitle = ""
+            if resolvedBookId.isEmpty {
+                let cleanTitle = (newBookTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanTitle.isEmpty else {
+                    showBanner("请输入新自定义词本名称")
+                    return nil
+                }
+                let created = try await pairing.createCustomEnglishWordbook(title: cleanTitle)
+                resolvedBookId = created.id
+                resolvedTitle = created.title
+            }
+            let addToDay = addToTodayCalendar ? (snapshot?.day ?? Self.todayDayKeyString) : nil
+            let res = try await pairing.appendEnglishWordbookEntries(
+                bookId: resolvedBookId,
+                tagUnit: tagUnit,
+                lines: trimmed,
+                masteryLevel: masteryLevel,
+                addToDay: addToDay
+            )
+            let title = res.wordbook?.title ?? (resolvedTitle.isEmpty ? "自定义词本" : resolvedTitle)
+            let msg = "已写入「\(title)」：新增 \(res.addedCount) 词\(res.updatedCount > 0 ? "、更新 \(res.updatedCount) 词" : "")"
+            showBanner(addToDay != nil ? "\(msg)，并已加入今日日历" : msg)
+            catalogOffset = 0
+            await refreshAll()
+            if englishCalendar != nil {
+                await loadEnglishCalendar(startDay: calendarStartDay)
+            }
+            return res.wordbook ?? wordbooks.first(where: { $0.id == resolvedBookId })
+        } catch {
+            showBanner("写入自定义词本失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
     func toggleWordMasteryLevel(_ word: EnglishWordItem) async {
         let nextLevel = word.isThreeSkills ? "four_skills" : "three_skills"
         let prevNormalized = word.normalizedWord
