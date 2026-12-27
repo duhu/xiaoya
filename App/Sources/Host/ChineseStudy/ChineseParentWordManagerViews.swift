@@ -605,14 +605,21 @@ struct ChineseParentWordManagerView: View {
                 .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 196, maximum: 236), spacing: 11)], spacing: 11) {
-                        ForEach(words) { word in
+                GeometryReader { gridProxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        ChineseEagerCardRows(
+                            items: words,
+                            minColumnWidth: 196,
+                            spacing: 11,
+                            width: max(220, gridProxy.size.width - 10)
+                        ) { word in
                             parentWordCard(word: word, today: today, plannedKeys: plannedKeys)
                         }
+                        .padding(.vertical, 2)
+                        .padding(.trailing, 8)
                     }
-                    .padding(.vertical, 2)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .sheet(isPresented: $showAddSheet) {

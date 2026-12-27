@@ -1469,8 +1469,7 @@ private struct DictationGenerativeBoardWidget: View {
             .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(brandGreen.opacity(0.18), lineWidth: 1))
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 185), spacing: 10)], spacing: 10) {
-                ForEach(state.gradedWords) { item in
+            ChineseEagerCardRows(items: state.gradedWords, minColumnWidth: 185, spacing: 10) { item in
                     let isUnmatched = item.errorType == "unmatched"
                     let accent: Color = item.isWrong ? Color.red.opacity(0.85) : (isUnmatched ? Color.orange : brandGreen)
                     let foreground = item.isWrong || isUnmatched ? accent : XiaoyaAccentContrast(brandGreen).onPaper
@@ -1521,7 +1520,6 @@ private struct DictationGenerativeBoardWidget: View {
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
-                }
             }
         }
     }

@@ -494,14 +494,6 @@ struct ChineseDictationCalendarView: View {
 
     // MARK: - 2. Right Spacious Grouped Inspector (Unified Soft Word Tiles)
 
-    private var wordGridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 152, maximum: 220), spacing: 10, alignment: .top)]
-    }
-
-    private var exerciseGridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 10, alignment: .top)]
-    }
-
     private func dayInspectorColumn(data: PlatformDictationCalendarResponse, day: PlatformDictationCalendarDay?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if let day {
@@ -660,28 +652,24 @@ struct ChineseDictationCalendarView: View {
                     )
 
                     if !words.isEmpty {
-                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(words) { item in
-                                wordTile(
-                                    word: XiaoyaTextSanitizer.clean(item.text),
-                                    pinyin: nil,
-                                    badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
-                                    badgeTint: coralRed
-                                )
-                            }
+                        ChineseEagerCardRows(items: words, minColumnWidth: 152, spacing: 10) { item in
+                            wordTile(
+                                word: XiaoyaTextSanitizer.clean(item.text),
+                                pinyin: nil,
+                                badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                                badgeTint: coralRed
+                            )
                         }
                     }
 
                     if !exercises.isEmpty {
-                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(exercises) { item in
-                                exerciseTile(
-                                    kind: nil,
-                                    text: XiaoyaTextSanitizer.clean(item.text),
-                                    badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
-                                    badgeTint: coralRed
-                                )
-                            }
+                        ChineseEagerCardRows(items: exercises, minColumnWidth: 260, spacing: 10) { item in
+                            exerciseTile(
+                                kind: nil,
+                                text: XiaoyaTextSanitizer.clean(item.text),
+                                badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                                badgeTint: coralRed
+                            )
                         }
                     }
                 }
@@ -701,28 +689,24 @@ struct ChineseDictationCalendarView: View {
                     )
 
                     if !words.isEmpty {
-                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(words) { item in
-                                wordTile(
-                                    word: XiaoyaTextSanitizer.clean(item.text),
-                                    pinyin: nil,
-                                    badgeText: item.nextReviewDay.map { shortMD($0) },
-                                    badgeTint: muted
-                                )
-                            }
+                        ChineseEagerCardRows(items: words, minColumnWidth: 152, spacing: 10) { item in
+                            wordTile(
+                                word: XiaoyaTextSanitizer.clean(item.text),
+                                pinyin: nil,
+                                badgeText: item.nextReviewDay.map { shortMD($0) },
+                                badgeTint: muted
+                            )
                         }
                     }
 
                     if !exercises.isEmpty {
-                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(exercises) { item in
-                                exerciseTile(
-                                    kind: nil,
-                                    text: XiaoyaTextSanitizer.clean(item.text),
-                                    badgeText: item.nextReviewDay.map { shortMD($0) },
-                                    badgeTint: muted
-                                )
-                            }
+                        ChineseEagerCardRows(items: exercises, minColumnWidth: 260, spacing: 10) { item in
+                            exerciseTile(
+                                kind: nil,
+                                text: XiaoyaTextSanitizer.clean(item.text),
+                                badgeText: item.nextReviewDay.map { shortMD($0) },
+                                badgeTint: muted
+                            )
                         }
                     }
                 }
@@ -797,29 +781,25 @@ struct ChineseDictationCalendarView: View {
             )
 
             if !words.isEmpty {
-                LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
-                    ForEach(words) { entry in
-                        wordTile(
-                            word: XiaoyaTextSanitizer.clean(entry.text),
-                            pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
-                            badgeText: pinnedShortMeta(entry: entry, targetDay: targetDay),
-                            badgeTint: muted,
-                            trailingAction: parentActionView(entry: entry, targetDay: targetDay)
-                        )
-                    }
+                ChineseEagerCardRows(items: words, minColumnWidth: 152, spacing: 10) { entry in
+                    wordTile(
+                        word: XiaoyaTextSanitizer.clean(entry.text),
+                        pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                        badgeText: pinnedShortMeta(entry: entry, targetDay: targetDay),
+                        badgeTint: muted,
+                        trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                    )
                 }
             }
 
             if !exercises.isEmpty {
-                LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
-                    ForEach(exercises) { entry in
-                        let kind = exerciseKindBadge(entry.reason)
-                        exerciseTile(
-                            kind: kind,
-                            text: cleanedExerciseText(entry.text, kind: kind),
-                            trailingAction: parentActionView(entry: entry, targetDay: targetDay)
-                        )
-                    }
+                ChineseEagerCardRows(items: exercises, minColumnWidth: 260, spacing: 10) { entry in
+                    let kind = exerciseKindBadge(entry.reason)
+                    exerciseTile(
+                        kind: kind,
+                        text: cleanedExerciseText(entry.text, kind: kind),
+                        trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                    )
                 }
             }
         }
@@ -868,33 +848,29 @@ struct ChineseDictationCalendarView: View {
                     }
 
                     if !group.words.isEmpty {
-                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(group.words) { entry in
-                                let badge = errorTileUniqueBadge(entry: entry, commonOverdueDays: group.commonOverdueDays)
-                                wordTile(
-                                    word: XiaoyaTextSanitizer.clean(entry.text),
-                                    pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
-                                    badgeText: badge,
-                                    badgeTint: entry.overdueDays > 0 && group.commonOverdueDays == nil ? coralRed : muted,
-                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
-                                )
-                            }
+                        ChineseEagerCardRows(items: group.words, minColumnWidth: 152, spacing: 10) { entry in
+                            let badge = errorTileUniqueBadge(entry: entry, commonOverdueDays: group.commonOverdueDays)
+                            wordTile(
+                                word: XiaoyaTextSanitizer.clean(entry.text),
+                                pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                                badgeText: badge,
+                                badgeTint: entry.overdueDays > 0 && group.commonOverdueDays == nil ? coralRed : muted,
+                                trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                            )
                         }
                     }
 
                     if !group.exercises.isEmpty {
-                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(group.exercises) { entry in
-                                let kind = exerciseKindBadge(entry.reason)
-                                let badge = errorTileUniqueBadge(entry: entry, commonOverdueDays: group.commonOverdueDays)
-                                exerciseTile(
-                                    kind: kind,
-                                    text: cleanedExerciseText(entry.text, kind: kind),
-                                    badgeText: badge,
-                                    badgeTint: coralRed,
-                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
-                                )
-                            }
+                        ChineseEagerCardRows(items: group.exercises, minColumnWidth: 260, spacing: 10) { entry in
+                            let kind = exerciseKindBadge(entry.reason)
+                            let badge = errorTileUniqueBadge(entry: entry, commonOverdueDays: group.commonOverdueDays)
+                            exerciseTile(
+                                kind: kind,
+                                text: cleanedExerciseText(entry.text, kind: kind),
+                                badgeText: badge,
+                                badgeTint: coralRed,
+                                trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                            )
                         }
                     }
                 }
@@ -968,16 +944,14 @@ struct ChineseDictationCalendarView: View {
                 trailingHint: "首测写对即掌握"
             )
 
-            LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
-                ForEach(entries) { entry in
-                    wordTile(
-                        word: XiaoyaTextSanitizer.clean(entry.text),
-                        pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
-                        badgeText: shortLookupSourceLabel(entry),
-                        badgeTint: warmAmber,
-                        trailingAction: parentActionView(entry: entry, targetDay: targetDay)
-                    )
-                }
+            ChineseEagerCardRows(items: entries, minColumnWidth: 152, spacing: 10) { entry in
+                wordTile(
+                    word: XiaoyaTextSanitizer.clean(entry.text),
+                    pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                    badgeText: shortLookupSourceLabel(entry),
+                    badgeTint: warmAmber,
+                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                )
             }
         }
     }
@@ -1031,35 +1005,31 @@ struct ChineseDictationCalendarView: View {
                     }
 
                     if !group.words.isEmpty {
-                        LazyVGrid(columns: wordGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(group.words) { entry in
-                                let badge: String? = {
-                                    if let nxt = entry.nextIfCorrectDay {
-                                        return "对→\(shortMD(nxt))"
-                                    }
-                                    return entry.isSupplement ? "补" : nil
-                                }()
-                                wordTile(
-                                    word: XiaoyaTextSanitizer.clean(entry.text),
-                                    pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
-                                    badgeText: badge,
-                                    badgeTint: entry.isSupplement ? accent : muted,
-                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
-                                )
-                            }
+                        ChineseEagerCardRows(items: group.words, minColumnWidth: 152, spacing: 10) { entry in
+                            let badge: String? = {
+                                if let nxt = entry.nextIfCorrectDay {
+                                    return "对→\(shortMD(nxt))"
+                                }
+                                return entry.isSupplement ? "补" : nil
+                            }()
+                            wordTile(
+                                word: XiaoyaTextSanitizer.clean(entry.text),
+                                pinyin: hasPinyin ? XiaoyaTextSanitizer.clean(entry.pinyin) : nil,
+                                badgeText: badge,
+                                badgeTint: entry.isSupplement ? accent : muted,
+                                trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                            )
                         }
                     }
 
                     if !group.exercises.isEmpty {
-                        LazyVGrid(columns: exerciseGridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(group.exercises) { entry in
-                                let kind = exerciseKindBadge(entry.reason)
-                                exerciseTile(
-                                    kind: kind,
-                                    text: cleanedExerciseText(entry.text, kind: kind),
-                                    trailingAction: parentActionView(entry: entry, targetDay: targetDay)
-                                )
-                            }
+                        ChineseEagerCardRows(items: group.exercises, minColumnWidth: 260, spacing: 10) { entry in
+                            let kind = exerciseKindBadge(entry.reason)
+                            exerciseTile(
+                                kind: kind,
+                                text: cleanedExerciseText(entry.text, kind: kind),
+                                trailingAction: parentActionView(entry: entry, targetDay: targetDay)
+                            )
                         }
                     }
                 }

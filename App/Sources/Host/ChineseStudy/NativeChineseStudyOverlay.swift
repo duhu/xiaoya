@@ -4,6 +4,78 @@ import XiaoyaCore
 import XiaoyaDeskCapture
 import XiaoyaPlatform
 
+struct ChineseEagerCardRows<Item: Identifiable, Content: View>: View {
+    let items: [Item]
+    let minColumnWidth: CGFloat
+    let spacing: CGFloat
+    let explicitWidth: CGFloat?
+    let content: (Item) -> Content
+
+    @State private var measuredWidth: CGFloat = 0
+
+    init(
+        items: [Item],
+        minColumnWidth: CGFloat = 195,
+        spacing: CGFloat = 12,
+        width: CGFloat? = nil,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) {
+        self.items = items
+        self.minColumnWidth = minColumnWidth
+        self.spacing = spacing
+        self.explicitWidth = width
+        self.content = content
+    }
+
+    var body: some View {
+        let activeWidth = explicitWidth ?? (measuredWidth > 0 ? measuredWidth : minColumnWidth * 3)
+        let usable = max(minColumnWidth, activeWidth)
+        let cols = max(1, Int(floor((usable + spacing) / (minColumnWidth + spacing))))
+        let rows = stride(from: 0, to: items.count, by: cols).map {
+            Array(items[$0 ..< min($0 + cols, items.count)])
+        }
+        VStack(alignment: .leading, spacing: spacing) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: spacing) {
+                    ForEach(row) { item in
+                        content(item)
+                            .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                    if row.count < cols {
+                        ForEach(0 ..< (cols - row.count), id: \.self) { _ in
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if explicitWidth == nil {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear {
+                            if abs(measuredWidth - proxy.size.width) > 1 {
+                                measuredWidth = proxy.size.width
+                            }
+                        }
+                        .onChange(of: proxy.size.width) { _, newValue in
+                            if abs(measuredWidth - newValue) > 1 {
+                                measuredWidth = newValue
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+private struct ChineseIndexedItem<Element>: Identifiable {
+    let id: Int
+    let value: Element
+}
+
 /// Pure-kid floating Liquid Glass native app for 「小芽语文 · 默写与练字」.
 /// Designed to match Xiaoya OS flagship visual craft: luminous morning-paper cards over native Liquid Glass,
 /// bespoke vector sprout & icon medallions, zero raw system form clutter, and effortless 2-step kid flows.
@@ -1907,9 +1979,11 @@ struct NativeChineseStudyOverlay: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 220)
                 } else {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 195), spacing: 11)], spacing: 11) {
-                            ForEach(Array(items.enumerated()), id: \.offset) { _, entry in
+                    GeometryReader { reportProxy in
+                        let indexed = items.enumerated().map { ChineseIndexedItem(id: $0.offset, value: $0.element) }
+                        ScrollView(.vertical, showsIndicators: true) {
+                            ChineseEagerCardRows(items: indexed, minColumnWidth: 162, spacing: 11, width: max(200, reportProxy.size.width - 10)) { wrapped in
+                                let entry = wrapped.value
                                 let isWrong = entry.kidWrong || entry.parentOverrideWrong
                                 let pool = wordLookup[entry.text]
                                 let pinyin = entry.exercise?.answer ?? ((pool?.pinyin.isEmpty == false)
@@ -2001,9 +2075,11 @@ struct NativeChineseStudyOverlay: View {
                                         .stroke(isWrong ? coralRed.opacity(0.45) : brandGreen.opacity(0.32), lineWidth: 1.2)
                                 )
                             }
+                            .padding(.vertical, 2)
+                            .padding(.trailing, 8)
                         }
-                        .padding(.vertical, 2)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
@@ -3187,8 +3263,8 @@ struct NativeChineseStudyOverlay: View {
                 let wordById = Dictionary(controller.snapshot.words.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 let wordByText = Dictionary(controller.snapshot.words.map { ($0.text, $0) }, uniquingKeysWith: { first, _ in first })
                 let pestKeys = Set(growth.snapshot.activePests.map(\.refKey))
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(errors.enumerated()), id: \.offset) { _, item in
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
