@@ -305,6 +305,7 @@ final class ChineseStudyController: ObservableObject {
             if screen != .dictation {
                 dictationPrefetchTask?.cancel()
                 dictationPrefetchTask = nil
+                dictationPrefetchKey = ""
             }
             if oldValue == .reading && screen != .reading {
                 stopReadingMedia()
@@ -317,9 +318,10 @@ final class ChineseStudyController: ObservableObject {
     // Dictation 3-part paper-pencil workout runtime (① 听写词语 ② 重点注音 ③ 多音字)
     @Published var dictationPhase: ChineseStudyDictationPhase = .speak {
         didSet {
-            if dictationPhase != .speak {
+            if dictationPhase != .speak && dictationPhase != .ready {
                 dictationPrefetchTask?.cancel()
                 dictationPrefetchTask = nil
+                dictationPrefetchKey = ""
             }
         }
     }
@@ -477,6 +479,7 @@ final class ChineseStudyController: ObservableObject {
     var autoPlayTimerTask: Task<Void, Never>?
     var speakTask: Task<Void, Never>?
     var dictationPrefetchTask: Task<Void, Never>?
+    var dictationPrefetchKey: String = ""
     var recitationSpeakTask: Task<Void, Never>?
     var recitationPeekTask: Task<Void, Never>?
     var activeAITask: Task<Void, Never>?

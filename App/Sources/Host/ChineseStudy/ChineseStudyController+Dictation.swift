@@ -108,6 +108,9 @@ extension ChineseStudyController {
         isAutoPlaying = false
         dictationPhase = .ready
         screen = .dictation
+        if !dictationQueue.isEmpty {
+            startDictationPrefetch(items: dictationQueue, includeFirst: true)
+        }
     }
 
     func beginDictationSpeaking() {
@@ -118,7 +121,10 @@ extension ChineseStudyController {
         isAutoPlaying = isAuto
         presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
         if !dictationQueue.isEmpty {
-            startDictationPrefetch(items: dictationQueue)
+            let queueKey = dictationQueue.map(\.text).joined(separator: "\u{1F}")
+            if dictationPrefetchTask == nil || dictationPrefetchKey != queueKey {
+                startDictationPrefetch(items: dictationQueue, includeFirst: false)
+            }
         }
     }
 
@@ -843,7 +849,9 @@ extension ChineseStudyController {
                 return (tts.audioData, tts.playbackSpeed)
             } catch {
                 NSLog("[ChineseStudy] Dictation TTS attempt %d failed for '%@': %@", attempt, word, error.localizedDescription)
-                guard attempt < 2, !Task.isCancelled, speechGeneration == gen else { return nil }
+                let isTimeout = (error as? URLError)?.code == .timedOut
+                    || (error as NSError).code == NSURLErrorTimedOut
+                guard !isTimeout, attempt < 2, !Task.isCancelled, speechGeneration == gen else { return nil }
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled, speechGeneration == gen else { return nil }
             }
@@ -852,21 +860,39 @@ extension ChineseStudyController {
     }
 
     /// Quietly warms the local LRU disk cache for upcoming dictation words so switching words has zero wait.
-    func startDictationPrefetch(items: [ChineseStudyDictationItem]) {
+    func startDictationPrefetch(items: [ChineseStudyDictationItem], includeFirst: Bool = false) {
         dictationPrefetchTask?.cancel()
-        let upcoming = Array(items.dropFirst())
-        guard !upcoming.isEmpty else { return }
+        let queueKey = items.map(\.text).joined(separator: "\u{1F}")
+        dictationPrefetchKey = queueKey
+        let targetItems = includeFirst ? items : Array(items.dropFirst())
+        guard !targetItems.isEmpty else {
+            dictationPrefetchTask = nil
+            dictationPrefetchKey = ""
+            return
+        }
         dictationPrefetchTask = Task { @MainActor [weak self] in
-            // Yield slightly so the very first word starts synthesizing immediately without contention.
-            try? await Task.sleep(for: .milliseconds(650))
-            guard let self, !Task.isCancelled, self.screen == .dictation else { return }
+            defer {
+                if let self, self.dictationPrefetchKey == queueKey, !Task.isCancelled {
+                    self.dictationPrefetchTask = nil
+                }
+            }
+            if !includeFirst {
+                // Yield slightly so the very first word starts synthesizing immediately without contention.
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard let self, !Task.isCancelled, self.screen == .dictation,
+                  self.dictationPhase == .ready || self.dictationPhase == .speak else { return }
             if !XiaoyaOSKernel.shared.hasPlatformTTSConfigured && self.scope != nil {
                 await XiaoyaOSKernel.shared.refreshModelRegistry()
             }
-            guard !Task.isCancelled, self.screen == .dictation, XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return }
+            guard !Task.isCancelled, self.screen == .dictation,
+                  self.dictationPhase == .ready || self.dictationPhase == .speak,
+                  XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return }
             var seen = Set<String>()
-            for item in upcoming {
-                guard !Task.isCancelled, self.screen == .dictation else { break }
+            var consecutiveFailures = 0
+            for item in targetItems {
+                guard !Task.isCancelled, self.screen == .dictation,
+                      self.dictationPhase == .ready || self.dictationPhase == .speak else { break }
                 let prompt = self.spokenDictationPrompt(for: item).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !prompt.isEmpty else { continue }
                 let py = item.pinyin.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -887,7 +913,8 @@ extension ChineseStudyController {
                         pinyin: optionalPy
                     )
                     let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
-                    guard !Task.isCancelled, self.screen == .dictation else { break }
+                    guard !Task.isCancelled, self.screen == .dictation,
+                          self.dictationPhase == .ready || self.dictationPhase == .speak else { break }
                     let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
                         tts.voiceId,
                         playbackSpeed: tts.playbackSpeed,
@@ -895,9 +922,14 @@ extension ChineseStudyController {
                         modelRevision: modelRev
                     )
                     XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: localKey, voiceId: resolvedScope, mimeType: tts.mimeType)
+                    consecutiveFailures = 0
                 } catch {
-                    // Stop background warming on transient failure; active word playback still retries on demand.
-                    break
+                    consecutiveFailures += 1
+                    NSLog("[ChineseStudy] Dictation prefetch failed (%d/3) for '%@': %@", consecutiveFailures, item.text, error.localizedDescription)
+                    // Skip a single transient failure instead of aborting warming for the whole session.
+                    if consecutiveFailures >= 3 {
+                        break
+                    }
                 }
             }
         }
