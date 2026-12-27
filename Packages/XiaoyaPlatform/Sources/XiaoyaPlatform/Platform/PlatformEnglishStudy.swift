@@ -465,11 +465,21 @@ public struct EnglishSessionSubmitItem: Codable, Equatable, Sendable {
     public let wordId: String
     public let result: String
     public let selectedOption: String?
+    public let attempts: Int?
+    public let failedTranscripts: [String]?
 
-    public init(wordId: String, result: String, selectedOption: String? = nil) {
+    public init(
+        wordId: String,
+        result: String,
+        selectedOption: String? = nil,
+        attempts: Int? = nil,
+        failedTranscripts: [String]? = nil
+    ) {
         self.wordId = wordId
         self.result = result
         self.selectedOption = selectedOption
+        self.attempts = attempts
+        self.failedTranscripts = failedTranscripts
     }
 }
 

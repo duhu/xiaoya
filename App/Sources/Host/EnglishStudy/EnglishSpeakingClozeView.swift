@@ -125,6 +125,12 @@ struct EnglishSpeakingClozeView: View {
                 }
                 .frame(minHeight: 24)
 
+                // Progressive pronunciation coaching after 3+ failed attempts
+                if training.speakGuidanceExpanded && !passed {
+                    speakingGuidanceCard(for: card)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 XiaoyaHairlineDivider()
 
                 // Auxiliary Controls
@@ -132,15 +138,22 @@ struct EnglishSpeakingClozeView: View {
                     Button {
                         training.replayCurrentAudio()
                     } label: {
-                        Label("听单词示范 (R)", systemImage: "speaker.wave.2")
+                        Label("听示范 (R)", systemImage: "speaker.wave.2")
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                    Button {
+                        training.replayCurrentAudio(slow: true)
+                    } label: {
+                        Label("慢速示范 (S)", systemImage: "tortoise")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: training.speakGuidanceExpanded && !passed, compact: true))
 
                     if prompt.hasSentenceCloze {
                         Button {
                             training.replayCurrentSentenceOrWord()
                         } label: {
-                            Label("听完整例句", systemImage: "text.bubble")
+                            Label("听例句", systemImage: "text.bubble")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
@@ -156,9 +169,9 @@ struct EnglishSpeakingClozeView: View {
                         Button {
                             training.markSpeakClozeSelfPassed()
                         } label: {
-                            Label("我已读准 (K)", systemImage: "checkmark.circle")
+                            Label(training.speakGuidanceExpanded ? "跟读完，我读准了 (K)" : "我已读准 (K)", systemImage: "checkmark.circle")
                         }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: training.speakMicUnavailable, compact: true))
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: training.speakMicUnavailable || training.speakGuidanceExpanded, compact: true))
 
                         Button("先跳过") {
                             training.skipSpeakClozeWord()
@@ -167,7 +180,105 @@ struct EnglishSpeakingClozeView: View {
                     }
                 }
             }
+            .animation(.easeOut(duration: 0.2), value: training.speakGuidanceExpanded)
         }
+    }
+
+    @ViewBuilder
+    private func speakingGuidanceCard(for card: EnglishTrainingWordCard) -> some View {
+        let guidance = EnglishTrainingEngine.buildSpeakingGuidance(for: card)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "waveform.badge.magnifyingglass")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .bold))
+                    .foregroundStyle(accent)
+                Text("小老师带你读")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Text(card.word)
+                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                if !guidance.ipa.isEmpty {
+                    Text(guidance.ipa)
+                        .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                Spacer()
+                Button {
+                    training.replayCurrentAudio(slow: true)
+                } label: {
+                    Label("慢读一遍", systemImage: "speaker.wave.1")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+            }
+
+            if guidance.chunks.count > 1 {
+                HStack(spacing: 8) {
+                    Text("分拍读")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    EnglishPhonicsSyllableBlocksView(
+                        chunks: guidance.chunks,
+                        accent: accent,
+                        size: .compact,
+                        showSeparator: true,
+                        onTapChunk: { _ in training.replayCurrentAudio(slow: true) }
+                    )
+                }
+            }
+
+            if !guidance.phonicsNotes.isEmpty {
+                FlowWrapLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(guidance.phonicsNotes, id: \.self) { note in
+                        HStack(spacing: 4) {
+                            if !note.part.isEmpty {
+                                Text(note.part)
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .bold))
+                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                            }
+                            if !note.ipa.isEmpty {
+                                Text(note.ipa)
+                                    .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
+                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            }
+                            if !note.tip.isEmpty {
+                                Text(note.tip)
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                    .foregroundStyle(XiaoyaPalette.ink)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.08), in: Capsule())
+                    }
+                }
+            }
+
+            ForEach(guidance.mouthTips, id: \.self) { tip in
+                HStack(alignment: .top, spacing: 6) {
+                    Text("•")
+                        .foregroundStyle(accent)
+                    Text(tip)
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if !guidance.structureHint.isEmpty {
+                Text("记忆提示：\(guidance.structureHint)")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(accent.opacity(0.24), lineWidth: 1)
+        )
     }
 
     private func micButtonLabel(passed: Bool) -> String {

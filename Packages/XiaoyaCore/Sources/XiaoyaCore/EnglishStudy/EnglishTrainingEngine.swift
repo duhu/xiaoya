@@ -122,7 +122,7 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
         case .spellCloze:
             return "A-Z 顺次填空  ·  Backspace 退格  ·  Tab 提示当前空  ·  Cmd+R 重播  ·  Enter 下一题"
         case .speakCloze:
-            return "按住 Space 说话松开识别  ·  R 听示范  ·  K 跳过/已读准  ·  Enter 下一题"
+            return "按住 Space 说话松开识别  ·  R 示范  ·  S 慢速  ·  K 已读准  ·  Enter 下一题"
         }
     }
 
@@ -158,6 +158,26 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
 
 // MARK: - Pure Word Model & Question Models
 
+public struct EnglishTrainingPhonicsNote: Equatable, Sendable, Hashable {
+    public let part: String
+    public let ipa: String
+    public let tip: String
+
+    public init(part: String = "", ipa: String = "", tip: String) {
+        self.part = part
+        self.ipa = ipa
+        self.tip = tip
+    }
+}
+
+public struct EnglishSpeakingGuidance: Equatable, Sendable {
+    public let chunks: [String]
+    public let ipa: String
+    public let phonicsNotes: [EnglishTrainingPhonicsNote]
+    public let mouthTips: [String]
+    public let structureHint: String
+}
+
 public struct EnglishTrainingWordCard: Equatable, Sendable, Identifiable {
     public let id: String
     public let word: String
@@ -172,6 +192,8 @@ public struct EnglishTrainingWordCard: Equatable, Sendable, Identifiable {
     public let tagUnit: String
     public let status: String
     public let wrongCount: Int
+    public let structureHint: String
+    public let phonicsNotes: [EnglishTrainingPhonicsNote]
 
     public init(
         id: String,
@@ -186,7 +208,9 @@ public struct EnglishTrainingWordCard: Equatable, Sendable, Identifiable {
         tagBook: String = "",
         tagUnit: String = "",
         status: String = "new",
-        wrongCount: Int = 0
+        wrongCount: Int = 0,
+        structureHint: String = "",
+        phonicsNotes: [EnglishTrainingPhonicsNote] = []
     ) {
         self.id = id
         self.word = word
@@ -201,6 +225,8 @@ public struct EnglishTrainingWordCard: Equatable, Sendable, Identifiable {
         self.tagUnit = tagUnit
         self.status = status
         self.wrongCount = wrongCount
+        self.structureHint = structureHint
+        self.phonicsNotes = phonicsNotes
     }
 }
 
@@ -665,7 +691,94 @@ public enum EnglishTrainingEngine {
         )
     }
 
-    // MARK: 5. Speaking Cloze Prompt & Fuzzy ASR Matcher (读词填空)
+    // MARK: 5. Speaking Cloze Prompt, Variants, Fuzzy ASR Matcher & Guidance (读词填空)
+
+    private static let ukUsVariantPairs: [(String, String)] = [
+        ("jewellery", "jewelry"),
+        ("colour", "color"),
+        ("favourite", "favorite"),
+        ("neighbour", "neighbor"),
+        ("humour", "humor"),
+        ("flavour", "flavor"),
+        ("honour", "honor"),
+        ("behaviour", "behavior"),
+        ("centre", "center"),
+        ("theatre", "theater"),
+        ("metre", "meter"),
+        ("litre", "liter"),
+        ("kilometre", "kilometer"),
+        ("traveller", "traveler"),
+        ("programme", "program"),
+        ("catalogue", "catalog"),
+        ("grey", "gray"),
+        ("tyre", "tire"),
+        ("pyjamas", "pajamas"),
+        ("yoghurt", "yogurt"),
+        ("maths", "math"),
+        ("practise", "practice"),
+        ("recognise", "recognize"),
+        ("organise", "organize"),
+        ("realise", "realize"),
+        ("apologise", "apologize"),
+        ("mould", "mold"),
+        ("harbour", "harbor"),
+    ]
+
+    public static func spellingVariants(for word: String) -> [String] {
+        let norm = normalizeSpeechText(word)
+        guard !norm.isEmpty else { return [] }
+        var result: [String] = [norm]
+        for (a, b) in ukUsVariantPairs {
+            if norm == a && !result.contains(b) {
+                result.append(b)
+            } else if norm == b && !result.contains(a) {
+                result.append(a)
+            }
+        }
+        return result
+    }
+
+    public static func buildSpeakingGuidance(for card: EnglishTrainingWordCard) -> EnglishSpeakingGuidance {
+        let ipa = card.phoneticUs.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chunks = card.chunks.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var tips: [String] = []
+
+        // Concise kid-friendly mouth/vowel cues matched from US/UK IPA
+        let ipaPatterns: [(String, String)] = [
+            ("aɪ", "双元音 /aɪ/：张口从「啊」滑到「衣」，中间别断开"),
+            ("eɪ", "双元音 /eɪ/：嘴角微拉，从「哎」轻滑到「衣」"),
+            ("oʊ", "双元音 /oʊ/：嘴唇慢慢收圆，从「欧」收紧"),
+            ("aʊ", "双元音 /aʊ/：张大嘴从「啊」滑向圆唇「呜」"),
+            ("ɔɪ", "双元音 /ɔɪ/：圆唇「哦」滑向「衣」"),
+            ("ʊ", "短元音 /ʊ/：嘴微圆、短促收住（像 book / wood），别拉长"),
+            ("uː", "长元音 /uː/：嘴唇嘟圆向前，稍微拖长"),
+            ("u:", "长元音 /uː/：嘴唇嘟圆向前，稍微拖长"),
+            ("æ", "大口 /æ/：下巴放低、嘴角往两边咧开"),
+            ("θ", "咬舌清音 /θ/：舌尖轻抵上下齿间吹气，声带不震"),
+            ("ð", "咬舌浊音 /ð/：舌尖轻抵上下齿间，声带震动"),
+            ("dʒ", "音 /dʒ/：舌尖抵上齿龈后发「机」，嘴唇微翘"),
+            ("ŋ", "后鼻音 /ŋ/：舌根抬起靠软腭，让气流从鼻子走"),
+        ]
+        for (symbol, tip) in ipaPatterns {
+            if ipa.contains(symbol) && tips.count < 2 {
+                tips.append(tip)
+            }
+        }
+        if tips.isEmpty && chunks.count > 1 {
+            tips.append("先分拍慢读「\(chunks.joined(separator: " · "))」，再连成一个词")
+        }
+        if tips.isEmpty && !card.word.isEmpty {
+            tips.append("先听慢速示范，再放大声音完整读一遍")
+        }
+
+        return EnglishSpeakingGuidance(
+            chunks: chunks.isEmpty ? [card.word] : chunks,
+            ipa: ipa,
+            phonicsNotes: card.phonicsNotes,
+            mouthTips: tips,
+            structureHint: card.structureHint.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
 
     public static func buildSpeakingClozePrompt(for card: EnglishTrainingWordCard) -> EnglishSpeakingClozePrompt {
         let sentence = card.exampleEn.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -680,13 +793,15 @@ public enum EnglishTrainingEngine {
             )
         }
 
-        let escaped = NSRegularExpression.escapedPattern(for: target)
-        // Match exact word or regular inflection (plural/past/ing) on word boundaries
-        let pattern = "\\b\(escaped)(?:s|es|ed|d|ing)?\\b"
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-            let nsSentence = sentence as NSString
-            let fullRange = NSRange(location: 0, length: nsSentence.length)
-            if let match = regex.firstMatch(in: sentence, options: [], range: fullRange),
+        let candidates = spellingVariants(for: target)
+        let nsSentence = sentence as NSString
+        let fullRange = NSRange(location: 0, length: nsSentence.length)
+        for candidate in candidates {
+            let escaped = NSRegularExpression.escapedPattern(for: candidate)
+            // Match exact word or regular inflection (plural/past/ing) on word boundaries
+            let pattern = "\\b\(escaped)(?:s|es|ed|d|ing)?\\b"
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: sentence, options: [], range: fullRange),
                let swiftRange = Range(match.range, in: sentence) {
                 return EnglishSpeakingClozePrompt(
                     hasSentenceCloze: true,
@@ -708,10 +823,16 @@ public enum EnglishTrainingEngine {
     }
 
     public static func matchesSpokenAnswer(transcript: String, expectedWord: String) -> Bool {
-        let normExpected = normalizeSpeechText(expectedWord)
         let normTranscript = normalizeSpeechText(transcript)
-        guard !normExpected.isEmpty, !normTranscript.isEmpty else { return false }
+        let variants = spellingVariants(for: expectedWord)
+        guard !variants.isEmpty, !normTranscript.isEmpty else { return false }
 
+        return variants.contains { normExpected in
+            matchesSingleNormalizedExpected(normTranscript: normTranscript, normExpected: normExpected)
+        }
+    }
+
+    private static func matchesSingleNormalizedExpected(normTranscript: String, normExpected: String) -> Bool {
         if normTranscript == normExpected { return true }
         if normTranscript.contains(normExpected) {
             // Ensure phrase or boundary match for multi-word targets

@@ -128,6 +128,34 @@ struct EnglishTrainingEngineTests {
         #expect(EnglishTrainingEngine.matchesSpokenAnswer(transcript: "calender", expectedWord: "calendar"))
         #expect(EnglishTrainingEngine.matchesSpokenAnswer(transcript: "bridges", expectedWord: "bridge"))
         #expect(!EnglishTrainingEngine.matchesSpokenAnswer(transcript: "banana", expectedWord: "calendar"))
+
+        // UK/US spelling variants match both cloze blanking and spoken answer
+        let jewelleryCard = EnglishTrainingWordCard(
+            id: "w_jewellery",
+            word: "jewellery",
+            phoneticUs: "/'dʒu:əlri/",
+            chunks: ["jew", "el", "ler", "y"],
+            exampleEn: "She wears a lot of gold jewelry.",
+            exampleZh: "她戴着很多金首饰。",
+            structureHint: "英式拼写双 l"
+        )
+        let jewelleryPrompt = EnglishTrainingEngine.buildSpeakingClozePrompt(for: jewelleryCard)
+        #expect(jewelleryPrompt.hasSentenceCloze)
+        #expect(jewelleryPrompt.matchedTargetInSentence == "jewelry")
+        #expect(EnglishTrainingEngine.matchesSpokenAnswer(transcript: "Jewelry.", expectedWord: "jewellery"))
+        #expect(EnglishTrainingEngine.matchesSpokenAnswer(transcript: "colour", expectedWord: "color"))
+
+        let woolCard = EnglishTrainingWordCard(
+            id: "w_wool",
+            word: "wool",
+            phoneticUs: "/wʊl/",
+            chunks: ["wool"],
+            structureHint: "w + ool，短音 /ʊ/",
+            phonicsNotes: [EnglishTrainingPhonicsNote(part: "oo", ipa: "/ʊ/", tip: "oo 发短音 /ʊ/")]
+        )
+        let guidance = EnglishTrainingEngine.buildSpeakingGuidance(for: woolCard)
+        #expect(guidance.phonicsNotes.count == 1)
+        #expect(guidance.mouthTips.contains { $0.contains("/ʊ/") })
     }
 
     @Test("Round summary computes 3-star, 2-star, and 1-star ratings accurately")

@@ -118,6 +118,10 @@ final class EnglishTrainingController: ObservableObject {
     @Published var speakResult: Bool? = nil
     @Published var speakFeedbackMessage: String = ""
     @Published var speakMicUnavailable: Bool = false
+    @Published var speakAttemptCount: Int = 0
+    @Published var speakFailCount: Int = 0
+    @Published var speakFailedTranscripts: [String] = []
+    @Published var speakGuidanceExpanded: Bool = false
 
     // Internal tracking & async jobs
     private var poolCards: [EnglishTrainingWordCard] = []
@@ -431,6 +435,10 @@ final class EnglishTrainingController: ObservableObject {
         speakResult = nil
         speakFeedbackMessage = ""
         speakMicUnavailable = false
+        speakAttemptCount = 0
+        speakFailCount = 0
+        speakFailedTranscripts = []
+        speakGuidanceExpanded = false
 
         guard let card = currentCard else { return }
 
@@ -568,11 +576,15 @@ final class EnglishTrainingController: ObservableObject {
     // MARK: - Recording Outcomes & Round Progression
 
     private func recordOutcome(card: EnglishTrainingWordCard, isCorrect: Bool, selectedOption: String? = nil) {
+        let attempts: Int? = (activeKind == .speakCloze && speakAttemptCount > 0) ? speakAttemptCount : nil
+        let failed: [String]? = (activeKind == .speakCloze && !speakFailedTranscripts.isEmpty) ? speakFailedTranscripts : nil
         submittedItems.append(
             EnglishSessionSubmitItem(
                 wordId: card.id,
                 result: isCorrect ? "correct" : "wrong",
-                selectedOption: selectedOption
+                selectedOption: selectedOption,
+                attempts: attempts,
+                failedTranscripts: failed
             )
         )
         if isCorrect {
@@ -1122,9 +1134,10 @@ final class EnglishTrainingController: ObservableObject {
             guard let self else { return }
             defer { self.isTranscribingSpeech = false }
             do {
-                let res = try await XiaoyaOSKernel.shared.transcribeSpeech(wavData)
+                let res = try await XiaoyaOSKernel.shared.transcribeSpeech(wavData, language: "en")
                 guard self.phase == .active, self.currentCard?.id == card.id else { return }
                 let text = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.speakAttemptCount += 1
                 self.lastTranscript = text
                 let matchedTarget = self.speakingPrompt?.matchedTargetInSentence ?? card.word
                 let isMatch = EnglishTrainingEngine.matchesSpokenAnswer(transcript: text, expectedWord: card.word)
@@ -1132,23 +1145,38 @@ final class EnglishTrainingController: ObservableObject {
 
                 if isMatch {
                     self.speakResult = true
+                    self.speakGuidanceExpanded = false
                     self.speakFeedbackMessage = "读得太棒啦！「\(card.word)」"
                     self.recordOutcome(card: card, isCorrect: true, selectedOption: text)
                     self.study.speakWord(card.word)
                     self.scheduleAutoAdvance(delayMs: 1_150)
                 } else {
                     self.speakResult = false
-                    if text.isEmpty {
+                    self.speakFailCount += 1
+                    if !text.isEmpty && self.speakFailedTranscripts.count < 5 && self.speakFailedTranscripts.last != text {
+                        self.speakFailedTranscripts.append(text)
+                    }
+                    if self.speakFailCount >= 3 {
+                        let justUnlocked = !self.speakGuidanceExpanded
+                        self.speakGuidanceExpanded = true
+                        if text.isEmpty {
+                            self.speakFeedbackMessage = "没关系，先跟着下面的拆音慢读一遍，再试或点「我已读准」"
+                        } else {
+                            self.speakFeedbackMessage = "刚才听到「\(text)」。没关系，跟着下面拆音慢读一遍！"
+                        }
+                        if justUnlocked {
+                            self.study.speakWord(card.word, rate: 0.68)
+                        }
+                    } else if text.isEmpty {
                         self.speakFeedbackMessage = "没有听清，靠近麦克风再大声读一遍吧"
                     } else {
-                        self.speakFeedbackMessage = "听到「\(text)」，再试一遍或按 R 听示范"
+                        self.speakFeedbackMessage = "听到「\(text)」，再试一遍（R 听示范 · S 慢速）"
                     }
                     self.wrongShakeId += 1
                     if self.soundEffectsEnabled { EnglishTrainingSoundFX.shared.playWrong() }
                 }
             } catch {
-                self.speakMicUnavailable = true
-                self.speakFeedbackMessage = "本地语音识别暂未就绪，可按 R 听示范跟读后按 K 通过"
+                self.speakFeedbackMessage = "语音识别刚才开小差了，可再按 Space 重试，或按 S 跟读后按 K 通过"
             }
         }
     }
@@ -1418,6 +1446,10 @@ final class EnglishTrainingController: ObservableObject {
                 replayCurrentAudio()
                 return true
             }
+            if lower == "s" {
+                replayCurrentAudio(slow: true)
+                return true
+            }
             if lower == "k" {
                 markSpeakClozeSelfPassed()
                 return true
@@ -1627,7 +1659,11 @@ extension EnglishWordItem {
             tagBook: tagBook,
             tagUnit: tagUnit,
             status: status,
-            wrongCount: wrongCount
+            wrongCount: wrongCount,
+            structureHint: structureHint,
+            phonicsNotes: phonics.map {
+                EnglishTrainingPhonicsNote(part: $0.part, ipa: $0.ipa, tip: $0.tip)
+            }
         )
     }
 }

@@ -1798,11 +1798,11 @@ final class XiaoyaOSKernel: ObservableObject {
         await models.refresh(using: platformSync)
     }
 
-    func transcribeSpeech(_ audio: Data) async throws -> PlatformDesktopSync.SpeechTranscription {
+    func transcribeSpeech(_ audio: Data, language: String? = nil) async throws -> PlatformDesktopSync.SpeechTranscription {
         guard let platformSync else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
-        return try await platformSync.transcribeSpeech(audio)
+        return try await platformSync.transcribeSpeech(audio, language: language)
     }
 
     func requestDabingTurn(_ request: PlatformDabingTurnRequest) async throws -> PlatformDabingTurnResponse {

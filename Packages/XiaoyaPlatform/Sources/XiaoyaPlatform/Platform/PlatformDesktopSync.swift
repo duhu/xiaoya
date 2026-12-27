@@ -766,7 +766,7 @@ public actor PlatformDesktopSync {
         public let durationMs: Int
     }
 
-    public func transcribeSpeech(_ audio: Data) async throws -> SpeechTranscription {
+    public func transcribeSpeech(_ audio: Data, language: String? = nil) async throws -> SpeechTranscription {
         guard let binding = activeBinding else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先登录小芽家庭账号。")
         }
@@ -774,6 +774,9 @@ public actor PlatformDesktopSync {
         request.httpMethod = "POST"
         request.timeoutInterval = 25
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        if let language = language?.trimmingCharacters(in: .whitespacesAndNewlines), !language.isEmpty {
+            request.setValue(language, forHTTPHeaderField: "X-Speech-Language")
+        }
         request.httpBody = audio
         let result = try await load(SpeechTranscription.self, request: request)
         guard activeBinding == binding else { throw CancellationError() }
