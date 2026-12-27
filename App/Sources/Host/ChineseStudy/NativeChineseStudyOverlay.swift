@@ -2901,9 +2901,9 @@ struct NativeChineseStudyOverlay: View {
                 let selected = controller.gradeMarks[key] == correct
                 let tint = correct ? brandGreen : coralRed
                 Button {
-                    withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.press, reduceMotion: reduceMotion)) {
-                        controller.setGradeMark(for: key, isCorrect: correct)
-                    }
+                    // Avoid wrapping gradeMarks mutation in withAnimation on large scrollable sheets:
+                    // animated height/text updates in photoFeedback can cause macOS NSScrollView jumps.
+                    controller.setGradeMark(for: key, isCorrect: correct)
                 } label: {
                     Text(correct ? "对了" : "错了").fixedSize()
                 }
@@ -2912,6 +2912,38 @@ struct NativeChineseStudyOverlay: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+    }
+
+    @ViewBuilder
+    private func eagerCardRows<Item: Identifiable, Content: View>(
+        items: [Item],
+        width: CGFloat,
+        minColumnWidth: CGFloat = 195,
+        spacing: CGFloat = 12,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) -> some View {
+        let usableWidth = max(minColumnWidth, width)
+        let columns = max(1, Int(floor((usableWidth + spacing) / (minColumnWidth + spacing))))
+        let rows = stride(from: 0, to: items.count, by: columns).map {
+            Array(items[$0 ..< min($0 + columns, items.count)])
+        }
+        VStack(alignment: .leading, spacing: spacing) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: spacing) {
+                    ForEach(row) { item in
+                        content(item)
+                            .frame(maxWidth: .infinity, alignment: .top)
+                    }
+                    if row.count < columns {
+                        ForEach(0 ..< (columns - row.count), id: \.self) { _ in
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var dictationGradeStage: some View {
@@ -2976,14 +3008,17 @@ struct NativeChineseStudyOverlay: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
 
             // Unified Grouped Per-Item Verification ScrollView (Words + Pinyin + Polyphones)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
-                    if !controller.dictationQueue.isEmpty {
-                        if isMultiSection {
-                            gradeSectionHeader(title: "第一题 · 听写词语", count: controller.dictationQueue.count, tint: brandGreen)
-                        }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 195, maximum: 230), spacing: 12)], spacing: 12) {
-                            ForEach(controller.dictationQueue) { item in
+            // Uses eager rows instead of LazyVGrid so variable-height cards never trigger macOS
+            // NSScrollView content-size reestimation jumps when scrolling long dictation sheets.
+            GeometryReader { proxy in
+                let contentWidth = max(220, proxy.size.width - 12)
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if !controller.dictationQueue.isEmpty {
+                            if isMultiSection {
+                                gradeSectionHeader(title: "第一题 · 听写词语", count: controller.dictationQueue.count, tint: brandGreen)
+                            }
+                            eagerCardRows(items: controller.dictationQueue, width: contentWidth, minColumnWidth: 195, spacing: 12) { item in
                                 let mark = controller.gradeMarks[item.text]
                                 let reading = item.pinyin.isEmpty ? ChineseStudyController.lookupPinyin(for: item.text) : item.pinyin
                                 VStack(spacing: 8) {
@@ -3015,12 +3050,10 @@ struct NativeChineseStudyOverlay: View {
                                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(mark == false ? coralRed : ink.opacity(0.10)))
                             }
                         }
-                    }
 
-                    if !controller.pinyinQueue.isEmpty {
-                        gradeSectionHeader(title: "第二题 · 重点字注音", count: controller.pinyinQueue.count, tint: brandGreen)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 195, maximum: 230), spacing: 12)], spacing: 12) {
-                            ForEach(controller.pinyinQueue) { item in
+                        if !controller.pinyinQueue.isEmpty {
+                            gradeSectionHeader(title: "第二题 · 重点字注音", count: controller.pinyinQueue.count, tint: brandGreen)
+                            eagerCardRows(items: controller.pinyinQueue, width: contentWidth, minColumnWidth: 195, spacing: 12) { item in
                                 let key = DictationExercise.pinyin(item: item).text
                                 let mark = controller.gradeMarks[key]
                                 VStack(spacing: 8) {
@@ -3039,49 +3072,52 @@ struct NativeChineseStudyOverlay: View {
                                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(mark == false ? coralRed : ink.opacity(0.10)))
                             }
                         }
-                    }
 
-                    if !controller.polyphoneQueue.isEmpty {
-                        gradeSectionHeader(title: "第三题 · 多音字", count: controller.polyphoneQueue.count, tint: brandGreen)
-                        ForEach(controller.polyphoneQueue) { question in
-                            let item = question.item
-                            let mark = controller.gradeMarks[question.id]
-                            HStack(spacing: 16) {
-                                VStack(alignment: .leading, spacing: 6) {
+                        if !controller.polyphoneQueue.isEmpty {
+                            gradeSectionHeader(title: "第三题 · 多音字", count: controller.polyphoneQueue.count, tint: brandGreen)
+                            ForEach(controller.polyphoneQueue) { question in
+                                let item = question.item
+                                let mark = controller.gradeMarks[question.id]
+                                HStack(spacing: 16) {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        if question.mode == .sentence {
+                                            Text(styledPolyphoneSentence(item: item, revealAnswers: true))
+                                                .font(.custom("STKaiti", size: XiaoyaType.hanzi).weight(.bold))
+                                        } else {
+                                            Text("「\(XiaoyaTextSanitizer.clean(item.char))」读音与组词示例")
+                                                .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                                            Text(XiaoyaTextSanitizer.clean(question.exercise.answer))
+                                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                        }
+                                        photoFeedback(aiItemsByText[question.id], mark: mark)
+                                    }
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 8)
                                     if question.mode == .sentence {
-                                        Text(styledPolyphoneSentence(item: item, revealAnswers: true))
-                                            .font(.custom("STKaiti", size: XiaoyaType.hanzi).weight(.bold))
-                                    } else {
-                                        Text("「\(XiaoyaTextSanitizer.clean(item.char))」读音与组词示例")
-                                            .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                                        Text(XiaoyaTextSanitizer.clean(question.exercise.answer))
-                                            .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
+                                        Button { controller.speakPlainText(item.sentence) } label: {
+                                            Image(systemName: "speaker.wave.2.fill")
+                                        }
+                                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
+                                        .xiaoyaPointerHover()
+                                        .help("再听一遍句子")
                                     }
-                                    photoFeedback(aiItemsByText[question.id], mark: mark)
-                                }
-                                .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 8)
-                                if question.mode == .sentence {
-                                    Button { controller.speakPlainText(item.sentence) } label: {
-                                        Image(systemName: "speaker.wave.2.fill")
+                                    VStack(spacing: 8) {
+                                        gradeStatus(mark)
+                                        gradeButtons(question.id)
                                     }
-                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandGreen, compact: true))
-                                    .xiaoyaPointerHover()
-                                    .help("再听一遍句子")
                                 }
-                                VStack(spacing: 8) {
-                                    gradeStatus(mark)
-                                    gradeButtons(question.id)
-                                }
+                                .padding(14)
+                                .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18))
+                                .overlay(RoundedRectangle(cornerRadius: 18).stroke(mark == false ? coralRed : ink.opacity(0.10)))
                             }
-                            .padding(14)
-                            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 18))
-                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(mark == false ? coralRed : ink.opacity(0.10)))
                         }
                     }
+                    .padding(.vertical, 2)
+                    .padding(.trailing, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 2)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             // Clean Footer Submit Bar (Gated until every item across all sections is checked!)
             HStack {
