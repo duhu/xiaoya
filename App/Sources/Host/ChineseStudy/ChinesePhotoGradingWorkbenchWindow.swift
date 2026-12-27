@@ -44,7 +44,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
     @State private var queuedDictationPages: [XiaoyaDeskCapturedPhoto] = []
     @State private var previewingQueuedPageIndex: Int? = nil
 
-    private let maxDictationPages = 4
+    private var maxDictationPages: Int {
+        activeMode == .gradeDictation ? 12 : 4
+    }
 
     private let canvasBG = Color(red: 0.957, green: 0.953, blue: 0.933)
     private let ink = Color(red: 0.08, green: 0.21, blue: 0.18)
@@ -1253,7 +1255,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
             if queuedDictationPages.isEmpty {
                 VStack(spacing: 12) {
-                    featureHintRow(icon: "doc.on.doc.fill", title: "支持连续多页合并批改（最多 4 页）", detail: "拍完第 1 页不会马上提交，镜头和手机扫码保持开启，翻到第 2 页继续拍即可")
+                    featureHintRow(icon: "doc.on.doc.fill", title: "支持连续多页逐张批改（最多 \(maxDictationPages) 页）", detail: "拍完第 1 页可继续拍下一页；提交后逐张送审，改完一张马上出来一张")
                     if activeMode == .gradeRecitation {
                         featureHintRow(icon: "text.badge.checkmark", title: "标题、作者、正文与注释全量严格核对", detail: "正文逐字查错别字和漏字，注释须意思准确且无错别字；点击错项自动跳到对应页面定位")
                     } else {

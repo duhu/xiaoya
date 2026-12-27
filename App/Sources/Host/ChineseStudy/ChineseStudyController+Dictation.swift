@@ -318,8 +318,8 @@ extension ChineseStudyController {
     }
 
     func handleCapturedDictationPages(_ photos: [XiaoyaDeskCapturedPhoto]) {
-        let pages = Array(photos.prefix(4))
-        guard !pages.isEmpty else { return }
+        guard !photos.isEmpty else { return }
+        let pages = photos
         let pagesData = pages.map(\.jpegData)
         activeCaptureMode = nil
         activeAITask?.cancel()
@@ -329,7 +329,7 @@ extension ChineseStudyController {
         isRunningAI = true
         aiGradingVisual = .initial(mode: .gradeDictation, pagesData: pagesData)
         aiStatusText = pagesData.count > 1
-            ? "小芽正在跨 \(pagesData.count) 页逐题批改你的默写纸…"
+            ? "小芽正在逐页批改（第 1/\(pagesData.count) 页），改完一张马上显示…"
             : "小芽正在逐题批改你的默写纸…"
         let exercises = dictationExercises
         let targets = dictationQueue.map(\.text)
@@ -343,16 +343,130 @@ extension ChineseStudyController {
                 }
             }
             do {
-                let graded = try await self.pairing.streamAIGradeChineseDictation(
-                    imagesData: pagesData,
-                    targetWords: targets,
-                    exercises: exercises,
-                    onEvent: { [weak self] event in
-                        await MainActor.run {
-                            self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
+                let graded: ChineseStudyDictationAIGradeResponse
+                if pagesData.count == 1 {
+                    graded = try await self.pairing.streamAIGradeChineseDictation(
+                        imagesData: pagesData,
+                        targetWords: targets,
+                        exercises: exercises,
+                        onEvent: { [weak self] event in
+                            await MainActor.run {
+                                self?.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
+                            }
+                        }
+                    )
+                } else {
+                    // Grade one page at a time so each sheet renders immediately upon completion and
+                    // there is no hard 4-page ceiling for large exam-review dictations.
+                    let totalPages = pagesData.count
+                    var remainingWords = targets
+                    var remainingExercises = exercises
+                    var resolvedByText: [String: ChineseStudyDictationAIGradeItem] = [:]
+                    var overallComment = ""
+
+                    for (pageIdx, pageData) in pagesData.enumerated() {
+                        guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
+                        if remainingWords.isEmpty && remainingExercises.isEmpty { break }
+                        let pageLabel = "第 \(pageIdx + 1)/\(totalPages) 页"
+                        if var state = self.aiGradingVisual {
+                            state.stageLabel = "正在批改\(pageLabel)（待核对 \(remainingWords.count + remainingExercises.count) 题）…"
+                            state.progress = max(state.progress, Double(pageIdx) / Double(totalPages))
+                            self.aiGradingVisual = state
+                        }
+                        self.aiStatusText = "小芽正在批改\(pageLabel)…"
+
+                        let pageResult = try await self.pairing.streamAIGradeChineseDictation(
+                            imagesData: [pageData],
+                            targetWords: remainingWords,
+                            exercises: remainingExercises,
+                            onEvent: { [weak self] event in
+                                await MainActor.run {
+                                    guard let self, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
+                                    switch event {
+                                    case let .wordItem(item):
+                                        // Hide intermediate "missing" items until the final page finishes.
+                                        if item.errorType == "missing" && pageIdx < totalPages - 1 {
+                                            return
+                                        }
+                                        let remapped = ChineseStudyDictationAIGradeItem(
+                                            text: item.text,
+                                            isWrong: item.isWrong,
+                                            recognizedText: item.recognizedText,
+                                            errorType: item.errorType,
+                                            reason: item.reason,
+                                            pageIndex: pageIdx,
+                                            bbox: item.bbox
+                                        )
+                                        self.applyAIStreamEvent(.wordItem(remapped), expectedScope: expectedScope, taskId: taskId)
+                                    case let .stage(stage, label, progress):
+                                        let scaled = min(0.98, (Double(pageIdx) + progress) / Double(totalPages))
+                                        self.applyAIStreamEvent(.stage(stage: stage, label: "\(pageLabel)：\(label)", progress: scaled), expectedScope: expectedScope, taskId: taskId)
+                                    default:
+                                        self.applyAIStreamEvent(event, expectedScope: expectedScope, taskId: taskId)
+                                    }
+                                }
+                            }
+                        )
+                        guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
+
+                        var matchedTextsOnPage = Set<String>()
+                        for item in pageResult.items where item.errorType != "missing" {
+                            let remapped = ChineseStudyDictationAIGradeItem(
+                                text: item.text,
+                                isWrong: item.isWrong,
+                                recognizedText: item.recognizedText,
+                                errorType: item.errorType,
+                                reason: item.reason,
+                                pageIndex: pageIdx,
+                                bbox: item.bbox
+                            )
+                            resolvedByText[item.text] = remapped
+                            matchedTextsOnPage.insert(item.text)
+                            self.applyAIStreamEvent(.wordItem(remapped), expectedScope: expectedScope, taskId: taskId)
+                        }
+                        remainingWords.removeAll { matchedTextsOnPage.contains($0) }
+                        remainingExercises.removeAll { matchedTextsOnPage.contains($0.text) }
+                        if overallComment.isEmpty && !pageResult.overallComment.isEmpty {
+                            overallComment = pageResult.overallComment
                         }
                     }
-                )
+
+                    let allKeys = targets + exercises.map(\.text)
+                    var finalItems: [ChineseStudyDictationAIGradeItem] = []
+                    var missingCount = 0
+                    for key in allKeys {
+                        if let matched = resolvedByText[key] {
+                            finalItems.append(matched)
+                        } else {
+                            missingCount += 1
+                            let missingItem = ChineseStudyDictationAIGradeItem(
+                                text: key,
+                                isWrong: true,
+                                recognizedText: "",
+                                errorType: "missing",
+                                reason: "全部 \(totalPages) 页中未找到该题答案，请对照纸面核对。"
+                            )
+                            finalItems.append(missingItem)
+                        }
+                    }
+                    let wrongCount = finalItems.filter(\.isWrong).count
+                    let correctCount = finalItems.count - wrongCount
+                    let summaryComment: String
+                    if missingCount > 0 {
+                        summaryComment = "共 \(totalPages) 页，有 \(missingCount) 题未找到答案，已按漏写计，请对照纸面核对。"
+                    } else if wrongCount == 0 {
+                        summaryComment = "太棒了！\(totalPages) 页共 \(finalItems.count) 题全部答对，继续保持！"
+                    } else {
+                        summaryComment = "共 \(totalPages) 页 \(finalItems.count) 题，答对 \(correctCount) 题，把 \(wrongCount) 道错题重点巩固一下就满分啦！"
+                    }
+                    graded = ChineseStudyDictationAIGradeResponse(
+                        items: finalItems,
+                        totalCount: finalItems.count,
+                        wrongCount: wrongCount,
+                        correctCount: correctCount,
+                        overallComment: summaryComment
+                    )
+                }
                 guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
                 self.gradeMarks = try graded.validatedMarks(targetWords: targets, exercises: exercises)
                 self.aiDictationGrade = graded
