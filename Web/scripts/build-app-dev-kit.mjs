@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { build } from "vite";
@@ -64,10 +63,6 @@ try {
     cp(join(repoRoot, "Contracts", "manifest.v1.schema.json"), join(contractsDestination, "manifest.v1.schema.json")),
     cp(join(repoRoot, "Contracts", "bridge.v2.ts"), join(contractsDestination, "bridge.v2.ts")),
   ];
-  const hostingGuide = join(repoRoot, "docs", "小芽应用承载规范.md");
-  if (existsSync(hostingGuide)) {
-    copies.push(cp(hostingGuide, join(destination, "小芽应用承载规范.md")));
-  }
   await Promise.all(copies);
   await cp(join(sdkDestination, "bridge-sdk.js"), join(destination, "starter", "bridge-sdk.js"));
   console.log(destination);

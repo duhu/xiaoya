@@ -61,6 +61,94 @@ const AVCAPTURE_ALLOWLIST = new Set([
   "App/Sources/Host/FocusCompanionPreviewCard.swift",
 ]);
 
+const ICON_FRAME_RE = /\.frame\(\s*width:\s*([0-9]+(?:\.[0-9]+)?)\s*,\s*height:\s*([0-9]+(?:\.[0-9]+)?)\s*(?:,|\))/g;
+
+export function lintXiaoyaUISource(rel, text) {
+  const out = [];
+  if (
+    !rel.startsWith("Packages/XiaoyaUI/Sources/") ||
+    rel.endsWith("XiaoyaDesignSystem.swift") ||
+    rel.endsWith("XiaoyaMotionSystem.swift")
+  ) {
+    return out;
+  }
+
+  const lines = text.split(/\r?\n/);
+  const codeLines = lines.map(stripLineComment);
+  const scrollDepthStack = [];
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const raw = lines[idx];
+    const code = codeLines[idx];
+    const lineNo = idx + 1;
+
+    // E14: Icon container <= 28x28pt restraint ceiling
+    if (!raw.includes("lint:allow-large-icon")) {
+      ICON_FRAME_RE.lastIndex = 0;
+      let match;
+      while ((match = ICON_FRAME_RE.exec(code)) !== null) {
+        const w = Number(match[1]);
+        const h = Number(match[2]);
+        if (Math.max(w, h) > 28 && Math.min(w, h) >= 24 && Math.abs(w - h) <= 8) {
+          const winStart = Math.max(0, idx - 8);
+          const winEnd = Math.min(codeLines.length - 1, idx + 8);
+          let hasSystemImage = false;
+          for (let j = winStart; j <= winEnd; j++) {
+            if (codeLines[j].includes("Image(systemName:")) {
+              hasSystemImage = true;
+              break;
+            }
+          }
+          if (hasSystemImage) {
+            out.push(
+              `[E14-xiaoyaui-icon-container-max-28] ${rel}:${lineNo} — Icon container ${w}x${h}pt exceeds 28pt restraint ceiling (keep header/row icon containers <= 28x28pt)`
+            );
+          }
+        }
+      }
+    }
+
+    // E15: Keep .xiaoyaPaperCard outside ScrollView so borders/shadows stay stationary
+    if (
+      scrollDepthStack.length > 0 &&
+      code.includes(".xiaoyaPaperCard(") &&
+      !raw.includes("lint:allow-card-in-scroll")
+    ) {
+      out.push(
+        `[E15-xiaoyaui-card-outside-scrollview] ${rel}:${lineNo} — Wrap ScrollView inside .xiaoyaPaperCard(...) instead of placing .xiaoyaPaperCard inside ScrollView so card borders/shadows remain stationary`
+      );
+    }
+
+    // Track ScrollView brace blocks line-by-line
+    if (/\bScrollView\b[^{]*\{/.test(code)) {
+      const openCount = (code.match(/\{/g) || []).length;
+      const closeCount = (code.match(/\}/g) || []).length;
+      const delta = openCount - closeCount;
+      for (let i = 0; i < scrollDepthStack.length; i++) scrollDepthStack[i] += openCount - closeCount;
+      if (delta > 0) scrollDepthStack.push(delta);
+    } else if (scrollDepthStack.length > 0) {
+      const openCount = (code.match(/\{/g) || []).length;
+      const closeCount = (code.match(/\}/g) || []).length;
+      const net = openCount - closeCount;
+      if (net !== 0) {
+        for (let i = 0; i < scrollDepthStack.length; i++) scrollDepthStack[i] += net;
+      }
+    }
+    while (scrollDepthStack.length > 0 && scrollDepthStack[scrollDepthStack.length - 1] <= 0) {
+      scrollDepthStack.pop();
+    }
+  }
+
+  return out;
+}
+
+const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.url).pathname);
+
+if (invokedDirectly) {
+  runRepoLint();
+}
+
+function runRepoLint() {
 const swiftFiles = [
   ...walkSwift(join(repoRoot, "App", "Sources")),
   ...walkSwift(join(repoRoot, "Packages", "XiaoyaUI", "Sources")),
@@ -168,6 +256,8 @@ for (const file of swiftFiles) {
   ) {
     addViolation("E9-plain-button-hover", rel, 0, "Views using .buttonStyle(.plain) in XiaoyaUI must also apply .xiaoyaPointerHover()");
   }
+  // E14 & E15: XiaoyaUI icon container <= 28pt and .xiaoyaPaperCard outside ScrollView
+  violations.push(...lintXiaoyaUISource(rel, text));
 }
 
 // E6: No deprecated BundledWeb directory and no forbidden tracked secrets/build artifacts
@@ -217,6 +307,20 @@ if (existsSync(projectYmlPath) && existsSync(infoPlistPath)) {
   }
 }
 
+// E7b: When XiaoyaLauncher.xcodeproj/project.pbxproj exists locally, verify tracked App/Sources/**/*.swift basenames are registered
+const pbxprojPath = join(repoRoot, "XiaoyaLauncher.xcodeproj", "project.pbxproj");
+if (existsSync(pbxprojPath)) {
+  const pbx = readFileSync(pbxprojPath, "utf8");
+  for (const rel of trackedFiles) {
+    if (rel.startsWith("App/Sources/") && rel.endsWith(".swift")) {
+      const base = rel.split("/").pop();
+      if (base && !pbx.includes(base)) {
+        addViolation("E7-pbxproj-sync", rel, 0, `Swift file ${base} is missing from XiaoyaLauncher.xcodeproj/project.pbxproj; run xcodegen generate`);
+      }
+    }
+  }
+}
+
 // E8: XiaoyaDesignSystem token floor invariants (static double-check)
 const dsPath = join(repoRoot, "Packages", "XiaoyaUI", "Sources", "XiaoyaUI", "XiaoyaDesignSystem.swift");
 if (existsSync(dsPath)) {
@@ -259,6 +363,52 @@ for (const rel of [
   }
 }
 
+// E12: No broken docs/*.md references in agent/kit docs or XiaoyaUI source
+const DOC_REF_RE = /docs\/[^\s`'")\]）]+?\.md/g;
+const docRefTargets = [
+  "AGENTS.md",
+  "Ops/app-dev-kit/README.md",
+  ...walkSwift(join(repoRoot, "Packages", "XiaoyaUI", "Sources")).map((f) => relative(repoRoot, f).replaceAll("\\", "/")),
+];
+for (const rel of docRefTargets) {
+  const full = join(repoRoot, rel);
+  if (!existsSync(full)) continue;
+  const lines = readFileSync(full, "utf8").split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    DOC_REF_RE.lastIndex = 0;
+    let m;
+    while ((m = DOC_REF_RE.exec(lines[i])) !== null) {
+      const refPath = m[0];
+      if (!existsSync(join(repoRoot, refPath))) {
+        addViolation("E12-no-broken-doc-refs", rel, i + 1, `Referenced doc does not exist: ${refPath}`);
+      }
+    }
+  }
+}
+
+// E13: Critical Ops safety guards must remain enforced in code
+const releaseSignPath = join(repoRoot, "Ops", "release-sign.mjs");
+if (existsSync(releaseSignPath)) {
+  const signSrc = readFileSync(releaseSignPath, "utf8");
+  if (!signSrc.includes("existsSync(outPath)") || !signSrc.includes('"wx"')) {
+    addViolation("E13-ops-safety-guards", "Ops/release-sign.mjs", 0, "keygen must refuse to overwrite an existing signing key (existsSync(outPath) + flag 'wx')");
+  }
+}
+const releaseFlowPath = join(repoRoot, "Ops", "release_flow.py");
+if (existsSync(releaseFlowPath)) {
+  const flowSrc = readFileSync(releaseFlowPath, "utf8");
+  if (!flowSrc.includes("requireStagingFirst")) {
+    addViolation("E13-ops-safety-guards", "Ops/release_flow.py", 0, "release_flow.py must keep requireStagingFirst gate before prod");
+  }
+  const migIdx = flowSrc.indexOf("database.migrate(db_path)");
+  const intIdx = flowSrc.indexOf("PRAGMA integrity_check");
+  const fkIdx = flowSrc.indexOf("PRAGMA foreign_key_check");
+  const symIdx = flowSrc.indexOf('ln -sfn "releases/${COMMIT}" "${PLATFORM_ROOT}/current"');
+  if (!(migIdx > 0 && intIdx > migIdx && fkIdx > migIdx && symIdx > Math.max(intIdx, fkIdx))) {
+    addViolation("E13-ops-safety-guards", "Ops/release_flow.py", 0, "release_flow.py must rehearse migrate + integrity_check + foreign_key_check before switching current symlink");
+  }
+}
+
 if (violations.length > 0) {
   console.error(`Xiaoya repo lint FAILED (${violations.length} violation${violations.length === 1 ? "" : "s"}):`);
   for (const v of violations) console.error(`  - ${v}`);
@@ -266,3 +416,4 @@ if (violations.length > 0) {
 }
 
 console.log(`Xiaoya repo lint OK (${swiftFiles.length} Swift UI files, ${trackedFiles.length} tracked files checked).`);
+}

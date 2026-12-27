@@ -47,7 +47,6 @@ public extension View {
 }
 
 // MARK: - Xiaoya Unified Visual Design System (Apple Liquid Glass + Luminous Warm-Paper Craft v1.1)
-// Reference: docs/小芽视觉设计规范.md
 
 /// 统一视觉色彩令牌：通透液态玻璃 + 柔和暖米纸韵 + 单一动态主色 + 极克制语义状态色。
 public enum XiaoyaPalette {

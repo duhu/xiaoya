@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
-import { chmodSync, createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 function usage() {
   console.error(`Usage:
-  node Ops/release-sign.mjs keygen --out <private.pem>
+  node Ops/release-sign.mjs keygen --out <private.pem> [--force-overwrite]
   node Ops/release-sign.mjs pubkey --key <private.pem>
   node Ops/release-sign.mjs sign --zip <path> --version <ver> --build <num> [--min-macos 15.0] [--notes "..."] [--download-path "..."] [--key <private.pem>] [--out <manifest.json>]
   node Ops/release-sign.mjs verify --manifest <manifest.json> --pubkey <base64>`);
@@ -20,6 +20,10 @@ function parseFlags(argv) {
     const arg = argv[i];
     if (!arg.startsWith("--")) usage();
     const key = arg.slice(2);
+    if (key === "force-overwrite") {
+      flags[key] = "1";
+      continue;
+    }
     const val = argv[i + 1];
     if (val === undefined) usage();
     flags[key] = val;
@@ -70,9 +74,19 @@ async function main() {
   if (cmd === "keygen") {
     const outPath = flags.out ? resolve(flags.out) : null;
     if (!outPath) usage();
+    const forceOverwrite = Boolean(flags["force-overwrite"]);
+    if (existsSync(outPath) && !forceOverwrite) {
+      console.error(
+        `Refusing to overwrite existing signing key: ${outPath} (pass --force-overwrite only if intentionally rotating)`
+      );
+      process.exit(1);
+    }
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     mkdirSync(dirname(outPath), { recursive: true });
-    writeFileSync(outPath, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
+    writeFileSync(outPath, privateKey.export({ type: "pkcs8", format: "pem" }), {
+      mode: 0o600,
+      flag: forceOverwrite ? "w" : "wx",
+    });
     chmodSync(outPath, 0o600);
     const pubBase64 = rawPublicKeyBase64(publicKey);
     console.log(`Private key saved: ${outPath}`);

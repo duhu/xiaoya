@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFocusOutboxSync } from "../apps/focus-timer/focus-sync.js";
 import { createHoldToTalkController } from "../apps/focus-timer/mic-controller.js";
+import { lintXiaoyaUISource } from "../../Ops/lint-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..", "..");
@@ -355,9 +356,15 @@ test("package-release.sh builds drag-and-drop DMG and release-sign.mjs signs & v
 
     const keygen = spawnSync(process.execPath, [signScript, "keygen", "--out", keyPath], { encoding: "utf8" });
     assert.equal(keygen.status, 0, keygen.stderr);
+    const originalPem = readFileSync(keyPath, "utf8");
     const pubMatch = keygen.stdout.match(/XIAOYA_UPDATE_PUBLIC_KEY=([A-Za-z0-9+/=]+)/);
     assert.ok(pubMatch, "keygen must output base64 public key");
     const pubKey = pubMatch[1];
+
+    // Overwriting an existing signing key must be refused unless --force-overwrite is passed
+    const overwriteAttempt = spawnSync(process.execPath, [signScript, "keygen", "--out", keyPath], { encoding: "utf8" });
+    assert.notEqual(overwriteAttempt.status, 0, "keygen must refuse to overwrite an existing signing key");
+    assert.equal(readFileSync(keyPath, "utf8"), originalPem, "existing signing key bytes must remain intact");
 
     const signed = spawnSync(
       process.execPath,
@@ -386,4 +393,66 @@ test("package-release.sh builds drag-and-drop DMG and release-sign.mjs signs & v
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
+
+test("release_flow.py rehearses SQLite migration integrity and FK checks before switching current symlink", () => {
+  const src = readFileSync(join(REPO_ROOT, "Ops", "release_flow.py"), "utf8");
+  const migratePos = src.indexOf("database.migrate(db_path)");
+  const integrityPos = src.indexOf("PRAGMA integrity_check");
+  const fkPos = src.indexOf("PRAGMA foreign_key_check");
+  const symlinkPos = src.indexOf('ln -sfn "releases/${COMMIT}" "${PLATFORM_ROOT}/current"');
+  assert.ok(migratePos > 0, "release_flow.py must rehearse database.migrate(db_path)");
+  assert.ok(integrityPos > migratePos, "release_flow.py must run PRAGMA integrity_check after migrate");
+  assert.ok(fkPos > migratePos, "release_flow.py must run PRAGMA foreign_key_check after migrate");
+  assert.ok(symlinkPos > fkPos && symlinkPos > integrityPos, "migration rehearsal must finish before switching current symlink");
+});
+
+test("lintXiaoyaUISource enforces E14 (icon container <= 28pt) and E15 (card outside ScrollView)", () => {
+  const rel = "Packages/XiaoyaUI/Sources/XiaoyaUI/SampleCardView.swift";
+
+  // E14: rejects 30x30 and 44x44 icon containers wrapping Image(systemName:)
+  const e14Thirty = lintXiaoyaUISource(
+    rel,
+    `ZStack {\n  Circle().fill(.blue)\n  Image(systemName: "book")\n}\n.frame(width: 30, height: 30)`
+  );
+  assert.ok(e14Thirty.some((v) => v.includes("E14-xiaoyaui-icon-container-max-28")), "30x30 icon container must fail E14");
+
+  const e14Medallion = lintXiaoyaUISource(
+    rel,
+    `Image(systemName: "star.fill")\n  .frame(width: 44, height: 44)`
+  );
+  assert.ok(e14Medallion.some((v) => v.includes("E14-xiaoyaui-icon-container-max-28")), "44x44 medallion must fail E14");
+
+  // E14: allows 28x28 and explicit opt-out comment
+  const e14Allowed28 = lintXiaoyaUISource(
+    rel,
+    `ZStack {\n  Image(systemName: "book")\n}\n.frame(width: 28, height: 28)`
+  );
+  assert.equal(e14Allowed28.length, 0, "28x28 icon container must pass E14");
+
+  const e14OptOut = lintXiaoyaUISource(
+    rel,
+    `Image(systemName: "book")\n  .frame(width: 40, height: 40) // lint:allow-large-icon`
+  );
+  assert.equal(e14OptOut.length, 0, "explicit lint:allow-large-icon must pass E14");
+
+  // E15: rejects .xiaoyaPaperCard placed inside ScrollView
+  const e15Bad = lintXiaoyaUISource(
+    rel,
+    `ScrollView {\n  VStack {\n    Text("hi")\n  }\n  .xiaoyaPaperCard(cornerRadius: 18, padding: 12)\n}`
+  );
+  assert.ok(e15Bad.some((v) => v.includes("E15-xiaoyaui-card-outside-scrollview")), ".xiaoyaPaperCard inside ScrollView must fail E15");
+
+  // E15: allows .xiaoyaPaperCard wrapping ScrollView and explicit opt-out
+  const e15Good = lintXiaoyaUISource(
+    rel,
+    `ScrollView {\n  VStack {\n    Text("hi")\n  }\n}\n.xiaoyaPaperCard(cornerRadius: 18, padding: 0)`
+  );
+  assert.equal(e15Good.length, 0, ".xiaoyaPaperCard outside ScrollView must pass E15");
+
+  const e15OptOut = lintXiaoyaUISource(
+    rel,
+    `ScrollView {\n  VStack { Text("hi") }.xiaoyaPaperCard(cornerRadius: 18, padding: 12) // lint:allow-card-in-scroll\n}`
+  );
+  assert.equal(e15OptOut.length, 0, "explicit lint:allow-card-in-scroll must pass E15");
 });

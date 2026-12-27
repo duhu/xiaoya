@@ -776,6 +776,26 @@ else
   echo "    ✓ 后端版本目录已存在，直接复用 $TARGET_DIR"
 fi
 
+REHEARSAL_DB="$STAGE/rehearsal.sqlite3"
+cp "$BACKUP_FILE" "$REHEARSAL_DB"
+chmod 600 "$REHEARSAL_DB"
+PYTHONPATH="$TARGET_DIR" "$PYTHON_BIN" - "$REHEARSAL_DB" <<'PY'
+import sqlite3, sys
+from pathlib import Path
+from xiaoya_platform import database
+db_path = Path(sys.argv[1])
+database.migrate(db_path)
+with sqlite3.connect(db_path) as conn:
+    integrity = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
+    if integrity != ["ok"]:
+        raise SystemExit(f"SQLite 预演 integrity_check 失败：{integrity}")
+    fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if fk:
+        raise SystemExit(f"SQLite 预演 foreign_key_check 失败：{fk[:5]}")
+print("    ✓ SQLite 迁移预演通过（migrate + integrity_check + foreign_key_check）")
+PY
+rm -f "$REHEARSAL_DB" "${REHEARSAL_DB}-wal" "${REHEARSAL_DB}-shm"
+
 PREV_CURRENT="$(readlink "${PLATFORM_ROOT}/current" 2>/dev/null || true)"
 ln -sfn "releases/${COMMIT}" "${PLATFORM_ROOT}/current"
 

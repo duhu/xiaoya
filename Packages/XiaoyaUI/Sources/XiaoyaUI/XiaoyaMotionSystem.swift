@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Xiaoya Motion System (Unified Reusable Tokens & Interactive Button Styles)
 
-/// 小芽学习桌面统一动效令牌（参考 docs/小芽动效与交互规范.md）。
+/// 小芽学习桌面统一动效令牌。
 public enum XiaoyaMotion {
     /// 悬停态、背景/描边高亮、图标微动（克制干脆、无多余抖动）
     public static let micro: Animation = .spring(response: 0.20, dampingFraction: 0.82)
