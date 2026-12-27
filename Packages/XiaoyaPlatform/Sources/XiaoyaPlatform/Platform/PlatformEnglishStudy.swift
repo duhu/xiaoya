@@ -680,7 +680,7 @@ extension PlatformPairingClient {
         request.timeoutInterval = 45
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(Body(word: word, save: save))
-        let (data, response) = try await performRawRequest(request)
+        let (data, response) = try await performAIRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         if response.statusCode != 200 {
             let err = Self.decodeError(data)
@@ -720,7 +720,7 @@ extension PlatformPairingClient {
                 refresh: refresh
             )
         )
-        let (data, response) = try await performRawRequest(request)
+        let (data, response) = try await performAIRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         if response.statusCode != 200 {
             let err = Self.decodeError(data)
@@ -847,7 +847,7 @@ extension PlatformPairingClient {
         request.httpBody = try JSONEncoder().encode(
             Body(text: text, voiceProfile: voiceProfile, style: "clear", format: "wav", speed: speed)
         )
-        let (data, response) = try await performRawRequest(request)
+        let (data, response) = try await performAIRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         guard response.statusCode == 200, !data.isEmpty else {
             throw Self.decodeError(data)
@@ -887,7 +887,7 @@ extension PlatformPairingClient {
                 targetWords: targetWords
             )
         )
-        let (data, response) = try await performRawRequest(request)
+        let (data, response) = try await performAIRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         guard (200...299).contains(response.statusCode) else {
             let err = Self.decodeError(data)

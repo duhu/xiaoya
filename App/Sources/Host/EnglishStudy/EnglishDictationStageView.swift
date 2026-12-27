@@ -52,16 +52,28 @@ struct EnglishDictationStageView: View {
             .padding(4)
             .background(XiaoyaPalette.subtleSurface, in: Capsule())
 
-            Text("今日待默写 \(controller.counts.due) 词 · 自动播报 \(controller.settings.ttsRepeats) 遍 · 空格下一题 · → 不会 · R 键重播")
+            Text(controller.counts.due > 0 ? "今日待默写 \(controller.counts.due) 词 · 自动播报 \(controller.settings.ttsRepeats) 遍 · 空格下一题 · → 不会 · R 键重播" : "今日待默写已清空 · 也可从「全部词库」挑单元开默")
                 .font(XiaoyaType.rounded(XiaoyaType.caption))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
 
-            Button {
-                Task { await controller.startPrimaryTodayTask() }
-            } label: {
-                Label("开始纸上默写", systemImage: "pencil.and.outline")
+            let hasTodayTask = controller.counts.due > 0
+                || !(controller.snapshot?.todayPlans.isEmpty ?? true)
+                || !(controller.snapshot?.todayReviewPlans.isEmpty ?? true)
+            if hasTodayTask {
+                Button {
+                    Task { await controller.startPrimaryTodayTask() }
+                } label: {
+                    Label("开始纸上默写", systemImage: "pencil.and.outline")
+                }
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+            } else {
+                Button {
+                    controller.screen = .cards
+                } label: {
+                    Label("去词库选词开默", systemImage: "books.vertical")
+                }
+                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
             }
-            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
         }
         .frame(maxWidth: 680)
         .frame(maxWidth: .infinity)

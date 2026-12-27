@@ -477,6 +477,14 @@ struct PlatformPairingTests {
         }
     }
 
+    @Test("Dedicated AI and Chinese streaming sessions have resource ceilings above multi-page request timeouts")
+    func aiTimeoutCeilingsCoverLongRequests() {
+        #expect(PlatformPairingClient.aiRequestTimeoutForRequest >= 120)
+        #expect(PlatformPairingClient.aiRequestTimeoutForResource >= 150)
+        #expect(PlatformPairingClient.chineseAIStreamTimeoutForRequest >= 90)
+        #expect(PlatformPairingClient.chineseAIStreamTimeoutForResource >= 150)
+    }
+
     @Test("Desktop and exam helper allow Tailscale HTTP without disabling ATS globally")
     func appTransportSecurityForTailscale() throws {
         let root = URL(fileURLWithPath: #filePath + "/../../../../../").standardizedFileURL

@@ -670,7 +670,7 @@ extension PlatformPairingClient {
         req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 85
         req.httpBody = imageData
-        let (data, response) = try await performRawRequest(req)
+        let (data, response) = try await performAIRequest(req)
         guard (200...299).contains(response.statusCode) else {
             let err = Self.decodeError(data)
             if err.needsNewPairing { try? invalidateBinding(binding) }
@@ -706,7 +706,7 @@ extension PlatformPairingClient {
             imagesData: imagesData,
             targetWords: targetWords, exercises: exercises
         ))
-        let (data, response) = try await performRawRequest(req)
+        let (data, response) = try await performAIRequest(req)
         guard (200...299).contains(response.statusCode) else {
             let err = Self.decodeError(data)
             if err.needsNewPairing { try? invalidateBinding(binding) }
@@ -770,7 +770,7 @@ extension PlatformPairingClient {
         req.setValue(mimeType, forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 85
         req.httpBody = imageData
-        let (data, response) = try await performRawRequest(req)
+        let (data, response) = try await performAIRequest(req)
         guard (200...299).contains(response.statusCode) else {
             let err = Self.decodeError(data)
             if err.needsNewPairing { try? invalidateBinding(binding) }
@@ -1477,10 +1477,13 @@ extension PlatformPairingClient {
         }
     }
 
+    public static let chineseAIStreamTimeoutForRequest: TimeInterval = 90
+    public static let chineseAIStreamTimeoutForResource: TimeInterval = 180
+
     private static func makeChineseAIStreamSession(for url: URL?) -> URLSession {
         let config = XiaoyaPlatformHTTP.ephemeralConfiguration(for: url)
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 110
+        config.timeoutIntervalForRequest = chineseAIStreamTimeoutForRequest
+        config.timeoutIntervalForResource = chineseAIStreamTimeoutForResource
         config.httpShouldSetCookies = false
         config.urlCache = nil
         if let custom = ChineseAIStreamSessionHook.lock.withLock({ ChineseAIStreamSessionHook.protocolClasses }) {

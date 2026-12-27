@@ -409,6 +409,34 @@ if (existsSync(releaseFlowPath)) {
   }
 }
 
+// E16: PlatformPairingClient requests with timeoutInterval > 10s must use performAIRequest (not 10s performRawRequest)
+const pairingPlatformDir = join(repoRoot, "Packages", "XiaoyaPlatform", "Sources", "XiaoyaPlatform", "Platform");
+if (existsSync(pairingPlatformDir)) {
+  const aiFiles = readdirSync(pairingPlatformDir).filter((name) => name.endsWith(".swift"));
+  for (const name of aiFiles) {
+    const rel = `Packages/XiaoyaPlatform/Sources/XiaoyaPlatform/Platform/${name}`;
+    const srcLines = readFileSync(join(pairingPlatformDir, name), "utf8").split(/\r?\n/);
+    for (let i = 0; i < srcLines.length; i++) {
+      const m = srcLines[i].match(/\.timeoutInterval\s*=\s*(?:[^?]+\?\s*(\d+)\s*:\s*(\d+)|(\d+(?:\.\d+)?))/);
+      if (!m) continue;
+      const maxTimeout = Math.max(Number(m[1] || 0), Number(m[2] || 0), Number(m[3] || 0));
+      if (maxTimeout <= 10) continue;
+      for (let j = i + 1; j < Math.min(srcLines.length, i + 18); j++) {
+        if (/\bperformRawRequest\s*\(/.test(srcLines[j])) {
+          addViolation(
+            "E16-pairing-ai-timeout-session",
+            rel,
+            j + 1,
+            `Request sets timeoutInterval=${maxTimeout}s (> 10s resource ceiling) but calls performRawRequest(); use performAIRequest() instead`
+          );
+          break;
+        }
+        if (/\b(?:performAIRequest|performChineseAIStream)\s*\(/.test(srcLines[j])) break;
+      }
+    }
+  }
+}
+
 if (violations.length > 0) {
   console.error(`Xiaoya repo lint FAILED (${violations.length} violation${violations.length === 1 ? "" : "s"}):`);
   for (const v of violations) console.error(`  - ${v}`);

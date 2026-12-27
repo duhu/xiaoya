@@ -608,10 +608,17 @@ struct NativeEnglishStudyOverlay: View {
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
-                Button("开始纸上默写") {
-                    Task { await controller.startDictation(title: "今日待默写") }
+                if controller.counts.due > 0 {
+                    Button("开始纸上默写") {
+                        Task { await controller.startDictation(title: "今日待默写") }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                } else {
+                    Button("去词库选词开默") {
+                        controller.screen = .cards
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                 }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
             }
         }
         .padding(.vertical, 6)

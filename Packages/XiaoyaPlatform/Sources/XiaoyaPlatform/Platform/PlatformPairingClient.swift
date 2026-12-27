@@ -239,8 +239,12 @@ public actor PlatformPairingClient {
         let error: Details
     }
 
+    public static let aiRequestTimeoutForRequest: TimeInterval = 120
+    public static let aiRequestTimeoutForResource: TimeInterval = 180
+
     private let persistence: any PlatformPairingPersistence
     private let request: Request
+    private let aiRequest: Request
     private let downloadRequest: (@Sendable (URLRequest, (@Sendable (Int64, Int64) -> Void)?) async throws -> (URL, HTTPURLResponse))?
     private let uploadFileRequest: (@Sendable (URLRequest, URL) async throws -> (Data, HTTPURLResponse))?
     private let studyCacheDirectory: URL?
@@ -268,6 +272,19 @@ public actor PlatformPairingClient {
         let sessions = PlatformRequestSessions(configuration: config)
         request = { request in
             let (body, response) = try await sessions.session(for: request).data(for: request)
+            guard let response = response as? HTTPURLResponse else {
+                throw PlatformPairingError.invalidResponse
+            }
+            return (body, response)
+        }
+        let aiConfig = URLSessionConfiguration.ephemeral
+        aiConfig.timeoutIntervalForRequest = Self.aiRequestTimeoutForRequest
+        aiConfig.timeoutIntervalForResource = Self.aiRequestTimeoutForResource
+        aiConfig.httpShouldSetCookies = false
+        aiConfig.urlCache = nil
+        let aiSessions = PlatformRequestSessions(configuration: aiConfig)
+        aiRequest = { request in
+            let (body, response) = try await aiSessions.session(for: request).data(for: request)
             guard let response = response as? HTTPURLResponse else {
                 throw PlatformPairingError.invalidResponse
             }
@@ -307,6 +324,7 @@ public actor PlatformPairingClient {
         self.hanziStore = studyDatabase.map(GRDBHanziLookupStore.init)
         self.chineseStudyStore = studyDatabase.map(GRDBChineseStudyStore.init)
         self.request = request
+        self.aiRequest = request
         self.downloadRequest = nil
         self.uploadFileRequest = nil
     }
@@ -855,6 +873,10 @@ public actor PlatformPairingClient {
 
     func performRawRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         try await self.request(request)
+    }
+
+    func performAIRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await self.aiRequest(request)
     }
 
     func performDownloadRequest(
