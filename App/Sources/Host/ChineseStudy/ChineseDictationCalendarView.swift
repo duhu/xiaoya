@@ -684,18 +684,25 @@ struct ChineseDictationCalendarView: View {
                 }
 
                 if !actualLessons.isEmpty {
-                    HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 5) {
                         ForEach(actualLessons) { ls in
                             let label = XiaoyaTextSanitizer.clean(ls.resolvedLabel)
                             let titlePart = ls.title.isEmpty || label.contains(ls.title) ? "" : "《\(XiaoyaTextSanitizer.clean(ls.title))》"
-                            inspectorTag("\(label)\(titlePart)", tint: accent)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Circle().fill(accent).frame(width: 5.5, height: 5.5)
+                                Text("\(label)\(titlePart)")
+                                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }
 
                 ForEach(actualSessions) { sess in
                     let timeText = sess.time.isEmpty ? "" : "\(sess.time) · "
-                    let lessonText = sess.lessonLabels.isEmpty ? "" : "（\(sess.lessonLabels.map { XiaoyaTextSanitizer.clean($0) }.joined(separator: "、"))）"
+                    let shortLabels = Array(NSOrderedSet(array: sess.lessonLabels.compactMap { shortLessonBadge($0) }).compactMap { $0 as? String })
+                    let lessonText = shortLabels.isEmpty ? "" : "（\(shortLabels.joined(separator: "、"))）"
                     let accText: String = {
                         guard let acc = sess.accuracy else { return "" }
                         let pct = acc > 1.0 ? Int(acc.rounded()) : Int((acc * 100).rounded())
@@ -800,7 +807,7 @@ struct ChineseDictationCalendarView: View {
                     if !words.isEmpty {
                         ChineseEagerCardRows(items: words, minColumnWidth: 152, spacing: 10) { item in
                             let badge = [
-                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                shortLessonBadge(item.lessonLabel),
                                 commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
                             ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             wordTile(
@@ -815,7 +822,7 @@ struct ChineseDictationCalendarView: View {
                     if !exercises.isEmpty {
                         ChineseEagerCardRows(items: exercises, minColumnWidth: 260, spacing: 10) { item in
                             let badge = [
-                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                shortLessonBadge(item.lessonLabel),
                                 commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
                             ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             exerciseTile(
@@ -845,7 +852,7 @@ struct ChineseDictationCalendarView: View {
                     if !words.isEmpty {
                         ChineseEagerCardRows(items: words, minColumnWidth: 152, spacing: 10) { item in
                             let badge = [
-                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                shortLessonBadge(item.lessonLabel),
                                 item.nextReviewDay.map { shortMD($0) },
                             ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             wordTile(
@@ -860,7 +867,7 @@ struct ChineseDictationCalendarView: View {
                     if !exercises.isEmpty {
                         ChineseEagerCardRows(items: exercises, minColumnWidth: 260, spacing: 10) { item in
                             let badge = [
-                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                shortLessonBadge(item.lessonLabel),
                                 item.nextReviewDay.map { shortMD($0) },
                             ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             exerciseTile(
@@ -1528,6 +1535,25 @@ struct ChineseDictationCalendarView: View {
         let next = base.addingDays(delta)
         controller.calendarStartDay = next
         Task { await controller.loadDictationCalendar(startDay: next) }
+    }
+
+    private func shortLessonBadge(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var text = XiaoyaTextSanitizer.clean(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        for delimiter in ["《", "（", "("] {
+            if let idx = text.range(of: delimiter)?.lowerBound {
+                let prefix = String(text[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !prefix.isEmpty {
+                    text = prefix
+                    break
+                }
+            }
+        }
+        if text.hasPrefix("语文园地") {
+            text = String(text.dropFirst(2))
+        }
+        return text.count > 6 ? String(text.prefix(6)) : text
     }
 
     private func shortMD(_ iso: String) -> String {
