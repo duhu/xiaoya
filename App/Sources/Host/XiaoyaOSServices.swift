@@ -28,6 +28,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     private static let maxCacheBytes: Int64 = 30 * 1024 * 1024
     private static let maxCacheFiles: Int = 200
     private static let defaultVoiceCachePrefix = "dabing_default"
+    private static let voiceScopeFilename = "resolved_voices.json"
 
     private var activeSound: NSSound?
     private var activePlayer: AVAudioPlayer?
@@ -40,12 +41,17 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     private var onLevelCallback: ((Double) -> Void)?
     private var onFinishCallback: (() -> Void)?
     private var textToClip: [String: String] = [:]
-    private var resolvedVoiceByRole: [String: (revision: Int, voiceId: String, playbackSpeed: Float)] = [:]
+    private var voiceScopeRegistry: PlatformVoiceScopeRegistry
     private let cacheDirectory: URL
+    private let voiceScopeFileURL: URL
 
     private override init() {
-        self.cacheDirectory = XiaoyaAppEnvironment.userDataDirectory
+        let dir = XiaoyaAppEnvironment.userDataDirectory
             .appendingPathComponent("DabingVoiceCache", isDirectory: true)
+        let scopeURL = dir.appendingPathComponent(Self.voiceScopeFilename)
+        self.cacheDirectory = dir
+        self.voiceScopeFileURL = scopeURL
+        self.voiceScopeRegistry = PlatformVoiceScopeRegistry.load(from: scopeURL)
         super.init()
         speechSynthesizer.delegate = self
         loadIndex()
@@ -120,26 +126,31 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     }
 
     func cacheScope(forRole role: String, modelRevision: Int) -> String {
-        if let entry = resolvedVoiceByRole[role], entry.revision == modelRevision, !entry.voiceId.isEmpty {
-            return "\(role)-r\(modelRevision)-\(entry.voiceId)"
-        }
-        return "\(role)-r\(modelRevision)"
+        voiceScopeRegistry.cacheScope(forRole: role, modelRevision: modelRevision)
     }
 
     func resolvedPlaybackSpeed(forRole role: String, modelRevision: Int) -> Float {
-        if let entry = resolvedVoiceByRole[role], entry.revision == modelRevision {
-            return entry.playbackSpeed
-        }
-        return 1.0
+        voiceScopeRegistry.playbackSpeed(forRole: role, modelRevision: modelRevision)
     }
 
-    func recordResolvedVoiceId(_ voiceId: String?, playbackSpeed: Float = 1.0, forRole role: String, modelRevision: Int) -> String {
-        let clean = (voiceId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let clampedSpeed = min(1.3, max(0.7, playbackSpeed))
-        if !clean.isEmpty {
-            resolvedVoiceByRole[role] = (revision: modelRevision, voiceId: clean, playbackSpeed: clampedSpeed)
+    func recordResolvedVoiceId(
+        _ voiceId: String?,
+        playbackSpeed: Float = 1.0,
+        forRole role: String,
+        modelRevision: Int,
+        isFailover: Bool = false
+    ) -> String {
+        let outcome = voiceScopeRegistry.record(
+            voiceId: voiceId,
+            playbackSpeed: playbackSpeed,
+            forRole: role,
+            modelRevision: modelRevision,
+            isFailover: isFailover
+        )
+        if outcome.changed {
+            voiceScopeRegistry.save(to: voiceScopeFileURL)
         }
-        return cacheScope(forRole: role, modelRevision: modelRevision)
+        return outcome.scope
     }
 
     func cachedAudioData(text: String, voiceId: String?) -> Data? {
@@ -593,7 +604,8 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         }
 
         var entries: [Entry] = urls.compactMap { url in
-            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
+            guard url.lastPathComponent != Self.voiceScopeFilename,
+                  let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else {
                 return nil
             }
             return Entry(

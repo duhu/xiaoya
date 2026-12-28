@@ -930,6 +930,62 @@ extension ChineseStudyController {
         return key
     }
 
+    private func performCachedDictationFetch(
+        prompt: String,
+        pinyin: String?,
+        style: String,
+        modelRev: Int,
+        localKey: String,
+        retries: Int
+    ) async -> (data: Data, playbackSpeed: Float)? {
+        let inFlightKey = "r\(modelRev)|\(localKey)"
+        if let existing = inFlightDictationTTS[inFlightKey] {
+            if let result = await existing.value {
+                return result
+            }
+            guard retries > 1, !Task.isCancelled else { return nil }
+        }
+        let maxAttempts = max(1, retries)
+        let task = Task<(data: Data, playbackSpeed: Float)?, Never> { @MainActor [weak self] in
+            defer { self?.inFlightDictationTTS.removeValue(forKey: inFlightKey) }
+            for attempt in 1...maxAttempts {
+                do {
+                    let req = PlatformSpeechTTSRequest(
+                        text: prompt,
+                        voiceProfile: "dictation",
+                        style: style,
+                        format: "wav",
+                        pinyin: pinyin
+                    )
+                    let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
+                    let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
+                        tts.voiceId,
+                        playbackSpeed: tts.playbackSpeed,
+                        forRole: "dictation",
+                        modelRevision: modelRev,
+                        isFailover: tts.isFailover
+                    )
+                    XiaoyaVoicePlayer.shared.storeCachedAudio(
+                        tts.audioData,
+                        text: localKey,
+                        voiceId: resolvedScope,
+                        mimeType: tts.mimeType
+                    )
+                    return (tts.audioData, tts.playbackSpeed)
+                } catch {
+                    NSLog("[ChineseStudy] Dictation TTS attempt %d failed for '%@': %@", attempt, prompt, error.localizedDescription)
+                    let isTimeout = (error as? URLError)?.code == .timedOut
+                        || (error as NSError).code == NSURLErrorTimedOut
+                    guard !isTimeout, attempt < maxAttempts, !Task.isCancelled else { return nil }
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+            }
+            return nil
+        }
+        inFlightDictationTTS[inFlightKey] = task
+        return await task.value
+    }
+
     func resolveDictationAudio(
         for word: String,
         pinyin: String? = nil,
@@ -948,38 +1004,42 @@ extension ChineseStudyController {
             let speed = XiaoyaVoicePlayer.shared.resolvedPlaybackSpeed(forRole: "dictation", modelRevision: modelRev)
             return (cached, speed)
         }
-        for attempt in 1...2 {
-            do {
-                let req = PlatformSpeechTTSRequest(
-                    text: word,
-                    voiceProfile: "dictation",
-                    style: style,
-                    format: "wav",
-                    pinyin: pinyin
-                )
-                let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
-                guard !Task.isCancelled, speechGeneration == gen else { return nil }
-                let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
-                    tts.voiceId,
-                    playbackSpeed: tts.playbackSpeed,
-                    forRole: "dictation",
-                    modelRevision: modelRev
-                )
-                XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: localKey, voiceId: resolvedScope, mimeType: tts.mimeType)
-                return (tts.audioData, tts.playbackSpeed)
-            } catch {
-                NSLog("[ChineseStudy] Dictation TTS attempt %d failed for '%@': %@", attempt, word, error.localizedDescription)
-                let isTimeout = (error as? URLError)?.code == .timedOut
-                    || (error as NSError).code == NSURLErrorTimedOut
-                guard !isTimeout, attempt < 2, !Task.isCancelled, speechGeneration == gen else { return nil }
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, speechGeneration == gen else { return nil }
-            }
-        }
-        return nil
+        let fetched = await performCachedDictationFetch(
+            prompt: word,
+            pinyin: pinyin,
+            style: style,
+            modelRev: modelRev,
+            localKey: localKey,
+            retries: 2
+        )
+        guard !Task.isCancelled, speechGeneration == gen else { return nil }
+        return fetched
     }
 
-    /// Quietly warms the local LRU disk cache for upcoming dictation words so switching words has zero wait.
+    private func prefetchSingleDictationEntry(
+        prompt: String,
+        pinyin: String?,
+        localKey: String,
+        modelRev: Int
+    ) async -> Bool {
+        guard !Task.isCancelled,
+              screen == .dictation,
+              dictationPhase == .ready || dictationPhase == .speak else {
+            return false
+        }
+        let fetched = await performCachedDictationFetch(
+            prompt: prompt,
+            pinyin: pinyin,
+            style: "dictation_natural",
+            modelRev: modelRev,
+            localKey: localKey,
+            retries: 1
+        )
+        return fetched != nil
+    }
+
+    /// Quietly warms the local LRU disk cache for upcoming dictation words with bounded 2-way concurrency
+    /// so switching words has zero wait and one slow upstream request never blocks the rest of the queue.
     func startDictationPrefetch(items: [ChineseStudyDictationItem], includeFirst: Bool = false) {
         dictationPrefetchTask?.cancel()
         let queueKey = items.map(\.text).joined(separator: "\u{1F}")
@@ -989,6 +1049,11 @@ extension ChineseStudyController {
             dictationPrefetchTask = nil
             dictationPrefetchKey = ""
             return
+        }
+        struct PrefetchEntry: Sendable {
+            let prompt: String
+            let pinyin: String?
+            let localKey: String
         }
         dictationPrefetchTask = Task { @MainActor [weak self] in
             defer {
@@ -1008,47 +1073,67 @@ extension ChineseStudyController {
             guard !Task.isCancelled, self.screen == .dictation,
                   self.dictationPhase == .ready || self.dictationPhase == .speak,
                   XiaoyaOSKernel.shared.hasPlatformTTSConfigured else { return }
+
             var seen = Set<String>()
-            var consecutiveFailures = 0
+            var pending: [PrefetchEntry] = []
             for item in targetItems {
-                guard !Task.isCancelled, self.screen == .dictation,
-                      self.dictationPhase == .ready || self.dictationPhase == .speak else { break }
                 let prompt = self.spokenDictationPrompt(for: item).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !prompt.isEmpty else { continue }
                 let py = item.pinyin.trimmingCharacters(in: .whitespacesAndNewlines)
                 let optionalPy = py.isEmpty ? nil : py
                 let localKey = self.dictationLocalCacheKey(text: prompt, style: "dictation_natural", pinyin: optionalPy)
                 guard seen.insert(localKey).inserted else { continue }
-                let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
-                let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: "dictation", modelRevision: modelRev)
-                if XiaoyaVoicePlayer.shared.cachedAudioData(text: localKey, voiceId: cacheScope) != nil {
-                    continue
-                }
-                do {
-                    let req = PlatformSpeechTTSRequest(
-                        text: prompt,
-                        voiceProfile: "dictation",
-                        style: "dictation_natural",
-                        format: "wav",
-                        pinyin: optionalPy
-                    )
-                    let tts = try await XiaoyaOSKernel.shared.synthesizeSpeech(req)
-                    guard !Task.isCancelled, self.screen == .dictation,
-                          self.dictationPhase == .ready || self.dictationPhase == .speak else { break }
-                    let resolvedScope = XiaoyaVoicePlayer.shared.recordResolvedVoiceId(
-                        tts.voiceId,
-                        playbackSpeed: tts.playbackSpeed,
-                        forRole: "dictation",
-                        modelRevision: modelRev
-                    )
-                    XiaoyaVoicePlayer.shared.storeCachedAudio(tts.audioData, text: localKey, voiceId: resolvedScope, mimeType: tts.mimeType)
-                    consecutiveFailures = 0
-                } catch {
-                    consecutiveFailures += 1
-                    NSLog("[ChineseStudy] Dictation prefetch failed (%d/3) for '%@': %@", consecutiveFailures, item.text, error.localizedDescription)
-                    // Skip a single transient failure instead of aborting warming for the whole session.
-                    if consecutiveFailures >= 3 {
+                pending.append(PrefetchEntry(prompt: prompt, pinyin: optionalPy, localKey: localKey))
+            }
+            guard !pending.isEmpty else { return }
+
+            let maxConcurrent = 2
+            var nextIdx = 0
+            var activeCount = 0
+            var consecutiveFailures = 0
+
+            await withTaskGroup(of: Bool.self) { group in
+                while true {
+                    while activeCount < maxConcurrent && nextIdx < pending.count && !Task.isCancelled
+                        && self.screen == .dictation
+                        && (self.dictationPhase == .ready || self.dictationPhase == .speak) {
+                        let entry = pending[nextIdx]
+                        nextIdx += 1
+                        let modelRev = XiaoyaOSKernel.shared.modelRegistryRevision
+                        let cacheScope = XiaoyaVoicePlayer.shared.cacheScope(forRole: "dictation", modelRevision: modelRev)
+                        if XiaoyaVoicePlayer.shared.cachedAudioData(text: entry.localKey, voiceId: cacheScope) != nil {
+                            continue
+                        }
+                        activeCount += 1
+                        let prompt = entry.prompt
+                        let pinyin = entry.pinyin
+                        let localKey = entry.localKey
+                        group.addTask { [weak self] in
+                            guard let self else { return false }
+                            return await self.prefetchSingleDictationEntry(
+                                prompt: prompt,
+                                pinyin: pinyin,
+                                localKey: localKey,
+                                modelRev: modelRev
+                            )
+                        }
+                    }
+                    guard activeCount > 0 else { break }
+                    guard let succeeded = await group.next() else { break }
+                    activeCount -= 1
+                    if Task.isCancelled || self.screen != .dictation
+                        || (self.dictationPhase != .ready && self.dictationPhase != .speak) {
+                        group.cancelAll()
                         break
+                    }
+                    if succeeded {
+                        consecutiveFailures = 0
+                    } else {
+                        consecutiveFailures += 1
+                        if consecutiveFailures >= 3 {
+                            group.cancelAll()
+                            break
+                        }
                     }
                 }
             }

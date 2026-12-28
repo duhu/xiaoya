@@ -1106,7 +1106,8 @@ final class DabingVoiceController: ObservableObject {
                 result.voiceId,
                 playbackSpeed: result.playbackSpeed,
                 forRole: "dabing",
-                modelRevision: modelRev
+                modelRevision: modelRev,
+                isFailover: result.isFailover
             )
             if cacheable {
                 voicePlayer.storeCachedAudio(

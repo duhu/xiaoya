@@ -203,11 +203,106 @@ public struct PlatformSpeechTTSResult: Equatable, Sendable {
     public let mimeType: String
     public let voiceId: String?
     public let playbackSpeed: Float
+    public let isFailover: Bool
 
-    public init(audioData: Data, mimeType: String, voiceId: String?, playbackSpeed: Float = 1.0) {
+    public init(
+        audioData: Data,
+        mimeType: String,
+        voiceId: String?,
+        playbackSpeed: Float = 1.0,
+        isFailover: Bool = false
+    ) {
         self.audioData = audioData
         self.mimeType = mimeType
         self.voiceId = voiceId
         self.playbackSpeed = playbackSpeed
+        self.isFailover = isFailover
+    }
+}
+
+public struct PlatformResolvedVoiceRecord: Codable, Equatable, Sendable {
+    public let revision: Int
+    public let voiceId: String
+    public let playbackSpeed: Float
+
+    public init(revision: Int, voiceId: String, playbackSpeed: Float) {
+        self.revision = revision
+        self.voiceId = voiceId
+        self.playbackSpeed = playbackSpeed
+    }
+}
+
+/// Persisted role -> resolved voiceId/speed map so cold app restarts immediately hit local TTS disk cache
+/// and transient failover responses never overwrite the primary role's cache scope.
+public struct PlatformVoiceScopeRegistry: Codable, Equatable, Sendable {
+    public var byRole: [String: PlatformResolvedVoiceRecord]
+
+    public init(byRole: [String: PlatformResolvedVoiceRecord] = [:]) {
+        self.byRole = byRole
+    }
+
+    public static func load(from url: URL) -> PlatformVoiceScopeRegistry {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(PlatformVoiceScopeRegistry.self, from: data) else {
+            return PlatformVoiceScopeRegistry()
+        }
+        return decoded
+    }
+
+    public func save(to url: URL) {
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        if let data = try? JSONEncoder().encode(self) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    public func cacheScope(forRole role: String, modelRevision: Int) -> String {
+        if let entry = byRole[role], entry.revision == modelRevision, !entry.voiceId.isEmpty {
+            return "\(role)-r\(modelRevision)-\(entry.voiceId)"
+        }
+        return "\(role)-r\(modelRevision)"
+    }
+
+    public func playbackSpeed(forRole role: String, modelRevision: Int) -> Float {
+        if let entry = byRole[role], entry.revision == modelRevision {
+            return entry.playbackSpeed
+        }
+        return 1.0
+    }
+
+    @discardableResult
+    public mutating func record(
+        voiceId: String?,
+        playbackSpeed: Float = 1.0,
+        forRole role: String,
+        modelRevision: Int,
+        isFailover: Bool = false
+    ) -> (scope: String, changed: Bool) {
+        let clean = (voiceId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let clampedSpeed = min(1.3, max(0.7, playbackSpeed))
+        if isFailover {
+            let failoverScope = clean.isEmpty
+                ? cacheScope(forRole: role, modelRevision: modelRevision)
+                : "\(role)-r\(modelRevision)-\(clean)"
+            return (failoverScope, false)
+        }
+        var changed = false
+        if !clean.isEmpty {
+            let next = PlatformResolvedVoiceRecord(
+                revision: modelRevision,
+                voiceId: clean,
+                playbackSpeed: clampedSpeed
+            )
+            if byRole[role] != next {
+                byRole[role] = next
+                changed = true
+            }
+        }
+        return (cacheScope(forRole: role, modelRevision: modelRevision), changed)
     }
 }

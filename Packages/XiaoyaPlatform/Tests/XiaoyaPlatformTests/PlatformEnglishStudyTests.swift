@@ -246,6 +246,7 @@ struct PlatformEnglishStudyTests {
                     "Content-Type": "audio/wav",
                     "X-Xiaoya-TTS-Speed": "0.85",
                     "X-Xiaoya-Voice-Id": "english_us:qwen3-tts-flash:Cherry:abcd1234",
+                    "X-Xiaoya-TTS-Failover": "1",
                 ]
             ))
             return (fakeWav, response)
@@ -273,6 +274,7 @@ struct PlatformEnglishStudyTests {
         #expect(tts.audioData == fakeWav)
         #expect(tts.playbackSpeed == 0.85)
         #expect(tts.voiceId == "english_us:qwen3-tts-flash:Cherry:abcd1234")
+        #expect(tts.isFailover == true)
     }
 
     @Test("Decodes wordbook entries with overlaid personal learning status")

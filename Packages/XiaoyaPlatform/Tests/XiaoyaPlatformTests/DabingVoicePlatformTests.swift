@@ -69,4 +69,63 @@ final class DabingVoicePlatformTests: XCTestCase {
         XCTAssertTrue(decision.speak)
         XCTAssertFalse(decision.cacheable)
     }
+
+    func testVoiceScopeRegistryPersistsAcrossRestartAndGuardsAgainstFailoverPollution() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xiaoya-voice-scope-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let fileURL = tmpDir.appendingPathComponent("resolved_voices.json")
+
+        var registry = PlatformVoiceScopeRegistry.load(from: fileURL)
+        XCTAssertEqual(registry.cacheScope(forRole: "dictation", modelRevision: 25), "dictation-r25")
+        XCTAssertEqual(registry.playbackSpeed(forRole: "dictation", modelRevision: 25), 1.0)
+
+        let primary = registry.record(
+            voiceId: "dictation:qwen3-tts-flash:Cherry:abcd1234",
+            playbackSpeed: 0.9,
+            forRole: "dictation",
+            modelRevision: 25,
+            isFailover: false
+        )
+        XCTAssertTrue(primary.changed)
+        XCTAssertEqual(primary.scope, "dictation-r25-dictation:qwen3-tts-flash:Cherry:abcd1234")
+        registry.save(to: fileURL)
+
+        // Repeat primary update is idempotent (changed == false)
+        let repeatPrimary = registry.record(
+            voiceId: "dictation:qwen3-tts-flash:Cherry:abcd1234",
+            playbackSpeed: 0.9,
+            forRole: "dictation",
+            modelRevision: 25,
+            isFailover: false
+        )
+        XCTAssertFalse(repeatPrimary.changed)
+
+        // Transient failover returns isolated scope without overwriting primary role mapping
+        let failover = registry.record(
+            voiceId: "dictation:mimo-v2.5-tts:mimo_default:9999eeee",
+            playbackSpeed: 1.0,
+            forRole: "dictation",
+            modelRevision: 25,
+            isFailover: true
+        )
+        XCTAssertFalse(failover.changed)
+        XCTAssertEqual(failover.scope, "dictation-r25-dictation:mimo-v2.5-tts:mimo_default:9999eeee")
+        XCTAssertEqual(
+            registry.cacheScope(forRole: "dictation", modelRevision: 25),
+            "dictation-r25-dictation:qwen3-tts-flash:Cherry:abcd1234"
+        )
+        XCTAssertEqual(registry.playbackSpeed(forRole: "dictation", modelRevision: 25), 0.9, accuracy: 0.001)
+
+        // Simulated cold app restart reloads persisted scope so first word immediately hits disk cache
+        let reloaded = PlatformVoiceScopeRegistry.load(from: fileURL)
+        XCTAssertEqual(
+            reloaded.cacheScope(forRole: "dictation", modelRevision: 25),
+            "dictation-r25-dictation:qwen3-tts-flash:Cherry:abcd1234"
+        )
+        XCTAssertEqual(reloaded.playbackSpeed(forRole: "dictation", modelRevision: 25), 0.9, accuracy: 0.001)
+
+        // Model revision bump cleanly invalidates old scope
+        XCTAssertEqual(reloaded.cacheScope(forRole: "dictation", modelRevision: 26), "dictation-r26")
+    }
 }

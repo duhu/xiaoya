@@ -596,12 +596,20 @@ public struct EnglishTTSResponse: Sendable {
     public let mimeType: String
     public let playbackSpeed: Float
     public let voiceId: String?
+    public let isFailover: Bool
 
-    public init(audioData: Data, mimeType: String, playbackSpeed: Float, voiceId: String? = nil) {
+    public init(
+        audioData: Data,
+        mimeType: String,
+        playbackSpeed: Float,
+        voiceId: String? = nil,
+        isFailover: Bool = false
+    ) {
         self.audioData = audioData
         self.mimeType = mimeType
         self.playbackSpeed = playbackSpeed
         self.voiceId = voiceId
+        self.isFailover = isFailover
     }
 }
 
@@ -908,11 +916,13 @@ extension PlatformPairingClient {
         let mime = response.mimeType ?? response.value(forHTTPHeaderField: "Content-Type") ?? "audio/mpeg"
         let speedHeader = response.value(forHTTPHeaderField: "X-Xiaoya-TTS-Speed").flatMap(Float.init) ?? Float(speed)
         let voiceId = response.value(forHTTPHeaderField: "X-Xiaoya-Voice-Id")
+        let isFailover = response.value(forHTTPHeaderField: "X-Xiaoya-TTS-Failover") == "1"
         return EnglishTTSResponse(
             audioData: data,
             mimeType: mime,
             playbackSpeed: min(1.3, max(0.7, speedHeader)),
-            voiceId: voiceId
+            voiceId: voiceId,
+            isFailover: isFailover
         )
     }
 

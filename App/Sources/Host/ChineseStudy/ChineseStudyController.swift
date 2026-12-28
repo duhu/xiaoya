@@ -480,6 +480,7 @@ final class ChineseStudyController: ObservableObject {
     var speakTask: Task<Void, Never>?
     var dictationPrefetchTask: Task<Void, Never>?
     var dictationPrefetchKey: String = ""
+    var inFlightDictationTTS: [String: Task<(data: Data, playbackSpeed: Float)?, Never>] = [:]
     var recitationSpeakTask: Task<Void, Never>?
     var recitationPeekTask: Task<Void, Never>?
     var activeAITask: Task<Void, Never>?

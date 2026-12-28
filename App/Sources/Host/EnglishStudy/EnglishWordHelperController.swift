@@ -607,7 +607,8 @@ final class EnglishWordHelperController: ObservableObject, XiaoyaWindowLifecycle
             tts.voiceId,
             playbackSpeed: tts.playbackSpeed,
             forRole: role,
-            modelRevision: modelRev
+            modelRevision: modelRev,
+            isFailover: tts.isFailover
         )
         XiaoyaVoicePlayer.shared.storeCachedAudio(
             tts.audioData,
