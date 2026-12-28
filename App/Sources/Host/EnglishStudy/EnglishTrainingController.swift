@@ -48,7 +48,9 @@ final class EnglishTrainingController: ObservableObject {
     // Shared configuration
     @Published var activeKind: EnglishTrainingKind = .selfCheck
     @Published var source: EnglishTrainingSource = .smartDue
-    @Published var roundSize: Int = 10 // 10, 20, or 0 (all, capped at 40)
+    @Published var roundSize: Int = 10 // 10, 20, or 0 (all words in scope)
+    @Published var availableTargetCount: Int = 0
+    @Published var excludedThreeSkillsCount: Int = 0
     @Published var soundEffectsEnabled: Bool = true {
         didSet { UserDefaults.standard.set(soundEffectsEnabled, forKey: "xiaoya.english.training.sfx") }
     }
@@ -135,6 +137,8 @@ final class EnglishTrainingController: ObservableObject {
     private var submittedItems: [EnglishSessionSubmitItem] = []
     private var backendSessionId: String? = nil
     private var backendReviewPlanId: String? = nil
+    private var backendPlanContext: String? = nil
+    private var backendSessionDay: String? = nil
     private var roundStartedAt: Date = Date()
     private var lastKeyActionAt: Date = .distantPast
     private var autoAdvanceTask: Task<Void, Never>? = nil
@@ -145,7 +149,8 @@ final class EnglishTrainingController: ObservableObject {
     private var audioLockToken: UUID? = nil
     private var voiceSessionId: UUID? = nil
     private var speechStopRequestedBeforeStart: Bool = false
-    private var cachedBookEntries: [String: [EnglishTrainingWordCard]] = [:]
+    private var cachedBookEntries: [String: (fetchedAt: Date, cards: [EnglishTrainingWordCard])] = [:]
+    private static let bookCacheTTL: TimeInterval = 10
     private var localMistakeCounts: [String: Int] = [:]
 
     private static let timingHistoryKey = "xiaoya.english.trainingTimings.v1"
@@ -182,7 +187,7 @@ final class EnglishTrainingController: ObservableObject {
             completedOffset = selfCheckRevealed ? 0 : 0
         case .speedListen:
             completedOffset = 1
-        case .enToZh, .zhToEn, .listenToZh:
+        case .enToZh, .zhToEn, .listenToZh, .listenToEn:
             completedOffset = selectedChoiceOptionId == nil ? 0 : 1
         case .spellFull:
             completedOffset = spellEvaluation == nil ? 0 : 1
@@ -216,6 +221,10 @@ final class EnglishTrainingController: ObservableObject {
 
     // MARK: - Lifecycle & Launch
 
+    func invalidateBookCache() {
+        cachedBookEntries.removeAll()
+    }
+
     func stopAllActivity() {
         autoAdvanceTask?.cancel()
         autoAdvanceTask = nil
@@ -234,7 +243,9 @@ final class EnglishTrainingController: ObservableObject {
         kind: EnglishTrainingKind,
         explicitCards: [EnglishTrainingWordCard]? = nil,
         reviewPlanId: String? = nil,
-        title: String? = nil
+        title: String? = nil,
+        planContext: String? = nil,
+        sessionDay: String? = nil
     ) async {
         stopAllActivity()
         lastReward = nil
@@ -245,22 +256,41 @@ final class EnglishTrainingController: ObservableObject {
         activeKind = kind
         customSessionTitle = title
         backendReviewPlanId = reviewPlanId
+        backendPlanContext = planContext
+        backendSessionDay = sessionDay
 
         if let explicitCards, !explicitCards.isEmpty {
+            let eligible = EnglishTrainingEngine.filterCards(explicitCards, for: kind)
+            availableTargetCount = eligible.count
+            excludedThreeSkillsCount = max(0, explicitCards.count - eligible.count)
+            if eligible.isEmpty {
+                phase = .empty("当前范围均为三会词，\(kind.title)仅针对四会词；可切换英文选义、中文选词或听音选义练习。")
+                return
+            }
             let pool = mergePool(primary: explicitCards)
-            startRound(with: explicitCards, pool: pool, recordBackend: true)
+            startRound(with: eligible, pool: pool, recordBackend: true)
             return
         }
 
         phase = .loading
         let resolved = await loadCardsForCurrentSource()
         if resolved.targets.isEmpty {
+            availableTargetCount = 0
+            excludedThreeSkillsCount = 0
             phase = .empty("当前范围还没有单词，可切换上方词书，或在「今日默写」随手查几个词。")
             return
         }
 
-        let limit = roundSize > 0 ? roundSize : 40
-        let picked = pickCardsForRound(from: resolved.targets, limit: limit)
+        let eligibleTargets = EnglishTrainingEngine.filterCards(resolved.targets, for: kind)
+        availableTargetCount = eligibleTargets.count
+        excludedThreeSkillsCount = max(0, resolved.targets.count - eligibleTargets.count)
+        if eligibleTargets.isEmpty {
+            phase = .empty("当前范围均为三会词，\(kind.title)仅针对四会词；可切换英文选义、中文选词或听音选义练习。")
+            return
+        }
+
+        let limit = roundSize > 0 ? roundSize : eligibleTargets.count
+        let picked = pickCardsForRound(from: eligibleTargets, limit: limit)
         startRound(with: picked, pool: resolved.pool, recordBackend: true)
     }
 
@@ -278,15 +308,27 @@ final class EnglishTrainingController: ObservableObject {
         phase = .loading
         let resolved = await loadCardsForCurrentSource()
         if resolved.targets.isEmpty {
+            availableTargetCount = 0
+            excludedThreeSkillsCount = 0
             phase = .empty("当前范围还没有单词，可切换上方词书，或在「词库」挑选教材。")
             return
         }
-        let wrongPool = study.words
-            .filter { $0.status == "wrong" || $0.status == "learning" }
-            .map(\.asTrainingCard)
+        let eligibleTargets = EnglishTrainingEngine.filterCards(resolved.targets, for: kind)
+        availableTargetCount = eligibleTargets.count
+        excludedThreeSkillsCount = max(0, resolved.targets.count - eligibleTargets.count)
+        if eligibleTargets.isEmpty {
+            phase = .empty("当前范围均为三会词，\(kind.title)仅针对四会词；请切换到读/听/选类挑战。")
+            return
+        }
+        let wrongPool = EnglishTrainingEngine.filterCards(
+            study.words
+                .filter { $0.status == "wrong" || $0.status == "learning" }
+                .map(\.asTrainingCard),
+            for: kind
+        )
         let bossCards = Array(wrongPool.shuffled().prefix(2))
         let bossIds = Set(bossCards.map(\.id))
-        let fillerPool = resolved.targets.filter { !bossIds.contains($0.id) }.shuffled()
+        let fillerPool = eligibleTargets.filter { !bossIds.contains($0.id) }.shuffled()
         let desiredRegular = max(0, 10 - bossCards.count)
         let chosenRegular = Array(fillerPool.prefix(desiredRegular))
         let roundCards = chosenRegular + bossCards
@@ -321,11 +363,20 @@ final class EnglishTrainingController: ObservableObject {
         phase = .loading
         let cards = await fetchWordbookCards(bookId: bookId, unitTag: unitTag)
         if cards.isEmpty {
+            availableTargetCount = 0
+            excludedThreeSkillsCount = 0
             phase = .empty("该单元暂无词条，请换一个单元试试。")
             return
         }
+        let eligible = EnglishTrainingEngine.filterCards(cards, for: kind)
+        availableTargetCount = eligible.count
+        excludedThreeSkillsCount = max(0, cards.count - eligible.count)
+        if eligible.isEmpty {
+            phase = .empty("该单元目前均为三会词，\(kind.title)仅针对四会词。")
+            return
+        }
         let cap = target.stage == 2 ? 8 : 10
-        let picked = Array(cards.shuffled().prefix(min(cap, cards.count)))
+        let picked = Array(eligible.shuffled().prefix(min(cap, eligible.count)))
         startRound(with: picked, pool: mergePool(primary: cards + study.words.map(\.asTrainingCard)), recordBackend: true)
     }
 
@@ -458,7 +509,7 @@ final class EnglishTrainingController: ObservableObject {
             if autoPlayAudio { study.speakWord(card.word) }
         case .zhToEn:
             break // Don't spoil English spelling via audio before choosing
-        case .listenToZh:
+        case .listenToZh, .listenToEn:
             study.speakWord(card.word)
         case .spellFull:
             if autoPlayAudio { study.speakWord(card.word) }
@@ -545,20 +596,38 @@ final class EnglishTrainingController: ObservableObject {
 
     private func fetchWordbookCards(bookId: String, unitTag: String) async -> [EnglishTrainingWordCard] {
         let cacheKey = "\(bookId)|\(unitTag)"
-        if let hit = cachedBookEntries[cacheKey], !hit.isEmpty {
-            return hit
+        if let hit = cachedBookEntries[cacheKey],
+           !hit.cards.isEmpty,
+           Date().timeIntervalSince(hit.fetchedAt) < Self.bookCacheTTL {
+            return hit.cards
         }
         do {
-            let res = try await pairing.fetchEnglishWordbookEntries(
-                bookId: bookId,
-                unit: unitTag,
-                query: "",
-                limit: 180,
-                offset: 0
-            )
-            let cards = res.entries.map { $0.asWordItem.asTrainingCard }
-            cachedBookEntries[cacheKey] = cards
-            return cards
+            let pageSize = 200
+            let maxFetch = 2000
+            var offset = 0
+            var collected: [EnglishTrainingWordCard] = []
+            var seenNorms: Set<String> = []
+            while offset < maxFetch {
+                let res = try await pairing.fetchEnglishWordbookEntries(
+                    bookId: bookId,
+                    unit: unitTag,
+                    query: "",
+                    limit: pageSize,
+                    offset: offset
+                )
+                for entry in res.entries {
+                    let card = entry.asWordItem.asTrainingCard
+                    if seenNorms.insert(card.normalizedWord).inserted {
+                        collected.append(card)
+                    }
+                }
+                offset += res.entries.count
+                if res.entries.isEmpty || offset >= res.total {
+                    break
+                }
+            }
+            cachedBookEntries[cacheKey] = (fetchedAt: Date(), cards: collected)
+            return collected
         } catch {
             return study.catalogWords.map(\.asTrainingCard)
         }
@@ -1336,7 +1405,7 @@ final class EnglishTrainingController: ObservableObject {
             }
             return false
 
-        case .enToZh, .zhToEn, .listenToZh:
+        case .enToZh, .zhToEn, .listenToZh, .listenToEn:
             guard !event.isARepeat else { return true }
             if let num = Int(lower), (1...4).contains(num) {
                 selectChoiceByNumber(num)
@@ -1347,7 +1416,7 @@ final class EnglishTrainingController: ObservableObject {
                     advanceToNext()
                     return true
                 }
-                if activeKind == .listenToZh {
+                if activeKind == .listenToZh || activeKind == .listenToEn {
                     replayCurrentAudio()
                     return true
                 }
@@ -1358,7 +1427,7 @@ final class EnglishTrainingController: ObservableObject {
                 }
                 return true
             }
-            if lower == "s" && activeKind == .listenToZh {
+            if lower == "s" && (activeKind == .listenToZh || activeKind == .listenToEn) {
                 replayCurrentAudio(slow: true)
                 return true
             }
@@ -1497,19 +1566,25 @@ final class EnglishTrainingController: ObservableObject {
     private func spawnBackendSessionCreation(kind: EnglishTrainingKind, cards: [EnglishTrainingWordCard]) {
         backendCreateTask?.cancel()
         let reviewPlanId = backendReviewPlanId
+        let planContext = backendPlanContext
+        let sessionDay = backendSessionDay
         let wordIds = cards.map(\.id)
         let scopePayload: EnglishPlanScope?
-        switch source {
-        case let .wordbook(_, bookCode, _, unitTag):
-            scopePayload = EnglishPlanScope(
-                book: bookCode,
-                units: unitTag.isEmpty ? nil : [unitTag],
-                orderMode: "random",
-                limit: cards.count,
-                includeMastered: true
-            )
-        default:
+        if planContext != nil {
             scopePayload = nil
+        } else {
+            switch source {
+            case let .wordbook(_, bookCode, _, unitTag):
+                scopePayload = EnglishPlanScope(
+                    book: bookCode,
+                    units: unitTag.isEmpty ? nil : [unitTag],
+                    orderMode: "random",
+                    limit: cards.count,
+                    includeMastered: true
+                )
+            default:
+                scopePayload = nil
+            }
         }
 
         backendCreateTask = Task { @MainActor [weak self] in
@@ -1518,9 +1593,11 @@ final class EnglishTrainingController: ObservableObject {
                 let res = try await self.pairing.createEnglishSession(
                     kind: kind.rawValue,
                     reviewPlanId: reviewPlanId,
-                    promptMode: kind == .listenToZh ? "en" : "zh",
+                    promptMode: (kind == .listenToZh || kind == .listenToEn) ? "en" : "zh",
                     wordIds: scopePayload == nil ? wordIds : nil,
-                    scope: scopePayload
+                    scope: scopePayload,
+                    sessionDay: sessionDay,
+                    planContext: planContext
                 )
                 guard !Task.isCancelled else { return }
                 self.backendSessionId = res.session.id
@@ -1533,6 +1610,7 @@ final class EnglishTrainingController: ObservableObject {
     private func submitBackendSession(durationSec: Int) {
         guard let sid = backendSessionId, !submittedItems.isEmpty else { return }
         let itemsToSend = submittedItems
+        let shouldRefreshHomework = backendPlanContext != nil
         Task { @MainActor [weak self] in
             guard let self else { return }
             if let res = try? await self.pairing.submitEnglishSession(
@@ -1545,6 +1623,9 @@ final class EnglishTrainingController: ObservableObject {
                 await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
             }
             await self.study.refreshAll()
+            if shouldRefreshHomework {
+                await self.study.homework?.refresh()
+            }
         }
     }
 
@@ -1684,6 +1765,7 @@ extension EnglishWordItem {
             tagBook: tagBook,
             tagUnit: tagUnit,
             status: status,
+            masteryLevel: masteryLevel ?? "four_skills",
             wrongCount: wrongCount,
             structureHint: structureHint,
             phonicsNotes: phonics.map {

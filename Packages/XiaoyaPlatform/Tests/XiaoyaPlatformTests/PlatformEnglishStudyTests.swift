@@ -536,4 +536,116 @@ struct PlatformEnglishStudyTests {
         #expect(d28.isSkippedDay == true)
         #expect(cal.overview.missedSlots.first?.wordIds == ["engw_1", "engw_2"])
     }
+
+    @Test("Decodes synced wordbook custom counts and customOnly query parameter")
+    func decodesWordbookCustomCountsAndQuery() async throws {
+        let booksJson = """
+        {
+          "wordbooks": [
+            {
+              "id": "wb_pu5",
+              "code": "PU5",
+              "title": "Power Up 5",
+              "level": "PRIMARY",
+              "description": "",
+              "wordCount": 59,
+              "builtinWordCount": 25,
+              "customAddedCount": 34,
+              "isPublic": true,
+              "units": [
+                { "unitTag": "U1", "label": "In style", "count": 59, "builtinCount": 25, "customCount": 34 }
+              ]
+            }
+          ]
+        }
+        """
+        let decodedBooks = try JSONDecoder().decode(EnglishWordbooksResponse.self, from: Data(booksJson.utf8))
+        let pu5 = try #require(decodedBooks.wordbooks.first)
+        #expect(pu5.wordCount == 59)
+        #expect(pu5.builtinWordCount == 25)
+        #expect(pu5.customAddedCount == 34)
+        #expect(pu5.units?.first?.count == 59)
+        #expect(pu5.units?.first?.customCount == 34)
+
+        let entriesJson = """
+        {
+          "total": 34,
+          "customCount": 34,
+          "limit": 80,
+          "offset": 0,
+          "entries": []
+        }
+        """
+        let decodedEntries = try JSONDecoder().decode(EnglishWordbookEntriesResponse.self, from: Data(entriesJson.utf8))
+        #expect(decodedEntries.total == 34)
+        #expect(decodedEntries.customCount == 34)
+    }
+
+    @Test("Decodes Phase 2 studyActivities, first-learn response, and english_study homework actionKind")
+    func decodesStudyActivitiesAndEnglishHomeworkActionKind() throws {
+        let json = """
+        {
+          "studyDay": "2026-12-28",
+          "mode": "full_4step",
+          "wordCount": 12,
+          "fourSkillsCount": 8,
+          "threeSkillsCount": 4,
+          "wordIds": ["w1", "w2"],
+          "studyActivities": [
+            {
+              "stepKey": "listen_to_en",
+              "mode": "listen_to_en",
+              "sessionKind": "train_listen_to_en",
+              "title": "听音选词",
+              "subtitle": "新学 12 词 · 三会+四会",
+              "status": "pending",
+              "totalCount": 12,
+              "completedCount": 0,
+              "remainingCount": 12,
+              "newCount": 12,
+              "reviewCount": 0,
+              "wrongCount": 0,
+              "fourSkillsCount": 8,
+              "threeSkillsCount": 4,
+              "wordIds": ["w1", "w2"],
+              "remainingWordIds": ["w1", "w2"],
+              "previewWords": ["silk", "cotton"]
+            }
+          ],
+          "studySummary": {
+            "totalSteps": 4,
+            "completedSteps": 0,
+            "pendingSteps": 4,
+            "allCompleted": false
+          },
+          "reviewPreview": [
+            {
+              "day": "2026-12-29",
+              "weekday": 2,
+              "reviewCount": 12,
+              "wrongCount": 0,
+              "totalCount": 12,
+              "modes": [{ "mode": "en_to_zh", "label": "英译中", "count": 12 }]
+            }
+          ],
+          "homeworkTask": {
+            "id": "english-plan-2026-12-28",
+            "subject": "英语",
+            "title": "英语学习 · 新学12词（0/4项）",
+            "assignedDate": "2026-12-28",
+            "estimatedMinutes": 15,
+            "status": "pending",
+            "revision": 1,
+            "actionKind": "english_study"
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(EnglishFirstLearnResponse.self, from: Data(json.utf8))
+        #expect(decoded.wordCount == 12)
+        #expect(decoded.studyActivities.first?.sessionKind == "train_listen_to_en")
+        #expect(decoded.reviewPreview.first?.modes.first?.label == "英译中")
+        #expect(decoded.homeworkTask?.actionKind == .englishStudy)
+        #expect(PlatformHomeworkTask.inferredActionKind(for: "english-plan-2026-12-28") == .englishStudy)
+        #expect(EnglishSettings.defaultValue.masteryRule == "ebbinghaus_7")
+    }
 }

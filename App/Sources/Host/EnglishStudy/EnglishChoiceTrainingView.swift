@@ -2,7 +2,7 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaUI
 
-// MARK: - 3/4/5. 四选一专项 (英文选义 / 中文选词 / 听音选义)
+// MARK: - 3/4/5/6. 四选一专项 (英文选义 / 中文选词 / 听音选义 / 听音选词)
 
 struct EnglishChoiceTrainingView: View {
     @ObservedObject var study: EnglishStudyController
@@ -39,9 +39,18 @@ struct EnglishChoiceTrainingView: View {
                                     .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                                     .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                             } else {
-                                let answerText = training.activeKind == .zhToEn
-                                    ? question.card.word
-                                    : "\(question.card.primaryPos) \(question.card.zhSummary)"
+                                let answerText: String = {
+                                    switch training.activeKind {
+                                    case .zhToEn:
+                                        return question.card.word
+                                    case .listenToEn:
+                                        return question.card.zhSummary.isEmpty
+                                            ? question.card.word
+                                            : "\(question.card.word)（\(question.card.zhSummary)）"
+                                    default:
+                                        return "\(question.card.primaryPos) \(question.card.zhSummary)"
+                                    }
+                                }()
                                 Text("正确答案：\(answerText)")
                                     .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                                     .foregroundStyle(XiaoyaPalette.ink)
@@ -146,7 +155,8 @@ struct EnglishChoiceTrainingView: View {
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                 }
 
-            case .listenToZh:
+            case .listenToZh, .listenToEn:
+                let isPickEn = training.activeKind == .listenToEn
                 if answered {
                     Text(card.word)
                         .font(XiaoyaType.rounded(36, weight: .bold))
@@ -160,13 +170,20 @@ struct EnglishChoiceTrainingView: View {
                             onTapChunk: { _ in training.replayCurrentAudio() }
                         )
                     }
-                    if !card.phoneticUs.isEmpty {
-                        Text(card.phoneticUs)
-                            .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .regular))
-                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    HStack(spacing: 8) {
+                        if !card.phoneticUs.isEmpty {
+                            Text(card.phoneticUs)
+                                .font(XiaoyaType.mono(XiaoyaType.subhead, weight: .regular))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
+                        if isPickEn && !card.zhSummary.isEmpty {
+                            Text("\(card.primaryPos)\(card.primaryPos.isEmpty ? "" : " ")\(card.zhSummary)")
+                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
                     }
                 } else {
-                    Text("仔细听美式发音，选出对应中文")
+                    Text(isPickEn ? "仔细听美式发音，选出对应英文单词" : "仔细听美式发音，选出对应中文")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
@@ -208,7 +225,8 @@ struct EnglishChoiceTrainingView: View {
             ? XiaoyaPalette.strongHairline
             : (isRight ? accent : (selected ? XiaoyaPalette.statusCoral : XiaoyaPalette.hairline))
 
-        let displayText: String = training.activeKind == .zhToEn
+        let showsEnglishWord = training.activeKind == .zhToEn || training.activeKind == .listenToEn
+        let displayText: String = showsEnglishWord
             ? option.word
             : "\(option.pos)\(option.pos.isEmpty ? "" : " ")\(option.zh)"
 
@@ -230,7 +248,7 @@ struct EnglishChoiceTrainingView: View {
                     )
 
                 Text(displayText)
-                    .font(XiaoyaType.rounded(training.activeKind == .zhToEn ? 19 : XiaoyaType.body, weight: .semibold))
+                    .font(XiaoyaType.rounded(showsEnglishWord ? 19 : XiaoyaType.body, weight: .semibold))
                     .foregroundStyle(fg)
                     .multilineTextAlignment(.leading)
                     .lineLimit(2)

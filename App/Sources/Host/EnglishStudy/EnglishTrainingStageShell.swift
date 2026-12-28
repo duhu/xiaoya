@@ -133,8 +133,10 @@ struct EnglishTrainingStageShell: View {
                 Button {
                     Task { await training.changeRoundSize(count) }
                 } label: {
-                    Text(count == 0 ? "全部" : "\(count)词")
+                    let allLabel = training.availableTargetCount > 0 ? "全部(\(training.availableTargetCount))" : "全部"
+                    Text(count == 0 ? allLabel : "\(count)词")
                         .font(XiaoyaType.rounded(XiaoyaType.floor, weight: active ? .semibold : .medium))
+                        .monospacedDigit()
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
@@ -156,6 +158,16 @@ struct EnglishTrainingStageShell: View {
                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
+
+                if training.excludedThreeSkillsCount > 0 {
+                    Text("已排除 \(training.excludedThreeSkillsCount) 个三会词")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                }
 
                 if let combo = training.comboBannerText {
                     HStack(spacing: 4) {
@@ -243,7 +255,7 @@ struct EnglishTrainingStageShell: View {
                     EnglishSelfCheckStageView(study: study, training: training, accent: accent)
                 case .speedListen:
                     EnglishSpeedListenStageView(study: study, training: training, accent: accent)
-                case .enToZh, .zhToEn, .listenToZh:
+                case .enToZh, .zhToEn, .listenToZh, .listenToEn:
                     EnglishChoiceTrainingView(study: study, training: training, accent: accent)
                 case .spellFull:
                     EnglishFullSpellingView(study: study, training: training, accent: accent)

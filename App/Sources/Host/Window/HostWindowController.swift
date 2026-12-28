@@ -52,7 +52,7 @@ final class HostWindowController: NSWindowController {
         }
         return controller
     }()
-    lazy var englishStudyController = EnglishStudyController(pairing: platformPairingClient)
+    lazy var englishStudyController = EnglishStudyController(pairing: platformPairingClient, homework: homeworkController)
     lazy var learningResourcesController: LearningResourcesController = {
         let controller = LearningResourcesController(pairing: platformPairingClient, homework: homeworkController)
         controller.requestParentPinAuth = { [weak self] completion in

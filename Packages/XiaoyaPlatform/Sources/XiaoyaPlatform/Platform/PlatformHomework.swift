@@ -12,6 +12,7 @@ public enum PlatformHomeworkActionKind: String, Codable, Equatable, Sendable {
     case focus
     case chineseDictation = "chinese_dictation"
     case chineseReading = "chinese_reading"
+    case englishStudy = "english_study"
 }
 
 public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
@@ -125,6 +126,9 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
         if taskId.hasPrefix("reading-plan-") {
             return .chineseReading
         }
+        if taskId.hasPrefix("english-plan-") {
+            return .englishStudy
+        }
         return .focus
     }
 
@@ -136,6 +140,171 @@ public struct PlatformHomeworkTask: Codable, Identifiable, Equatable, Sendable {
         let calendar = Calendar(identifier: .gregorian)
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}
+
+public struct PlatformHomeworkRolloverKeepItem: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let subject: String
+    public let title: String
+    public let originalDate: String
+
+    public init(id: String, subject: String, title: String, originalDate: String) {
+        self.id = id
+        self.subject = subject
+        self.title = title
+        self.originalDate = originalDate
+    }
+}
+
+public struct PlatformHomeworkRolloverPreviewItem: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let subject: String
+    public let title: String
+    public let fromDate: String
+    public let toDate: String
+    public let kind: String
+
+    public init(id: String, subject: String, title: String, fromDate: String, toDate: String, kind: String) {
+        self.id = id
+        self.subject = subject
+        self.title = title
+        self.fromDate = fromDate
+        self.toDate = toDate
+        self.kind = kind
+    }
+}
+
+public struct PlatformHomeworkRolloverPrompt: Codable, Equatable, Sendable {
+    public let needed: Bool
+    public let firstPendingDay: String?
+    public let backlogDays: Int
+    public let backlogCapped: Bool
+    public let distinctDaysCount: Int
+    public let keepTodayCount: Int
+    public let shiftForwardCount: Int
+    public let shiftDeltaDays: Int
+    public let affectedSubjects: [String]
+    public let keepTodayItems: [PlatformHomeworkRolloverKeepItem]
+    public let previewItems: [PlatformHomeworkRolloverPreviewItem]
+
+    public init(
+        needed: Bool = false,
+        firstPendingDay: String? = nil,
+        backlogDays: Int = 0,
+        backlogCapped: Bool = false,
+        distinctDaysCount: Int = 0,
+        keepTodayCount: Int = 0,
+        shiftForwardCount: Int = 0,
+        shiftDeltaDays: Int = 0,
+        affectedSubjects: [String] = [],
+        keepTodayItems: [PlatformHomeworkRolloverKeepItem] = [],
+        previewItems: [PlatformHomeworkRolloverPreviewItem] = []
+    ) {
+        self.needed = needed
+        self.firstPendingDay = firstPendingDay
+        self.backlogDays = backlogDays
+        self.backlogCapped = backlogCapped
+        self.distinctDaysCount = distinctDaysCount
+        self.keepTodayCount = keepTodayCount
+        self.shiftForwardCount = shiftForwardCount
+        self.shiftDeltaDays = shiftDeltaDays
+        self.affectedSubjects = affectedSubjects
+        self.keepTodayItems = keepTodayItems
+        self.previewItems = previewItems
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case needed, firstPendingDay, backlogDays, backlogCapped, distinctDaysCount
+        case keepTodayCount, shiftForwardCount, shiftDeltaDays, affectedSubjects
+        case keepTodayItems, previewItems
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.needed = try container.decodeIfPresent(Bool.self, forKey: .needed) ?? false
+        self.firstPendingDay = try container.decodeIfPresent(String.self, forKey: .firstPendingDay)
+        self.backlogDays = try container.decodeIfPresent(Int.self, forKey: .backlogDays) ?? 0
+        self.backlogCapped = try container.decodeIfPresent(Bool.self, forKey: .backlogCapped) ?? false
+        self.distinctDaysCount = try container.decodeIfPresent(Int.self, forKey: .distinctDaysCount) ?? 0
+        self.keepTodayCount = try container.decodeIfPresent(Int.self, forKey: .keepTodayCount) ?? 0
+        self.shiftForwardCount = try container.decodeIfPresent(Int.self, forKey: .shiftForwardCount) ?? 0
+        self.shiftDeltaDays = try container.decodeIfPresent(Int.self, forKey: .shiftDeltaDays) ?? 0
+        self.affectedSubjects = try container.decodeIfPresent([String].self, forKey: .affectedSubjects) ?? []
+        self.keepTodayItems = try container.decodeIfPresent([PlatformHomeworkRolloverKeepItem].self, forKey: .keepTodayItems) ?? []
+        self.previewItems = try container.decodeIfPresent([PlatformHomeworkRolloverPreviewItem].self, forKey: .previewItems) ?? []
+    }
+}
+
+public struct PlatformHomeworkRolloverRecord: Codable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let rolloverDay: String
+    public let firstPendingDay: String
+    public let deltaDays: Int
+    public let keepTodayCount: Int
+    public let shiftForwardCount: Int
+    public let canUndo: Bool
+    public let createdAt: Int
+
+    public init(
+        id: String,
+        rolloverDay: String,
+        firstPendingDay: String,
+        deltaDays: Int,
+        keepTodayCount: Int,
+        shiftForwardCount: Int,
+        canUndo: Bool = true,
+        createdAt: Int = 0
+    ) {
+        self.id = id
+        self.rolloverDay = rolloverDay
+        self.firstPendingDay = firstPendingDay
+        self.deltaDays = deltaDays
+        self.keepTodayCount = keepTodayCount
+        self.shiftForwardCount = shiftForwardCount
+        self.canUndo = canUndo
+        self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, rolloverDay, firstPendingDay, deltaDays, keepTodayCount, shiftForwardCount, canUndo, createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.rolloverDay = try container.decodeIfPresent(String.self, forKey: .rolloverDay) ?? ""
+        self.firstPendingDay = try container.decodeIfPresent(String.self, forKey: .firstPendingDay) ?? ""
+        self.deltaDays = try container.decodeIfPresent(Int.self, forKey: .deltaDays) ?? 0
+        self.keepTodayCount = try container.decodeIfPresent(Int.self, forKey: .keepTodayCount) ?? 0
+        self.shiftForwardCount = try container.decodeIfPresent(Int.self, forKey: .shiftForwardCount) ?? 0
+        self.canUndo = try container.decodeIfPresent(Bool.self, forKey: .canUndo) ?? false
+        self.createdAt = try container.decodeIfPresent(Int.self, forKey: .createdAt) ?? 0
+    }
+}
+
+public struct PlatformHomeworkRolloverActionResponse: Codable, Equatable, Sendable {
+    public let applied: Bool
+    public let alreadyApplied: Bool
+    public let undone: Bool
+    public let rolloverId: String?
+    public let rollover: PlatformHomeworkRolloverRecord?
+    public let tasks: [PlatformHomeworkTask]
+    public let summary: PlatformHomeworkSummary?
+
+    private enum CodingKeys: String, CodingKey {
+        case applied, alreadyApplied, undone, rolloverId, rollover, tasks, summary
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.applied = try container.decodeIfPresent(Bool.self, forKey: .applied) ?? false
+        self.alreadyApplied = try container.decodeIfPresent(Bool.self, forKey: .alreadyApplied) ?? false
+        self.undone = try container.decodeIfPresent(Bool.self, forKey: .undone) ?? false
+        self.rolloverId = try container.decodeIfPresent(String.self, forKey: .rolloverId)
+        self.rollover = try container.decodeIfPresent(PlatformHomeworkRolloverRecord.self, forKey: .rollover)
+        self.tasks = try container.decodeIfPresent([PlatformHomeworkTask].self, forKey: .tasks) ?? []
+        self.summary = try container.decodeIfPresent(PlatformHomeworkSummary.self, forKey: .summary)
     }
 }
 
@@ -155,6 +324,8 @@ public struct PlatformHomeworkSummary: Codable, Equatable, Sendable {
     public let dailyBonusGranted: Bool
     public let earlyBonusGranted: Bool
     public let canDeferToday: Bool
+    public let rolloverPrompt: PlatformHomeworkRolloverPrompt?
+    public let lastRollover: PlatformHomeworkRolloverRecord?
 
     public init(
         pendingCount: Int = 0,
@@ -171,7 +342,9 @@ public struct PlatformHomeworkSummary: Codable, Equatable, Sendable {
         earlyBonusStars: Int = 0,
         dailyBonusGranted: Bool = false,
         earlyBonusGranted: Bool = false,
-        canDeferToday: Bool = false
+        canDeferToday: Bool = false,
+        rolloverPrompt: PlatformHomeworkRolloverPrompt? = nil,
+        lastRollover: PlatformHomeworkRolloverRecord? = nil
     ) {
         self.pendingCount = pendingCount
         self.completedCount = completedCount
@@ -188,6 +361,8 @@ public struct PlatformHomeworkSummary: Codable, Equatable, Sendable {
         self.dailyBonusGranted = dailyBonusGranted
         self.earlyBonusGranted = earlyBonusGranted
         self.canDeferToday = canDeferToday
+        self.rolloverPrompt = rolloverPrompt
+        self.lastRollover = lastRollover
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -196,6 +371,7 @@ public struct PlatformHomeworkSummary: Codable, Equatable, Sendable {
         case todayRequiredPendingMinutes, todayRequiredRestMinutes, todayRequiredTotalMinutes
         case deadlineTime, dailyBonusStars, earlyBonusStars
         case dailyBonusGranted, earlyBonusGranted, canDeferToday
+        case rolloverPrompt, lastRollover
     }
 
     public init(from decoder: Decoder) throws {
@@ -215,6 +391,8 @@ public struct PlatformHomeworkSummary: Codable, Equatable, Sendable {
         self.dailyBonusGranted = try container.decodeIfPresent(Bool.self, forKey: .dailyBonusGranted) ?? false
         self.earlyBonusGranted = try container.decodeIfPresent(Bool.self, forKey: .earlyBonusGranted) ?? false
         self.canDeferToday = try container.decodeIfPresent(Bool.self, forKey: .canDeferToday) ?? false
+        self.rolloverPrompt = try container.decodeIfPresent(PlatformHomeworkRolloverPrompt.self, forKey: .rolloverPrompt)
+        self.lastRollover = try container.decodeIfPresent(PlatformHomeworkRolloverRecord.self, forKey: .lastRollover)
     }
 }
 

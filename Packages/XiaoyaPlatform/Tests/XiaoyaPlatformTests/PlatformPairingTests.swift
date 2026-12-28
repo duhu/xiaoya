@@ -1165,4 +1165,109 @@ struct PlatformPairingTests {
             return false
         })
     }
+
+    @Test
+    func homeworkRolloverConfirmAndUndoRoundTrip() async throws {
+        let day = "2027-02-04"
+        let client = PlatformPairingClient(persistence: MemoryPairingStore()) { request in
+            let url = try #require(request.url)
+            if url.path == "/api/v1/device/login" {
+                let resp = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+                let body = #"{"deviceId":"dev_rlv","deviceName":"桌面","pairedAt":"2027-02-04T08:00:00Z","studyScope":"study_rlv"}"#
+                return (Data(body.utf8), resp)
+            }
+            #expect(url.path == "/api/v1/device/homework/rollover")
+            #expect(request.httpMethod == "POST")
+            let payload = try JSONDecoder().decode([String: JSONValue].self, from: try #require(request.httpBody))
+            let json: String
+            switch payload["action"] {
+            case .string("confirm"):
+                json = """
+                {
+                  "applied": true,
+                  "alreadyApplied": false,
+                  "rollover": {
+                    "id": "rlv_abc123",
+                    "rolloverDay": "\(day)",
+                    "firstPendingDay": "2027-02-01",
+                    "deltaDays": 3,
+                    "keepTodayCount": 2,
+                    "shiftForwardCount": 6,
+                    "canUndo": true,
+                    "createdAt": 1798440000
+                  },
+                  "tasks": [
+                    {"id":"t1","subject":"数学","title":"练习册P1","assignedDate":"\(day)","estimatedMinutes":15,"status":"pending","revision":2}
+                  ],
+                  "summary": {
+                    "pendingCount": 1,
+                    "rolloverPrompt": {"needed": false, "backlogDays": 0},
+                    "lastRollover": {
+                      "id": "rlv_abc123",
+                      "rolloverDay": "\(day)",
+                      "firstPendingDay": "2027-02-01",
+                      "deltaDays": 3,
+                      "keepTodayCount": 2,
+                      "shiftForwardCount": 6,
+                      "canUndo": true,
+                      "createdAt": 1798440000
+                    }
+                  }
+                }
+                """
+            case .string("undo"):
+                #expect(payload["rolloverId"] == .string("rlv_abc123"))
+                json = """
+                {
+                  "undone": true,
+                  "rolloverId": "rlv_abc123",
+                  "tasks": [
+                    {"id":"t1","subject":"数学","title":"练习册P1","assignedDate":"\(day)","deferredFromDate":"2027-02-01","deferCount":3,"estimatedMinutes":15,"status":"pending","revision":3}
+                  ],
+                  "summary": {
+                    "pendingCount": 4,
+                    "rolloverPrompt": {
+                      "needed": true,
+                      "firstPendingDay": "2027-02-01",
+                      "backlogDays": 3,
+                      "backlogCapped": false,
+                      "distinctDaysCount": 4,
+                      "keepTodayCount": 2,
+                      "shiftForwardCount": 6,
+                      "shiftDeltaDays": 3,
+                      "affectedSubjects": ["数学", "语文", "英语"],
+                      "keepTodayItems": [{"id":"t1","subject":"数学","title":"练习册P1","originalDate":"2027-02-01"}],
+                      "previewItems": [{"id":"t2","subject":"数学","title":"口算一页（补 02-02）","fromDate":"2027-02-02","toDate":"2027-02-05","kind":"daily_makeup"}]
+                    }
+                  }
+                }
+                """
+            default:
+                Issue.record("Unexpected rollover action: \(String(describing: payload["action"]))")
+                json = "{}"
+            }
+            let resp = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(json.utf8), resp)
+        }
+
+        _ = try await client.login(
+            address: "http://127.0.0.1:8765",
+            username: "parent",
+            password: "secret",
+            deviceName: "桌面",
+            launcherVersion: "1.0"
+        )
+        let scope = try #require(await client.deviceBinding()?.growthScope)
+        let confirmed = try await client.confirmHomeworkRollover(day: day, scope: scope)
+        #expect(confirmed.applied == true)
+        #expect(confirmed.rollover?.id == "rlv_abc123")
+        #expect(confirmed.summary?.lastRollover?.canUndo == true)
+        #expect(confirmed.summary?.rolloverPrompt?.needed == false)
+
+        let undone = try await client.undoHomeworkRollover(day: day, rolloverId: "rlv_abc123", scope: scope)
+        #expect(undone.undone == true)
+        #expect(undone.summary?.rolloverPrompt?.needed == true)
+        #expect(undone.summary?.rolloverPrompt?.shiftDeltaDays == 3)
+        #expect(undone.summary?.rolloverPrompt?.previewItems.first?.toDate == "2027-02-05")
+    }
 }

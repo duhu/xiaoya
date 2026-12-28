@@ -54,6 +54,8 @@ final class NativeHomeworkController: ObservableObject {
     @Published private(set) var tensionStatus: HomeworkDeadlineTensionStatus = .relaxed
     @Published private(set) var latestInsertedID: String?
     @Published private(set) var pendingUndo: HomeworkUndoBanner?
+    @Published private(set) var isApplyingRollover = false
+    @Published private var dismissedRolloverKey: String?
     @Published private var completing: Set<String> = []
     @Published private var deferredCompletions: Set<String> = []
     @Published private var deferring: Set<String> = []
@@ -105,6 +107,7 @@ final class NativeHomeworkController: ObservableObject {
                 planKind: task.planKind,
                 weekSlot: task.weekSlot,
                 weekTotalSlots: task.weekTotalSlots,
+                deferredFromDate: task.deferredFromDate,
                 deferCount: task.deferCount,
                 canDefer: task.planKind != .weekly && canDeferToday,
                 actionKind: task.actionKind
@@ -123,6 +126,91 @@ final class NativeHomeworkController: ObservableObject {
                 return lhs.index < rhs.index
             }
             .map(\.sample)
+    }
+
+    var activeRolloverPrompt: PlatformHomeworkRolloverPrompt? {
+        guard let prompt = summary?.rolloverPrompt, prompt.needed else { return nil }
+        let key = "\(day)|\(prompt.firstPendingDay ?? "")"
+        if dismissedRolloverKey == key { return nil }
+        return prompt
+    }
+
+    var undoableRollover: PlatformHomeworkRolloverRecord? {
+        guard let record = summary?.lastRollover, record.canUndo else { return nil }
+        return record
+    }
+
+    func dismissRolloverPrompt() {
+        guard let prompt = summary?.rolloverPrompt else { return }
+        dismissedRolloverKey = "\(day)|\(prompt.firstPendingDay ?? "")"
+    }
+
+    func confirmRolloverShift(
+        onCompleted: (@MainActor () -> Void)? = nil,
+        onError: @escaping @MainActor (String) -> Void
+    ) {
+        guard let scope, !isApplyingRollover else { return }
+        isApplyingRollover = true
+        let targetDay = PlatformHomeworkTask.localDay()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isApplyingRollover = false }
+            do {
+                let res = try await self.pairing.confirmHomeworkRollover(day: targetDay, scope: scope)
+                guard !Task.isCancelled, self.scope == scope else { return }
+                self.mutationVersion += 1
+                self.day = targetDay
+                self.items = res.tasks
+                self.summary = res.summary
+                self.dismissedRolloverKey = nil
+                self.evaluateDeadlineTensionIfNeeded()
+                let delta = res.rollover?.deltaDays ?? 0
+                self.onStatusNotice?(
+                    res.alreadyApplied
+                        ? "今日后续计划已顺延，先完成保留任务吧"
+                        : "已保留第 1 天任务，后续计划顺延 \(max(1, delta)) 天"
+                )
+                onCompleted?()
+            } catch {
+                guard !Task.isCancelled, self.scope == scope else { return }
+                onError(error.localizedDescription)
+                await self.refresh()
+            }
+        }
+    }
+
+    func undoRolloverShift(
+        onCompleted: (@MainActor () -> Void)? = nil,
+        onError: @escaping @MainActor (String) -> Void
+    ) {
+        guard let scope, !isApplyingRollover else { return }
+        isApplyingRollover = true
+        let targetDay = PlatformHomeworkTask.localDay()
+        let rolloverId = summary?.lastRollover?.id
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isApplyingRollover = false }
+            do {
+                let res = try await self.pairing.undoHomeworkRollover(
+                    day: targetDay,
+                    rolloverId: rolloverId,
+                    scope: scope
+                )
+                guard !Task.isCancelled, self.scope == scope else { return }
+                self.mutationVersion += 1
+                self.day = targetDay
+                self.items = res.tasks
+                self.summary = res.summary
+                self.dismissedRolloverKey = nil
+                self.evaluateDeadlineTensionIfNeeded()
+                self.onStatusNotice?("已撤销本次顺延，所有作业与计划恢复原状")
+                onCompleted?()
+            } catch {
+                guard !Task.isCancelled, self.scope == scope else { return }
+                onError(error.localizedDescription)
+                await self.refresh()
+            }
+        }
     }
 
     func isTaskPending(id: String) -> Bool {
@@ -149,6 +237,8 @@ final class NativeHomeworkController: ObservableObject {
         isAvailable = false
         items = []
         summary = nil
+        dismissedRolloverKey = nil
+        isApplyingRollover = false
         tensionStatus = .relaxed
         completing = []
         deferring = []

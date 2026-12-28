@@ -137,6 +137,7 @@ struct EnglishDictationSummary: Equatable {
 @MainActor
 final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLifecycleDelegate {
     private let pairing: PlatformPairingClient
+    weak var homework: NativeHomeworkController?
     private var scope: PlatformGrowthScope?
     private var pitchPlayer: PitchPreservedEnglishPlayer?
     private let speechSynthesizer = AVSpeechSynthesizer()
@@ -160,8 +161,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var selectedUnitTag: String = ""
     @Published var wordbankSearch: String = ""
     @Published var masteryLevelFilter: String = "all" // "all" | "four_skills" | "three_skills"
+    @Published var customOnlyFilter: Bool = false
+    @Published var isMultiSelectingWords: Bool = false
+    @Published var selectedWordIdsForFirstLearn: Set<String> = []
+    @Published var isStartingFirstLearn: Bool = false
     @Published var catalogWords: [EnglishWordItem] = []
     @Published var catalogTotal: Int = 0
+    @Published var catalogCustomCount: Int = 0
     @Published var catalogOffset: Int = 0
     @Published var isLoadingCatalog: Bool = false
     let catalogPageSize: Int = 80
@@ -232,8 +238,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     // Quick Quiz (legacy review-plan compatibility routed into EnglishTrainingController)
     lazy var training: EnglishTrainingController = EnglishTrainingController(study: self, pairing: pairing)
 
-    init(pairing: PlatformPairingClient) {
+    init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
         self.pairing = pairing
+        self.homework = homework
         super.init()
         loadQuestStamps()
     }
@@ -371,7 +378,18 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         return catalogWords.first ?? words.first
     }
 
+    var todayStudyActivities: [EnglishStudyActivity] {
+        snapshot?.studyActivities ?? snapshot?.calendarToday?.studyActivities ?? []
+    }
+
+    var todayStudySummary: EnglishStudySummary? {
+        snapshot?.studySummary ?? snapshot?.calendarToday?.studySummary
+    }
+
     var todayPendingTaskCount: Int {
+        if let summary = todayStudySummary, summary.totalSteps > 0 {
+            return summary.pendingSteps
+        }
         guard let snap = snapshot else { return 0 }
         let pPending = snap.todayPlans.filter { !($0.completedToday ?? false) }.count
         let rPending = snap.todayReviewPlans.filter { $0.status != "completed" && !($0.completedToday ?? false) }.count
@@ -386,13 +404,17 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         words = []
         wordbooks = []
         catalogWords = []
+        catalogTotal = 0
+        catalogCustomCount = 0
         wordImages = [:]
         lookupResult = nil
+        training.invalidateBookCache()
     }
 
     func refreshAll() async {
         isLoading = true
         defer { isLoading = false }
+        training.invalidateBookCache()
         do {
             async let todayTask = pairing.fetchEnglishToday()
             async let wordsTask = pairing.fetchEnglishWords()
@@ -418,6 +440,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func selectCatalog(_ key: String, unitTag: String = "") {
         selectedCatalogKey = key
         selectedUnitTag = unitTag
+        customOnlyFilter = false
+        selectedWordIdsForFirstLearn.removeAll()
         catalogOffset = 0
         Task { await loadCatalogEntries(resetOffset: true) }
     }
@@ -467,11 +491,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     unit: selectedUnitTag,
                     query: query,
                     masteryLevel: masteryLevelFilter == "all" ? "" : masteryLevelFilter,
+                    customOnly: customOnlyFilter,
                     limit: catalogPageSize,
                     offset: catalogOffset
                 )
                 catalogWords = res.entries.map(\.asWordItem)
                 catalogTotal = res.total
+                catalogCustomCount = res.customCount ?? catalogWords.filter { $0.isCustomAdded == true }.count
             } catch {
                 showBanner("加载词书失败：\(error.localizedDescription)")
             }
@@ -484,11 +510,20 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             } else if selectedCatalogKey == "CUSTOM" {
                 filtered = filtered.filter { $0.sourceType == "custom" }
             }
+            if masteryLevelFilter == "four_skills" {
+                filtered = filtered.filter { !$0.isThreeSkills }
+            } else if masteryLevelFilter == "three_skills" {
+                filtered = filtered.filter { $0.isThreeSkills }
+            }
             if !query.isEmpty {
                 let lower = query.lowercased()
                 filtered = filtered.filter {
                     $0.normalizedWord.contains(lower) || $0.zhSummary.lowercased().contains(lower)
                 }
+            }
+            catalogCustomCount = filtered.filter { $0.isCustomAdded == true || $0.sourceType == "custom" }.count
+            if customOnlyFilter {
+                filtered = filtered.filter { $0.isCustomAdded == true || $0.sourceType == "custom" }
             }
             catalogTotal = filtered.count
             let start = min(catalogOffset, max(0, filtered.count - 1))
@@ -599,6 +634,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             await refreshAll()
             if englishCalendar != nil {
                 await loadEnglishCalendar(startDay: calendarStartDay)
+            }
+            if addToDay != nil {
+                await homework?.refresh()
             }
             return true
         } catch {
@@ -737,10 +775,55 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 showBanner("已生成「\(res.title)」共 \(res.slotCount) 天计划（\(res.totalWords) 词）")
                 await refreshAll()
                 await loadEnglishCalendar(startDay: calendarStartDay)
+                await homework?.refresh()
             }
             return res
         } catch {
             showBanner("制定计划失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    func startFirstLearn(
+        wordIds: [String],
+        title: String,
+        mode: String = "full_4step",
+        lines: String? = nil,
+        bookCode: String? = nil,
+        unitTag: String? = nil,
+        masteryLevel: String? = nil
+    ) async -> EnglishFirstLearnResponse? {
+        guard !wordIds.isEmpty || !(lines?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) else {
+            showBanner("请先选择要加入今日学习的单词")
+            return nil
+        }
+        isStartingFirstLearn = true
+        defer { isStartingFirstLearn = false }
+        let todayStr = snapshot?.day ?? Self.todayDayKeyString
+        do {
+            let res = try await pairing.startEnglishFirstLearn(
+                EnglishFirstLearnRequest(
+                    wordIds: wordIds.isEmpty ? nil : wordIds,
+                    lines: lines,
+                    bookCode: bookCode,
+                    unitTag: unitTag,
+                    masteryLevel: masteryLevel,
+                    studyDay: todayStr,
+                    title: title,
+                    mode: mode
+                )
+            )
+            selectedWordIdsForFirstLearn.removeAll()
+            isMultiSelectingWords = false
+            let modeDesc = mode == "dictation_only" ? "首次默写" : "四步首次学习"
+            showBanner("已将 \(res.wordCount) 词设为今日\(modeDesc)并同步作业塔，未来复习计划已自动生成")
+            await refreshAll()
+            await loadEnglishCalendar(startDay: calendarStartDay)
+            await homework?.refresh()
+            screen = .today
+            return res
+        } catch {
+            showBanner("生成今日学习失败：\(error.localizedDescription)")
             return nil
         }
     }
@@ -751,6 +834,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             showBanner(successMessage)
             await refreshAll()
             await loadEnglishCalendar(startDay: calendarStartDay)
+            await homework?.refresh()
         } catch {
             showBanner("调整日历失败：\(error.localizedDescription)")
         }
@@ -889,6 +973,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             if englishCalendar != nil {
                 await loadEnglishCalendar(startDay: calendarStartDay)
             }
+            await homework?.refresh()
         } catch {
             showBanner("提交三会打卡失败：\(error.localizedDescription)")
         }
@@ -1275,46 +1360,85 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
-    // MARK: - Paper Dictation
+    // MARK: - Unified Today Study Activities & Paper Dictation
 
-    func startPrimaryTodayTask() async {
-        if let rp = snapshot?.todayReviewPlans.first(where: { $0.status != "completed" && !($0.completedToday ?? false) }) {
-            if rp.mode == "quick_zh" || rp.mode == "quick_en" {
-                await startQuickQuiz(
-                    mode: rp.mode == "quick_en" ? .zhAudioToEn : .enToZh,
-                    reviewPlanId: rp.id,
-                    title: rp.title
-                )
-            } else {
-                await startDictation(
-                    kind: "review_plan",
-                    reviewPlanId: rp.id,
-                    title: rp.title,
-                    promptModeOverride: rp.promptMode
-                )
-            }
+    func startStudyActivity(_ activity: EnglishStudyActivity) async {
+        let targetIds = activity.remainingWordIds.isEmpty ? activity.wordIds : activity.remainingWordIds
+        guard !targetIds.isEmpty else {
+            showBanner("该项今日学习暂无待练词汇")
             return
         }
-        if let plan = snapshot?.todayPlans.first(where: { !($0.completedToday ?? false) }) ?? snapshot?.todayPlans.first {
+        let dayStr = snapshot?.day ?? Self.todayDayKeyString
+        let label = "今日学习 · \(activity.title)"
+
+        switch activity.mode {
+        case "dictation":
             await startDictation(
                 kind: "dictation_daily",
-                planId: plan.id,
-                title: plan.title,
-                promptModeOverride: plan.promptMode
+                wordIds: targetIds,
+                title: label,
+                sessionDay: dayStr,
+                planContext: "calendar_stage"
             )
+        case "recognition":
+            await startRecognitionCheck(
+                wordIds: targetIds,
+                title: label,
+                sessionDay: dayStr
+            )
+        case "en_to_zh", "zh_to_en", "listen_to_en":
+            let kind: EnglishTrainingKind = {
+                switch activity.mode {
+                case "zh_to_en": return .zhToEn
+                case "listen_to_en": return .listenToEn
+                default: return .enToZh
+                }
+            }()
+            var lookup: [String: EnglishWordItem] = [:]
+            for w in words { lookup[w.id] = w }
+            for w in (snapshot?.dueWords ?? []) { lookup[w.id] = w }
+            for w in (snapshot?.threeSkillsDueWords ?? []) { lookup[w.id] = w }
+            for w in catalogWords { if lookup[w.id] == nil { lookup[w.id] = w } }
+            var cards = targetIds.compactMap { lookup[$0]?.asTrainingCard }
+            if cards.count < targetIds.count, let fresh = try? await pairing.fetchEnglishWords() {
+                words = fresh
+                for w in fresh { lookup[w.id] = w }
+                cards = targetIds.compactMap { lookup[$0]?.asTrainingCard }
+            }
+            guard !cards.isEmpty else {
+                showBanner("找不到该项对应的词条，请先点击刷新重试")
+                return
+            }
+            openTraining(
+                kind,
+                explicitCards: cards,
+                title: label,
+                planContext: "calendar_stage",
+                sessionDay: dayStr
+            )
+        default:
+            await startDictation(kind: "dictation_daily", wordIds: targetIds, title: label, sessionDay: dayStr, planContext: "calendar_stage")
+        }
+    }
+
+    func startPrimaryTodayTask() async {
+        if let nextActivity = todayStudyActivities.first(where: { !$0.isCompleted }) ?? todayStudyActivities.first {
+            await startStudyActivity(nextActivity)
             return
         }
-        await startDictation(title: "今日待默写")
+        await startDictation(title: "今日待默写", planContext: "calendar_stage")
     }
 
     func startDictation(
         kind: String = "dictation_daily",
         planId: String? = nil,
         reviewPlanId: String? = nil,
+        wordIds: [String]? = nil,
         scope: EnglishPlanScope? = nil,
         title: String? = nil,
         promptModeOverride: String? = nil,
-        sessionDay: String? = nil
+        sessionDay: String? = nil,
+        planContext: String? = nil
     ) async {
         stopSpeech()
         let effectivePrompt = (promptModeOverride == "en" || promptModeOverride == "zh")
@@ -1327,8 +1451,10 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 planId: planId,
                 reviewPlanId: reviewPlanId,
                 promptMode: effectivePrompt,
+                wordIds: wordIds,
                 scope: scope,
-                sessionDay: sessionDay
+                sessionDay: sessionDay,
+                planContext: planContext
             )
             activeSessionTitle = title ?? "今日纸上默写"
             dictationSession = res.session
@@ -1418,6 +1544,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             if englishCalendar != nil {
                 await loadEnglishCalendar(startDay: calendarStartDay)
             }
+            await homework?.refresh()
         } catch {
             showBanner("提交失败：\(error.localizedDescription)")
         }
@@ -1671,7 +1798,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         _ kind: EnglishTrainingKind,
         explicitCards: [EnglishTrainingWordCard]? = nil,
         reviewPlanId: String? = nil,
-        title: String? = nil
+        title: String? = nil,
+        planContext: String? = nil,
+        sessionDay: String? = nil
     ) {
         stopSpeech()
         screen = .training(kind)
@@ -1680,7 +1809,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 kind: kind,
                 explicitCards: explicitCards,
                 reviewPlanId: reviewPlanId,
-                title: title
+                title: title,
+                planContext: planContext,
+                sessionDay: sessionDay
             )
         }
     }

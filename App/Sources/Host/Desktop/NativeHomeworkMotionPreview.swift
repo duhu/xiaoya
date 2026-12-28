@@ -15,6 +15,7 @@ struct HomeworkMotionPreviewState {
         let planKind: PlatformHomeworkPlanKind
         let weekSlot: Int?
         let weekTotalSlots: Int?
+        let deferredFromDate: String?
         let deferCount: Int
         let canDefer: Bool
         let actionKind: PlatformHomeworkActionKind
@@ -25,6 +26,10 @@ struct HomeworkMotionPreviewState {
 
         var isChineseReading: Bool {
             actionKind == .chineseReading || id.hasPrefix("reading-plan-")
+        }
+
+        var isEnglishStudy: Bool {
+            actionKind == .englishStudy || id.hasPrefix("english-plan-")
         }
 
         var subjectGroup: HomeworkSubjectGroup {
@@ -49,6 +54,7 @@ struct HomeworkMotionPreviewState {
             planKind: PlatformHomeworkPlanKind = .once,
             weekSlot: Int? = nil,
             weekTotalSlots: Int? = nil,
+            deferredFromDate: String? = nil,
             deferCount: Int = 0,
             canDefer: Bool = true,
             actionKind: PlatformHomeworkActionKind = .focus
@@ -61,6 +67,7 @@ struct HomeworkMotionPreviewState {
             self.planKind = planKind
             self.weekSlot = weekSlot
             self.weekTotalSlots = weekTotalSlots
+            self.deferredFromDate = deferredFromDate
             self.deferCount = max(0, deferCount)
             self.canDefer = canDefer
             self.actionKind = actionKind
@@ -74,6 +81,7 @@ struct HomeworkMotionPreviewState {
             planKind: PlatformHomeworkPlanKind = .once,
             weekSlot: Int? = nil,
             weekTotalSlots: Int? = nil,
+            deferredFromDate: String? = nil,
             deferCount: Int = 0,
             canDefer: Bool = true,
             actionKind: PlatformHomeworkActionKind = .focus
@@ -95,6 +103,7 @@ struct HomeworkMotionPreviewState {
             self.planKind = planKind
             self.weekSlot = weekSlot
             self.weekTotalSlots = weekTotalSlots
+            self.deferredFromDate = deferredFromDate
             self.deferCount = max(0, deferCount)
             self.canDefer = canDefer
             self.actionKind = actionKind
@@ -355,15 +364,22 @@ struct NativeHomeworkMotionPreview: View {
     let accent: Color
     let ink: Color
     let tensionStatus: HomeworkDeadlineTensionStatus
+    let rolloverPrompt: PlatformHomeworkRolloverPrompt?
+    let lastRollover: PlatformHomeworkRolloverRecord?
+    let isApplyingRollover: Bool
     let onComplete: (HomeworkMotionPreviewState.Sample) -> Void
     let onUndo: (() -> Void)?
     let onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)?
     let onAddHomework: (() -> Void)?
     let onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)?
     let onEdit: ((HomeworkMotionPreviewState.Sample, String, String, Int) async throws -> Void)?
+    let onConfirmRollover: (() -> Void)?
+    let onDismissRollover: (() -> Void)?
+    let onUndoRollover: (() -> Void)?
 
     @State private var hoveredID: String?
     @State private var editingSample: HomeworkMotionPreviewState.Sample?
+    @State private var showingRolloverPreview = false
     @State private var poppingIDs: Set<String> = []
     @State private var completedPendingRemovalIDs: Set<String> = []
     @State private var squashingIDs: Set<String> = []
@@ -389,12 +405,18 @@ struct NativeHomeworkMotionPreview: View {
         accent: Color,
         ink: Color,
         tensionStatus: HomeworkDeadlineTensionStatus = .relaxed,
+        rolloverPrompt: PlatformHomeworkRolloverPrompt? = nil,
+        lastRollover: PlatformHomeworkRolloverRecord? = nil,
+        isApplyingRollover: Bool = false,
         onComplete: @escaping (HomeworkMotionPreviewState.Sample) -> Void,
         onUndo: (() -> Void)? = nil,
         onStartFocus: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
         onAddHomework: (() -> Void)? = nil,
         onDefer: ((HomeworkMotionPreviewState.Sample) -> Void)? = nil,
-        onEdit: ((HomeworkMotionPreviewState.Sample, String, String, Int) async throws -> Void)? = nil
+        onEdit: ((HomeworkMotionPreviewState.Sample, String, String, Int) async throws -> Void)? = nil,
+        onConfirmRollover: (() -> Void)? = nil,
+        onDismissRollover: (() -> Void)? = nil,
+        onUndoRollover: (() -> Void)? = nil
     ) {
         self.samples = samples
         self.latestInsertedID = latestInsertedID
@@ -402,12 +424,18 @@ struct NativeHomeworkMotionPreview: View {
         self.accent = accent
         self.ink = ink
         self.tensionStatus = tensionStatus
+        self.rolloverPrompt = rolloverPrompt
+        self.lastRollover = lastRollover
+        self.isApplyingRollover = isApplyingRollover
         self.onComplete = onComplete
         self.onUndo = onUndo
         self.onStartFocus = onStartFocus
         self.onAddHomework = onAddHomework
         self.onDefer = onDefer
         self.onEdit = onEdit
+        self.onConfirmRollover = onConfirmRollover
+        self.onDismissRollover = onDismissRollover
+        self.onUndoRollover = onUndoRollover
         self._liveSampleCount = State(initialValue: samples.count)
     }
 
@@ -462,6 +490,14 @@ struct NativeHomeworkMotionPreview: View {
                     if showAllClearedBadge && samples.isEmpty {
                         allClearedCelebrationPlaque
                             .transition(.opacity.combined(with: .scale(scale: 0.88)).combined(with: .offset(y: 16)))
+                    }
+
+                    if let prompt = rolloverPrompt, prompt.needed, onConfirmRollover != nil {
+                        rolloverPromptBanner(prompt: prompt, width: towerWidth)
+                            .transition(.opacity.combined(with: .offset(y: -8)))
+                    } else if let record = lastRollover, record.canUndo, onUndoRollover != nil {
+                        rolloverUndoBanner(record: record, width: towerWidth)
+                            .transition(.opacity.combined(with: .offset(y: -6)))
                     }
 
                     if !samples.isEmpty {
@@ -631,6 +667,142 @@ struct NativeHomeworkMotionPreview: View {
                 try await onEdit?(sample, newTitle, newSubject, newMinutes)
             }
         }
+        .sheet(isPresented: $showingRolloverPreview) {
+            if let prompt = rolloverPrompt {
+                HomeworkRolloverPreviewSheet(
+                    prompt: prompt,
+                    isApplying: isApplyingRollover,
+                    onConfirm: {
+                        showingRolloverPreview = false
+                        onConfirmRollover?()
+                    },
+                    onCancel: {
+                        showingRolloverPreview = false
+                    }
+                )
+            }
+        }
+    }
+
+    private func shortMMDD(_ isoDay: String?) -> String {
+        guard let isoDay, isoDay.count >= 10 else { return isoDay ?? "" }
+        return String(isoDay.dropFirst(5)).replacingOccurrences(of: "-", with: "/")
+    }
+
+    private func rolloverPromptBanner(prompt: PlatformHomeworkRolloverPrompt, width: CGFloat) -> some View {
+        let firstShort = shortMMDD(prompt.firstPendingDay)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color(red: 0.66, green: 0.30, blue: 0.06))
+                Text("已叠加 \(prompt.backlogDays) 天")
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color(red: 0.30, green: 0.16, blue: 0.04))
+                if prompt.backlogCapped {
+                    Text("已暂停新增")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(red: 0.68, green: 0.24, blue: 0.06))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 0.99, green: 0.86, blue: 0.66), in: Capsule())
+                }
+                Spacer(minLength: 4)
+            }
+
+            Text("是否保留 \(firstShort) 的 \(prompt.keepTodayCount) 项今天先做，其余 \(prompt.shiftForwardCount) 项与后续计划自动顺延 \(prompt.shiftDeltaDays) 天？")
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(Color(red: 0.34, green: 0.22, blue: 0.10))
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    showingRolloverPreview = true
+                } label: {
+                    Text(isApplyingRollover ? "正在顺延…" : "确认顺延")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color(red: 0.78, green: 0.39, blue: 0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(isApplyingRollover)
+                .xiaoyaPointerHover()
+
+                if let onDismissRollover {
+                    Button {
+                        onDismissRollover()
+                    } label: {
+                        Text("今天自己补")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.42, green: 0.28, blue: 0.14))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.68), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isApplyingRollover)
+                    .xiaoyaPointerHover()
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(width: width, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 1.00, green: 0.95, blue: 0.84),
+                    Color(red: 0.98, green: 0.89, blue: 0.72),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(Color(red: 0.84, green: 0.54, blue: 0.18).opacity(0.62), lineWidth: 1.25)
+        )
+        .shadow(color: Color(red: 0.34, green: 0.20, blue: 0.05).opacity(0.16), radius: 7, y: 3)
+        .frame(maxWidth: width + 12, alignment: .trailing)
+    }
+
+    private func rolloverUndoBanner(record: PlatformHomeworkRolloverRecord, width: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color(red: 0.14, green: 0.54, blue: 0.36))
+            Text("后续计划已顺延 \(record.deltaDays) 天")
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(Color(red: 0.14, green: 0.32, blue: 0.22))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                onUndoRollover?()
+            } label: {
+                Text(isApplyingRollover ? "撤销中…" : "撤销顺延")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.12, green: 0.46, blue: 0.30))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(Color.white.opacity(0.82), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(isApplyingRollover)
+            .xiaoyaPointerHover()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7.5)
+        .frame(width: width, alignment: .leading)
+        .background(Color(red: 0.90, green: 0.97, blue: 0.93).opacity(0.95), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Color(red: 0.28, green: 0.66, blue: 0.46).opacity(0.45), lineWidth: 1.1)
+        )
+        .shadow(color: Color.black.opacity(0.10), radius: 5, y: 2)
+        .frame(maxWidth: width + 12, alignment: .trailing)
     }
 
     // MARK: - Tower Crown Plaque, Subject Divider & Oak Tray
@@ -1268,7 +1440,12 @@ private struct HomeworkWoodenBlockRow: View {
                                         blockMetaBadge("已专注 \(sample.actualMinutes)分")
                                     }
                                     if sample.deferCount > 0 {
-                                        blockMetaBadge("延")
+                                        if let orig = sample.deferredFromDate, orig.count >= 10 {
+                                            let mmdd = String(orig.dropFirst(5)).replacingOccurrences(of: "-", with: "/")
+                                            blockMetaBadge("\(mmdd) · 延\(sample.deferCount)天")
+                                        } else {
+                                            blockMetaBadge("延\(sample.deferCount)天")
+                                        }
                                     }
                                 }
                             }
@@ -1278,7 +1455,7 @@ private struct HomeworkWoodenBlockRow: View {
                     }
                     .buttonStyle(.plain)
                     .xiaoyaPointerHover()
-                    .help(canStartFocus ? (sample.isChineseReading ? "点击进入语文今日阅读（约 \(sample.estimatedMinutes) 分钟）" : (sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注")) : sample.body)
+                    .help(canStartFocus ? (sample.isChineseReading ? "点击进入语文今日阅读（约 \(sample.estimatedMinutes) 分钟）" : (sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : (sample.isEnglishStudy ? "点击进入小芽英语今日学习（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注"))) : sample.body)
 
                     // Stationary Right Action Column: ▶ XX分 stays 100% stationary horizontally & vertically on hover;
                     // "明天" fades in cleanly below it without shifting ▶ XX分 or crushing title/badges.
@@ -1289,9 +1466,9 @@ private struct HomeworkWoodenBlockRow: View {
                                     onStartFocus()
                                 } label: {
                                     HStack(spacing: 4) {
-                                        Image(systemName: sample.isChineseReading ? "book.fill" : (sample.isChineseDictation ? "book.closed.fill" : "play.fill"))
+                                        Image(systemName: sample.isChineseReading ? "book.fill" : (sample.isChineseDictation ? "book.closed.fill" : (sample.isEnglishStudy ? "character.book.closed.fill" : "play.fill")))
                                             .font(.system(size: 13, weight: .bold))
-                                        Text(sample.isChineseReading ? "去阅读" : (sample.isChineseDictation ? "去默写" : "\(sample.estimatedMinutes)分"))
+                                        Text(sample.isChineseReading ? "去阅读" : (sample.isChineseDictation ? "去默写" : (sample.isEnglishStudy ? "去学英语" : "\(sample.estimatedMinutes)分")))
                                             .font(.system(size: 14.5, weight: .heavy, design: .rounded))
                                             .monospacedDigit()
                                     }
@@ -1315,7 +1492,7 @@ private struct HomeworkWoodenBlockRow: View {
                                 }
                                 .buttonStyle(.plain)
                                 .xiaoyaPointerHover()
-                                .help(sample.isChineseReading ? "点击进入语文今日阅读（约 \(sample.estimatedMinutes) 分钟）" : (sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注"))
+                                .help(sample.isChineseReading ? "点击进入语文今日阅读（约 \(sample.estimatedMinutes) 分钟）" : (sample.isChineseDictation ? "点击进入语文今日默写（约 \(sample.estimatedMinutes) 分钟）" : (sample.isEnglishStudy ? "点击进入小芽英语今日学习（约 \(sample.estimatedMinutes) 分钟）" : "点击立即以「\(sample.focusGoalTitle)」开启 \(sample.estimatedMinutes) 分钟专注")))
                             }
 
                             if canDefer {
@@ -1381,7 +1558,7 @@ private struct HomeworkWoodenBlockRow: View {
                 Button {
                     onStartFocus()
                 } label: {
-                    Label(sample.isChineseReading ? "开始今日阅读" : (sample.isChineseDictation ? "开始今日默写" : "开始 \(sample.estimatedMinutes) 分钟专注"), systemImage: sample.isChineseReading ? "book.fill" : (sample.isChineseDictation ? "book.closed.fill" : "play.fill"))
+                    Label(sample.isChineseReading ? "开始今日阅读" : (sample.isChineseDictation ? "开始今日默写" : (sample.isEnglishStudy ? "开始今日英语学习" : "开始 \(sample.estimatedMinutes) 分钟专注")), systemImage: sample.isChineseReading ? "book.fill" : (sample.isChineseDictation ? "book.closed.fill" : (sample.isEnglishStudy ? "character.book.closed.fill" : "play.fill")))
                 }
             }
             if canEdit {
@@ -1581,5 +1758,118 @@ private struct FlyingStardustOrbContent: View, @preconcurrency Animatable {
         .scaleEffect(0.75 + 0.45 * sin(progress * .pi))
         .opacity(alpha)
         .offset(x: x, y: arcY)
+    }
+}
+
+// MARK: - Homework >3-Day Rollover Confirmation Preview Sheet
+
+private struct HomeworkRolloverPreviewSheet: View {
+    let prompt: PlatformHomeworkRolloverPrompt
+    let isApplying: Bool
+    let onConfirm: () -> Void
+    let onCancel: () -> Void
+
+    private func shortDay(_ iso: String?) -> String {
+        guard let iso, iso.count >= 10 else { return iso ?? "" }
+        return String(iso.dropFirst(5)).replacingOccurrences(of: "-", with: "/")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Color(red: 0.72, green: 0.36, blue: 0.08))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("自动顺延后续作业计划")
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                    Text("已叠加 \(prompt.backlogDays) 天 · 今天只保留第 1 天（\(shortDay(prompt.firstPendingDay))）未完成任务，其余整体顺延 \(prompt.shiftDeltaDays) 天")
+                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("今天保留完成（\(prompt.keepTodayCount) 项 · 原 \(shortDay(prompt.firstPendingDay))）")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color(red: 0.14, green: 0.46, blue: 0.30))
+
+                        ForEach(prompt.keepTodayItems) { item in
+                            HStack(spacing: 8) {
+                                Text(item.subject)
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(HomeworkSubjectStyle.color(for: item.subject).opacity(0.14), in: Capsule())
+                                    .foregroundStyle(HomeworkSubjectStyle.color(for: item.subject))
+                                Text(item.title)
+                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("留在今天")
+                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(Color(red: 0.14, green: 0.46, blue: 0.30))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color(red: 0.93, green: 0.98, blue: 0.95), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                    }
+
+                    if !prompt.previewItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("自动顺延到后续日期（\(prompt.shiftForwardCount) 项 · 含每日习惯补做与学科排期）")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.64, green: 0.32, blue: 0.06))
+
+                            ForEach(prompt.previewItems) { item in
+                                HStack(spacing: 8) {
+                                    Text(item.subject)
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(HomeworkSubjectStyle.color(for: item.subject).opacity(0.14), in: Capsule())
+                                        .foregroundStyle(HomeworkSubjectStyle.color(for: item.subject))
+                                    Text(item.title)
+                                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text("\(shortDay(item.fromDate)) → \(shortDay(item.toDate))")
+                                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxHeight: 320)
+
+            HStack(spacing: 10) {
+                Text("确认后当天随时支持「一键撤销」")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("取消") {
+                    onCancel()
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(isApplying ? "正在顺延…" : "确认自动顺延") {
+                    onConfirm()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isApplying)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 500)
     }
 }

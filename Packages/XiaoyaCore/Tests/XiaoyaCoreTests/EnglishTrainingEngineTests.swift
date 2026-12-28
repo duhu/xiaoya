@@ -36,11 +36,13 @@ struct EnglishTrainingEngineTests {
         ),
     ]
 
-    @Test("All 9 training kinds map cleanly to quick and specialized groups")
+    @Test("All 10 training kinds map cleanly to quick and specialized groups")
     func trainingKindGroups() {
-        #expect(EnglishTrainingKind.allCases.count == 9)
+        #expect(EnglishTrainingKind.allCases.count == 10)
         #expect(EnglishTrainingKind.quickKinds.count == 2)
-        #expect(EnglishTrainingKind.specializedKinds.count == 7)
+        #expect(EnglishTrainingKind.specializedKinds.count == 8)
+        #expect(EnglishTrainingKind.listenToEn.isChoiceMode)
+        #expect(!EnglishTrainingKind.listenToEn.isSpellingMode)
         #expect(EnglishTrainingKind.spellFull.isTypingMode)
         #expect(EnglishTrainingKind.spellCloze.isTypingMode)
         #expect(!EnglishTrainingKind.spellChunks.isTypingMode)
@@ -170,5 +172,29 @@ struct EnglishTrainingEngineTests {
 
         let one = EnglishTrainingEngine.makeSummary(kind: .listenToZh, total: 10, correct: 5, maxStreak: 2, durationSec: 50, wrongCards: samplePool)
         #expect(one.stars == 1)
+    }
+
+    @Test("Three-skills words are excluded only from spelling modes and included in all other trainings")
+    func masteryLevelFiltering() {
+        let mixed: [EnglishTrainingWordCard] = [
+            EnglishTrainingWordCard(id: "w1", word: "blouse", zhSummary: "女式衬衫", masteryLevel: "four_skills"),
+            EnglishTrainingWordCard(id: "w2", word: "umbrella", zhSummary: "雨伞", masteryLevel: "three_skills"),
+            EnglishTrainingWordCard(id: "w3", word: "calendar", zhSummary: "日历", masteryLevel: "four_skills"),
+            EnglishTrainingWordCard(id: "w4", word: "planetarium", zhSummary: "天文馆", masteryLevel: "three_skills"),
+        ]
+
+        let spellingModes: [EnglishTrainingKind] = [.spellFull, .spellChunks, .spellCloze]
+        for mode in spellingModes {
+            #expect(mode.isSpellingMode == true)
+            let filtered = EnglishTrainingEngine.filterCards(mixed, for: mode)
+            #expect(filtered.map(\.id) == ["w1", "w3"])
+        }
+
+        let nonSpellingModes: [EnglishTrainingKind] = [.selfCheck, .speedListen, .enToZh, .zhToEn, .listenToZh, .listenToEn, .speakCloze]
+        for mode in nonSpellingModes {
+            #expect(mode.isSpellingMode == false)
+            let filtered = EnglishTrainingEngine.filterCards(mixed, for: mode)
+            #expect(filtered.count == 4)
+        }
     }
 }

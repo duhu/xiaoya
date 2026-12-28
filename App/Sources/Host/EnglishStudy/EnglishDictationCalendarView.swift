@@ -706,6 +706,47 @@ struct EnglishDictationCalendarView: View {
                 actualRecapSection(actual: act, title: "今日已完成战报")
             }
 
+            if let acts = day.studyActivities, !acts.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(day.isToday ? "当日学习安排（按轮次拆分 · 同步作业塔）" : "预计当日复习/学习轮次")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(acts) { act in
+                                HStack(spacing: 6) {
+                                    if act.isCompleted {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                    }
+                                    Text("\(act.title) · \(act.totalCount)词")
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(act.isCompleted ? XiaoyaPalette.secondaryInk : XiaoyaPalette.ink)
+                                    if day.isToday {
+                                        Button(act.isCompleted ? "再练" : "开始") {
+                                            Task { await controller.startStudyActivity(act) }
+                                        }
+                                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: !act.isCompleted, compact: true))
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    act.isCompleted ? accent.opacity(0.08) : XiaoyaPalette.warmPaper,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(act.isCompleted ? accent.opacity(0.35) : XiaoyaPalette.hairline, lineWidth: 1)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if !daySlots.isEmpty || !dayReviewPlans.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(daySlots) { sl in
@@ -1131,7 +1172,7 @@ private struct EnglishBatchPlanSheet: View {
                                 HStack {
                                     Text(s.day)
                                         .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
-                                    Text("共 \(s.totalCount) 词（四会 \(s.fourSkillsCount) · 三会 \(s.threeSkillsCount)）")
+                                    Text("新学 \(s.totalCount) 词（四会 \(s.fourSkillsCount) · 三会 \(s.threeSkillsCount)）")
                                         .font(XiaoyaType.rounded(XiaoyaType.caption))
                                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                                     Spacer()
@@ -1141,9 +1182,28 @@ private struct EnglishBatchPlanSheet: View {
                                         .lineLimit(1)
                                 }
                             }
+                            if let revDays = preview.reviewSchedule?.filter({ $0.reviewCount > 0 }), !revDays.isEmpty {
+                                XiaoyaHairlineDivider()
+                                    .padding(.vertical, 4)
+                                Text("自动生成后续复习计划（未来 35 天 · 共 \(revDays.count) 个复习日）")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                ForEach(revDays.prefix(14)) { rd in
+                                    let modeDesc = rd.modes.map { "\($0.label) \($0.count)词" }.joined(separator: " · ")
+                                    HStack {
+                                        Text(rd.day)
+                                            .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
+                                        Text(modeDesc)
+                                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                            .lineLimit(1)
+                                        Spacer()
+                                    }
+                                }
+                            }
                         }
                     }
-                    .frame(maxHeight: 130)
+                    .frame(maxHeight: 190)
                     .padding(10)
                     .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }

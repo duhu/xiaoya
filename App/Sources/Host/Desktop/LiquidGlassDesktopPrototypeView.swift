@@ -459,6 +459,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                     accent: effectiveAccent,
                     ink: effectivePrimaryInk,
                     tensionStatus: homework.tensionStatus,
+                    rolloverPrompt: homework.activeRolloverPrompt,
+                    lastRollover: homework.undoableRollover,
+                    isApplyingRollover: homework.isApplyingRollover,
                     onComplete: { task in
                         homework.scheduleComplete(id: task.id) { error in
                             viewModel.showNotice(error, isError: true)
@@ -474,6 +477,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                             openChineseStudyQuickReading(taskId: task.id)
                         } else if task.isChineseDictation {
                             openChineseStudyQuickDictation()
+                        } else if task.isEnglishStudy {
+                            openEnglishStudy(initialScreen: .today)
+                            Task { await englishStudy.refreshAll() }
                         } else {
                             focusService.start(
                                 goal: task.focusGoalTitle,
@@ -497,6 +503,29 @@ struct LiquidGlassDesktopPrototypeView: View {
                             title: newTitle,
                             subject: newSubject,
                             estimatedMinutes: newMinutes
+                        )
+                    },
+                    onConfirmRollover: {
+                        homework.confirmRolloverShift(
+                            onCompleted: {
+                                Task { await englishStudy.refreshAll() }
+                            },
+                            onError: { err in
+                                viewModel.showNotice(err, isError: true)
+                            }
+                        )
+                    },
+                    onDismissRollover: {
+                        homework.dismissRolloverPrompt()
+                    },
+                    onUndoRollover: {
+                        homework.undoRolloverShift(
+                            onCompleted: {
+                                Task { await englishStudy.refreshAll() }
+                            },
+                            onError: { err in
+                                viewModel.showNotice(err, isError: true)
+                            }
                         )
                     }
                 )

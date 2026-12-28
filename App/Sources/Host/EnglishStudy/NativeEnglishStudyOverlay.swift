@@ -259,83 +259,86 @@ struct NativeEnglishStudyOverlay: View {
 
     private var todayView: some View {
         let c = controller.counts
-        let todayPlans = controller.snapshot?.todayPlans ?? []
-        let todayReviews = controller.snapshot?.todayReviewPlans ?? []
-        let threeSkillsDue = controller.snapshot?.threeSkillsDueWords ?? []
+        let activities = controller.todayStudyActivities
+        let summary = controller.todayStudySummary
+        let nextPending = activities.first(where: { !$0.isCompleted })
 
         return VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("今日默写")
+                    Text("今日英语学习")
                         .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("已会 \(c.mastered) 词 · 待复习错词 \(c.wrong) 词 · 四会默写与三会听读认同步自 28 天日历")
+                    let progressDesc: String = {
+                        if let summary, summary.totalSteps > 0 {
+                            return summary.allCompleted
+                                ? "今日 \(summary.totalSteps) 项学习已全部完成，作业塔已同步消块"
+                                : "今日进度 \(summary.completedSteps)/\(summary.totalSteps) 项 · 已会 \(c.mastered) 词 · 同步作业塔与艾宾浩斯日历"
+                        }
+                        return "已会 \(c.mastered) 词 · 待巩固错词 \(c.wrong) 词 · 选词后自动生成四步学习与 30+ 天复习计划"
+                    }()
+                    Text(progressDesc)
                         .font(XiaoyaType.rounded(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
-                Button {
-                    Task { await controller.startPrimaryTodayTask() }
-                } label: {
-                    Label("开始今日默写", systemImage: "pencil.and.outline")
+                if let nextPending {
+                    Button {
+                        Task { await controller.startStudyActivity(nextPending) }
+                    } label: {
+                        Label("开始：\(nextPending.title)", systemImage: activitySymbol(for: nextPending.mode))
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                } else if !activities.isEmpty {
+                    Button {
+                        Task { await controller.startPrimaryTodayTask() }
+                    } label: {
+                        Label("再练一遍", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true))
+                } else {
+                    Button {
+                        controller.isMultiSelectingWords = true
+                        controller.screen = .cards
+                    } label: {
+                        Label("去词库选词开练", systemImage: "checklist")
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                 }
-                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
             }
 
             HStack(alignment: .top, spacing: 18) {
-                // Left: Real synced tasks from backend (todayPlans + todayReviewPlans + three-skills recognition)
+                // Left: Unified sequential Today Study Checklist (Day-0 4-step + Round-based Ebbinghaus reviews)
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("今天要默的词（四会）")
-                            .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
-                            .foregroundStyle(XiaoyaPalette.ink)
+                        HStack(spacing: 8) {
+                            Text("今日学习清单")
+                                .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                            if let summary, summary.totalSteps > 0 {
+                                Text("\(summary.completedSteps)/\(summary.totalSteps) 项")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(summary.allCompleted ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2.5)
+                                    .background(
+                                        (summary.allCompleted ? accent : XiaoyaPalette.subtleSurface).opacity(summary.allCompleted ? 0.14 : 1),
+                                        in: Capsule()
+                                    )
+                            }
+                        }
                         Spacer()
                         Button("28 天日历") {
                             controller.screen = .calendar
                             Task { await controller.loadEnglishCalendar() }
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                        Button("去词库自选") {
+                        Button("去词库选词") {
+                            controller.isMultiSelectingWords = true
                             controller.screen = .cards
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    }
-
-                    if let missed = controller.snapshot?.calendarMissedSlots, !missed.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("有 \(missed.count) 组逾期未完成批次")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                    .foregroundStyle(XiaoyaPalette.statusCoral)
-                                Spacer()
-                                Button("去日历处理") {
-                                    controller.screen = .calendar
-                                    Task { await controller.loadEnglishCalendar() }
-                                }
-                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: XiaoyaPalette.statusCoral, compact: true))
-                            }
-                            ForEach(missed.prefix(2)) { ms in
-                                HStack(spacing: 8) {
-                                    Text("\(XiaoyaTextSanitizer.clean(ms.title))（原定 \(ms.scheduledDay.dropFirst(5)) · \(ms.wordCount) 词）")
-                                        .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Button("移至今天") {
-                                        let todayStr = controller.snapshot?.day ?? ""
-                                        Task {
-                                            await controller.mutateEnglishCalendar(
-                                                EnglishCalendarMutateRequest(action: "reschedule_slot", toDay: todayStr, slotId: ms.id),
-                                                successMessage: "已将逾期批次移至今天"
-                                            )
-                                        }
-                                    }
-                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                                }
-                            }
-                        }
-                        .padding(12)
-                        .background(XiaoyaPalette.statusCoral.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 
                     if let todayActual = controller.snapshot?.calendarToday?.actual, todayActual.sessionCount > 0 {
@@ -344,7 +347,7 @@ struct NativeEnglishStudyOverlay: View {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundStyle(accent)
-                            Text("今日已完成 \(todayActual.sessionCount) 场正式默写/打卡（\(todayActual.totalCount) 词 · 对 \(todayActual.correctCount) / 错 \(todayActual.wrongCount)\(accStr)\(unitStr)）")
+                            Text("今日已完成 \(todayActual.sessionCount) 场正式考核（\(todayActual.totalCount) 词 · 对 \(todayActual.correctCount) / 错 \(todayActual.wrongCount)\(accStr)\(unitStr)）")
                                 .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
                                 .foregroundStyle(XiaoyaPalette.ink)
                                 .lineLimit(2)
@@ -359,43 +362,13 @@ struct NativeEnglishStudyOverlay: View {
                         .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
 
-                    if todayPlans.isEmpty && todayReviews.isEmpty {
+                    if activities.isEmpty {
                         fallbackDueCard
                     } else {
-                        VStack(spacing: 12) {
-                            ForEach(todayPlans) { plan in
-                                dailyPlanCard(plan)
+                        VStack(spacing: 10) {
+                            ForEach(Array(activities.enumerated()), id: \.element.id) { idx, activity in
+                                studyActivityRow(index: idx + 1, activity: activity, isNext: nextPending?.id == activity.id)
                             }
-                            ForEach(todayReviews) { rp in
-                                reviewPlanCard(rp)
-                            }
-                        }
-                    }
-
-                    if !threeSkillsDue.isEmpty {
-                        XiaoyaHairlineDivider()
-                        HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("今日听读认（三会 · \(threeSkillsDue.count) 词）")
-                                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
-                                    .foregroundStyle(XiaoyaPalette.ink)
-                                Text("不考纸上拼写，听音选义 + 看完整单词跟读，走艾宾浩斯曲线")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-                            }
-                            Spacer()
-                            Button {
-                                Task {
-                                    await controller.startRecognitionCheck(
-                                        wordIds: threeSkillsDue.map(\.id),
-                                        title: "今日三会词听读认",
-                                        sessionDay: controller.snapshot?.day
-                                    )
-                                }
-                            } label: {
-                                Label("开始听读认", systemImage: "ear.and.waveform")
-                            }
-                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                         }
                     }
                 }
@@ -879,6 +852,95 @@ struct NativeEnglishStudyOverlay: View {
         .padding(.vertical, 10)
         .overlay(alignment: .bottom) { XiaoyaHairlineDivider() }
     }
+
+    private func activitySymbol(for mode: String) -> String {
+        switch mode {
+        case "en_to_zh": return "text.book.closed"
+        case "zh_to_en": return "character.book.closed"
+        case "listen_to_en": return "ear.and.waveform"
+        case "recognition": return "headphones"
+        default: return "pencil.and.outline"
+        }
+    }
+
+    private func studyActivityRow(index: Int, activity: EnglishStudyActivity, isNext: Bool) -> some View {
+        let done = activity.isCompleted
+        let preview = activity.previewWords.prefix(6).joined(separator: " · ")
+
+        return HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(done ? accent.opacity(0.16) : (isNext ? accent : XiaoyaPalette.subtleSurface))
+                    .frame(width: 26, height: 26)
+                if done {
+                    Image(systemName: "checkmark")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                } else {
+                    Text("\(index)")
+                        .font(XiaoyaType.mono(XiaoyaType.floor, weight: .bold))
+                        .foregroundStyle(isNext ? XiaoyaAccentContrast(accent).onFill : XiaoyaPalette.secondaryInk)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(activity.title)
+                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                        .foregroundStyle(done ? XiaoyaPalette.secondaryInk : XiaoyaPalette.ink)
+                    Text("\(activity.totalCount) 词")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(done ? XiaoyaPalette.tertiaryInk : XiaoyaAccentContrast(accent).onPaper)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            (done ? XiaoyaPalette.subtleSurface : accent.opacity(0.12)),
+                            in: Capsule()
+                        )
+                    if activity.mode == "dictation" {
+                        Text("仅四会")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    } else if activity.threeSkillsCount > 0 && activity.fourSkillsCount > 0 {
+                        Text("四会 \(activity.fourSkillsCount) + 三会 \(activity.threeSkillsCount)")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    }
+                }
+                Text(activity.subtitle)
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .lineLimit(1)
+                if !preview.isEmpty {
+                    Text(preview)
+                        .font(XiaoyaType.rounded(XiaoyaType.floor))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await controller.startStudyActivity(activity) }
+            } label: {
+                Text(done ? "已完成 · 再练" : (activity.remainingCount < activity.totalCount ? "继续(\(activity.remainingCount)词)" : "开始练习"))
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: isNext && !done, compact: true))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            done ? XiaoyaPalette.warmPaper.opacity(0.65) : (isNext ? accent.opacity(0.06) : XiaoyaPalette.warmPaper),
+            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(isNext && !done ? accent.opacity(0.45) : XiaoyaPalette.hairline, lineWidth: 1)
+        )
+    }
 }
 
 // MARK: - 3-Group Sidebar (日常学习 + 快速训练 2 项 + 专项训练 7 项)
@@ -892,7 +954,7 @@ private struct EnglishStudyGroupedSidebar: View {
         [
             XiaoyaWindowSidebarItem(
                 id: EnglishStudyScreen.today.sidebarId,
-                title: "今日默写",
+                title: "今日学习",
                 symbol: "sun.max",
                 badgeCount: controller.todayPendingTaskCount,
                 badgeIsWarning: false

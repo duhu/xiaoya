@@ -14,14 +14,19 @@ struct EnglishWordCardView: View {
     @State private var isShowingAddWordSheet = false
 
     private var visibleCatalogWords: [EnglishWordItem] {
+        var list = controller.catalogWords
         switch controller.masteryLevelFilter {
         case "four_skills":
-            return controller.catalogWords.filter { !$0.isThreeSkills }
+            list = list.filter { !$0.isThreeSkills }
         case "three_skills":
-            return controller.catalogWords.filter { $0.isThreeSkills }
+            list = list.filter { $0.isThreeSkills }
         default:
-            return controller.catalogWords
+            break
         }
+        if controller.customOnlyFilter {
+            list = list.filter { $0.isCustomAdded == true || $0.sourceType == "custom" }
+        }
+        return list
     }
 
     var body: some View {
@@ -82,6 +87,7 @@ struct EnglishWordCardView: View {
                         Button("英文选义") { startTrainingFromCatalog(wb: wb, kind: .enToZh) }
                         Button("中文选词") { startTrainingFromCatalog(wb: wb, kind: .zhToEn) }
                         Button("听音选义") { startTrainingFromCatalog(wb: wb, kind: .listenToZh) }
+                        Button("听音选词") { startTrainingFromCatalog(wb: wb, kind: .listenToEn) }
                         Button("单词拼写") { startTrainingFromCatalog(wb: wb, kind: .spellFull) }
                         Button("组合拼写") { startTrainingFromCatalog(wb: wb, kind: .spellChunks) }
                         Divider()
@@ -192,6 +198,26 @@ struct EnglishWordCardView: View {
                     }
                     .buttonStyle(WordbankHoverButtonStyle())
                 }
+
+                let customActive = controller.customOnlyFilter
+                Button {
+                    controller.customOnlyFilter.toggle()
+                    Task { await controller.loadCatalogEntries(resetOffset: true) }
+                } label: {
+                    let countSuffix = controller.catalogCustomCount > 0 ? " (\(controller.catalogCustomCount))" : ""
+                    Text("自加\(countSuffix)")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: customActive ? .semibold : .medium))
+                        .monospacedDigit()
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(customActive ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                        .background(customActive ? accent.opacity(0.15) : XiaoyaPalette.subtleSurface, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(customActive ? accent.opacity(0.45) : .clear, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(WordbankHoverButtonStyle())
+                .help("仅筛选手动或拍照自加的词汇")
             }
 
             HStack(spacing: 6) {
@@ -239,7 +265,7 @@ struct EnglishWordCardView: View {
 
     private var wordListColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(currentCatalogHeading)
                     .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                     .foregroundStyle(XiaoyaPalette.ink)
@@ -248,8 +274,75 @@ struct EnglishWordCardView: View {
                     .font(XiaoyaType.rounded(XiaoyaType.caption))
                     .monospacedDigit()
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
+                Button {
+                    controller.isMultiSelectingWords.toggle()
+                    if !controller.isMultiSelectingWords {
+                        controller.selectedWordIdsForFirstLearn.removeAll()
+                    }
+                } label: {
+                    Label(
+                        controller.isMultiSelectingWords ? "取消多选" : "选词开练",
+                        systemImage: controller.isMultiSelectingWords ? "xmark" : "checklist"
+                    )
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: controller.isMultiSelectingWords, compact: true))
+                .disabled(visibleCatalogWords.isEmpty)
             }
             .padding(.bottom, 10)
+
+            if controller.isMultiSelectingWords {
+                let pickedCount = controller.selectedWordIdsForFirstLearn.count
+                HStack(spacing: 8) {
+                    Text("已选 \(pickedCount) 词")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                    Button("全选本页") {
+                        for w in visibleCatalogWords {
+                            controller.selectedWordIdsForFirstLearn.insert(w.id)
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    if pickedCount > 0 {
+                        Button("清空") {
+                            controller.selectedWordIdsForFirstLearn.removeAll()
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    }
+                    Spacer()
+                    Button(controller.isStartingFirstLearn ? "生成中…" : "仅首次默写") {
+                        let ids = visibleCatalogWords.map(\.id).filter { controller.selectedWordIdsForFirstLearn.contains($0) }
+                        let extraIds = controller.selectedWordIdsForFirstLearn.filter { !ids.contains($0) }
+                        Task {
+                            _ = await controller.startFirstLearn(
+                                wordIds: ids + Array(extraIds),
+                                title: "\(currentCatalogHeading) 首次默写",
+                                mode: "dictation_only"
+                            )
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(pickedCount == 0 || controller.isStartingFirstLearn)
+
+                    Button(controller.isStartingFirstLearn ? "生成中…" : "设为今日学习（上作业塔）") {
+                        let ids = visibleCatalogWords.map(\.id).filter { controller.selectedWordIdsForFirstLearn.contains($0) }
+                        let extraIds = controller.selectedWordIdsForFirstLearn.filter { !ids.contains($0) }
+                        Task {
+                            _ = await controller.startFirstLearn(
+                                wordIds: ids + Array(extraIds),
+                                title: "\(currentCatalogHeading) 首次学习",
+                                mode: "full_4step"
+                            )
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                    .disabled(pickedCount == 0 || controller.isStartingFirstLearn)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .padding(.bottom, 10)
+            }
 
             XiaoyaHairlineDivider()
 
@@ -315,6 +408,24 @@ struct EnglishWordCardView: View {
                 : item.status == "mastered" ? accent : XiaoyaPalette.tertiaryInk
 
         return HStack(spacing: 10) {
+            if controller.isMultiSelectingWords {
+                let checked = controller.selectedWordIdsForFirstLearn.contains(item.id)
+                Button {
+                    if checked {
+                        controller.selectedWordIdsForFirstLearn.remove(item.id)
+                    } else {
+                        controller.selectedWordIdsForFirstLearn.insert(item.id)
+                    }
+                } label: {
+                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(checked ? accent : XiaoyaPalette.tertiaryInk)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+            }
+
             Button {
                 controller.selectWord(item)
                 controller.speakWord(item.word)

@@ -805,6 +805,43 @@ public actor PlatformPairingClient {
         ], scope: scope, as: HomeworkTaskEnvelope.self).task
     }
 
+    public func confirmHomeworkRollover(
+        day: String,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkRolloverActionResponse {
+        try await postHomeworkRollover([
+            "action": .string("confirm"),
+            "date": .string(day),
+        ], scope: scope)
+    }
+
+    public func undoHomeworkRollover(
+        day: String,
+        rolloverId: String? = nil,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkRolloverActionResponse {
+        var payload: [String: JSONValue] = [
+            "action": .string("undo"),
+            "date": .string(day),
+        ]
+        if let rolloverId, !rolloverId.isEmpty {
+            payload["rolloverId"] = .string(rolloverId)
+        }
+        return try await postHomeworkRollover(payload, scope: scope)
+    }
+
+    private func postHomeworkRollover(
+        _ payload: [String: JSONValue],
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformHomeworkRolloverActionResponse {
+        let binding = try homeworkBinding(scope)
+        var request = binding.request(path: "homework/rollover")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        return try await homeworkResponse(request, binding: binding, as: PlatformHomeworkRolloverActionResponse.self)
+    }
+
     private struct HomeworkTaskEnvelope: Decodable {
         let task: PlatformHomeworkTask
 

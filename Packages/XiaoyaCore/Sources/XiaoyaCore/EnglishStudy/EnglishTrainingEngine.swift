@@ -19,10 +19,11 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
     case selfCheck = "train_self_check"
     case speedListen = "train_speed_listen"
 
-    // 专项训练 (7)
+    // 专项训练 (8)
     case enToZh = "train_en_to_zh"
     case zhToEn = "train_zh_to_en"
     case listenToZh = "train_listen_to_zh"
+    case listenToEn = "train_listen_to_en"
     case spellFull = "train_spell_full"
     case spellChunks = "train_spell_chunks"
     case spellCloze = "train_spell_cloze"
@@ -34,7 +35,7 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
         switch self {
         case .selfCheck, .speedListen:
             return .quick
-        case .enToZh, .zhToEn, .listenToZh, .spellFull, .spellChunks, .spellCloze, .speakCloze:
+        case .enToZh, .zhToEn, .listenToZh, .listenToEn, .spellFull, .spellChunks, .spellCloze, .speakCloze:
             return .specialized
         }
     }
@@ -54,6 +55,7 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
         case .enToZh: return "英文选义"
         case .zhToEn: return "中文选词"
         case .listenToZh: return "听音选义"
+        case .listenToEn: return "听音选词"
         case .spellFull: return "单词拼写"
         case .spellChunks: return "组合拼写"
         case .spellCloze: return "填空拼写"
@@ -68,6 +70,7 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
         case .enToZh: return "阅读"
         case .zhToEn: return "阅读"
         case .listenToZh: return "听力"
+        case .listenToEn: return "听力"
         case .spellFull: return "写作"
         case .spellChunks: return "写作"
         case .spellCloze: return "写作"
@@ -82,6 +85,7 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
         case .enToZh: return "text.book.closed"
         case .zhToEn: return "character.book.closed"
         case .listenToZh: return "ear"
+        case .listenToEn: return "ear.and.waveform"
         case .spellFull: return "keyboard"
         case .spellChunks: return "puzzlepiece.extension"
         case .spellCloze: return "square.and.pencil"
@@ -96,6 +100,7 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
         case .enToZh: return "看英文单词，四选一挑出正确中文释义"
         case .zhToEn: return "看中文释义，四选一挑出正确英文单词"
         case .listenToZh: return "纯听美式发音，四选一听辨中文释义"
+        case .listenToEn: return "纯听美式发音，四选一挑出正确英文单词"
         case .spellFull: return "听音看义，用键盘直接盲拼完整单词"
         case .spellChunks: return "把自然拼读音节块像积木一样拼回原词"
         case .spellCloze: return "补全空缺的关键字母，轻松过渡到全拼"
@@ -113,7 +118,7 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
             return "1-4 选答案  ·  R 重播美音  ·  Space / Enter 下一题"
         case .zhToEn:
             return "1-4 选答案  ·  R 听正确答案发音  ·  Space / Enter 下一题"
-        case .listenToZh:
+        case .listenToZh, .listenToEn:
             return "1-4 选答案  ·  R 常速重播  ·  S 慢速重播  ·  Space / Enter 下一题"
         case .spellFull:
             return "A-Z 直接拼写  ·  Backspace 删字  ·  Tab 提示一字母  ·  Cmd+R 重播  ·  Enter 提交"
@@ -132,13 +137,17 @@ public enum EnglishTrainingKind: String, Codable, Sendable, CaseIterable, Identi
         self == .spellFull || self == .spellCloze
     }
 
+    public var isSpellingMode: Bool {
+        self == .spellFull || self == .spellChunks || self == .spellCloze
+    }
+
     public var isChoiceMode: Bool {
-        self == .enToZh || self == .zhToEn || self == .listenToZh
+        self == .enToZh || self == .zhToEn || self == .listenToZh || self == .listenToEn
     }
 
     public func encouragement(stars: Int) -> String {
         switch (self, stars) {
-        case (.listenToZh, 3), (.speedListen, 3):
+        case (.listenToZh, 3), (.listenToEn, 3), (.speedListen, 3):
             return "顺风耳大通关！听音辨词又快又准"
         case (.spellFull, 3), (.spellCloze, 3):
             return "键盘拼写小能手！字母全都分毫不差"
@@ -191,9 +200,14 @@ public struct EnglishTrainingWordCard: Equatable, Sendable, Identifiable {
     public let tagBook: String
     public let tagUnit: String
     public let status: String
+    public let masteryLevel: String
     public let wrongCount: Int
     public let structureHint: String
     public let phonicsNotes: [EnglishTrainingPhonicsNote]
+
+    public var isThreeSkills: Bool {
+        masteryLevel == "three_skills"
+    }
 
     public init(
         id: String,
@@ -208,6 +222,7 @@ public struct EnglishTrainingWordCard: Equatable, Sendable, Identifiable {
         tagBook: String = "",
         tagUnit: String = "",
         status: String = "new",
+        masteryLevel: String = "four_skills",
         wrongCount: Int = 0,
         structureHint: String = "",
         phonicsNotes: [EnglishTrainingPhonicsNote] = []
@@ -224,6 +239,7 @@ public struct EnglishTrainingWordCard: Equatable, Sendable, Identifiable {
         self.tagBook = tagBook
         self.tagUnit = tagUnit
         self.status = status
+        self.masteryLevel = masteryLevel == "three_skills" ? "three_skills" : "four_skills"
         self.wrongCount = wrongCount
         self.structureHint = structureHint
         self.phonicsNotes = phonicsNotes
@@ -391,6 +407,16 @@ public enum EnglishTrainingEngine {
     ]
 
     private static let vowels: Set<Character> = ["a", "e", "i", "o", "u", "y"]
+
+    // MARK: 0. Mastery-Level Eligibility Guard (Three-Skills Excluded from Spelling)
+
+    public static func filterCards(
+        _ cards: [EnglishTrainingWordCard],
+        for kind: EnglishTrainingKind
+    ) -> [EnglishTrainingWordCard] {
+        guard kind.isSpellingMode else { return cards }
+        return cards.filter { !$0.isThreeSkills }
+    }
 
     // MARK: 1. 4-Choice Question Generator
 

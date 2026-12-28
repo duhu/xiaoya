@@ -170,6 +170,8 @@ public struct EnglishWordbookUnitSummary: Codable, Equatable, Identifiable, Send
     public let unitTag: String
     public let label: String?
     public let count: Int
+    public let builtinCount: Int?
+    public let customCount: Int?
     public var id: String { unitTag }
 }
 
@@ -180,6 +182,8 @@ public struct EnglishWordbookSummary: Codable, Equatable, Identifiable, Sendable
     public let level: String
     public let description: String
     public let wordCount: Int
+    public let builtinWordCount: Int?
+    public let customAddedCount: Int?
     public let isPublic: Bool?
     public let units: [EnglishWordbookUnitSummary]?
 }
@@ -283,6 +287,7 @@ public struct EnglishWordbookEntryItem: Codable, Equatable, Identifiable, Sendab
 
 public struct EnglishWordbookEntriesResponse: Codable, Equatable, Sendable {
     public let total: Int
+    public let customCount: Int?
     public let limit: Int
     public let offset: Int
     public let entries: [EnglishWordbookEntryItem]
@@ -333,7 +338,7 @@ public struct EnglishSettings: Codable, Equatable, Sendable {
         ebbinghausIntervals: [1, 2, 4, 7, 15, 30],
         dailyReviewLimit: 20,
         wrongResetPolicy: "reset_to_zero",
-        masteryRule: "streak_3",
+        masteryRule: "ebbinghaus_7",
         defaultPromptMode: "zh",
         ttsRate: 0.9,
         ttsRepeats: 2,
@@ -373,6 +378,8 @@ public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
     public let dueWords: [EnglishWordItem]
     public let threeSkillsDueWords: [EnglishWordItem]?
     public let calendarToday: EnglishCalendarDay?
+    public let studyActivities: [EnglishStudyActivity]?
+    public let studySummary: EnglishStudySummary?
     public let calendarMissedSlots: [EnglishCalendarMissedSlot]?
     public let wrongWords: [EnglishWordItem]?
     public let todayPlans: [EnglishDictationPlan]
@@ -672,6 +679,7 @@ extension PlatformPairingClient {
         unit: String = "",
         query: String = "",
         masteryLevel: String = "",
+        customOnly: Bool = false,
         limit: Int = 100,
         offset: Int = 0
     ) async throws -> EnglishWordbookEntriesResponse {
@@ -687,6 +695,7 @@ extension PlatformPairingClient {
             if !unit.isEmpty { items.append(URLQueryItem(name: "unit", value: unit)) }
             if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
             if !masteryLevel.isEmpty { items.append(URLQueryItem(name: "masteryLevel", value: masteryLevel)) }
+            if customOnly { items.append(URLQueryItem(name: "customOnly", value: "1")) }
             components.queryItems = items
             request.url = components.url
         }
@@ -789,7 +798,8 @@ extension PlatformPairingClient {
         promptMode: String = "zh",
         wordIds: [String]? = nil,
         scope: EnglishPlanScope? = nil,
-        sessionDay: String? = nil
+        sessionDay: String? = nil,
+        planContext: String? = nil
     ) async throws -> EnglishSessionCreateResponse {
         struct Body: Encodable {
             let kind: String
@@ -799,6 +809,7 @@ extension PlatformPairingClient {
             let wordIds: [String]?
             let scope: EnglishPlanScope?
             let sessionDay: String?
+            let planContext: String?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -807,7 +818,16 @@ extension PlatformPairingClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(
-            Body(kind: kind, planId: planId, reviewPlanId: reviewPlanId, promptMode: promptMode, wordIds: wordIds, scope: scope, sessionDay: sessionDay)
+            Body(
+                kind: kind,
+                planId: planId,
+                reviewPlanId: reviewPlanId,
+                promptMode: promptMode,
+                wordIds: wordIds,
+                scope: scope,
+                sessionDay: sessionDay,
+                planContext: planContext
+            )
         )
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
@@ -1169,6 +1189,24 @@ extension PlatformPairingClient {
             throw err
         }
     }
+
+    public func startEnglishFirstLearn(_ payload: EnglishFirstLearnRequest) async throws -> EnglishFirstLearnResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "english/study/start-first-learn")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await performRawRequest(req)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishFirstLearnResponse.self, from: data)
+    }
 }
 
 public struct EnglishWordImportResponse: Decodable, Sendable {
@@ -1196,6 +1234,8 @@ public struct EnglishCalendarWordItem: Codable, Equatable, Identifiable, Sendabl
     public let pinnedDay: String?
     public let bucket: String
     public let reason: String
+    public let practiceMode: String?
+    public let practiceModeLabel: String?
 
     public var isThreeSkills: Bool { masteryLevel == "three_skills" }
     public var displayChunks: [String] {
@@ -1295,6 +1335,104 @@ public struct EnglishCalendarActualSummary: Codable, Equatable, Sendable {
     public let items: [EnglishCalendarActualItem]?
 }
 
+public struct EnglishStudyActivity: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { stepKey }
+    public let stepKey: String
+    public let mode: String
+    public let sessionKind: String
+    public let title: String
+    public let subtitle: String
+    public let status: String
+    public let totalCount: Int
+    public let completedCount: Int
+    public let remainingCount: Int
+    public let newCount: Int
+    public let reviewCount: Int
+    public let wrongCount: Int
+    public let fourSkillsCount: Int
+    public let threeSkillsCount: Int
+    public let wordIds: [String]
+    public let remainingWordIds: [String]
+    public let previewWords: [String]
+
+    public var isCompleted: Bool { status == "completed" }
+}
+
+public struct EnglishStudySummary: Codable, Equatable, Sendable {
+    public let totalSteps: Int
+    public let completedSteps: Int
+    public let pendingSteps: Int
+    public let allCompleted: Bool
+}
+
+public struct EnglishReviewModeCount: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { mode }
+    public let mode: String
+    public let label: String
+    public let count: Int
+}
+
+public struct EnglishReviewScheduleDay: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { day }
+    public let day: String
+    public let weekday: Int?
+    public let newCount: Int?
+    public let reviewCount: Int
+    public let wrongCount: Int
+    public let totalCount: Int
+    public let modes: [EnglishReviewModeCount]
+}
+
+public struct EnglishFirstLearnRequest: Encodable, Sendable {
+    public let wordIds: [String]?
+    public let words: [String]?
+    public let lines: String?
+    public let bookCode: String?
+    public let unitTag: String?
+    public let masteryLevel: String?
+    public let studyDay: String?
+    public let title: String?
+    public let mode: String
+    public let resetToNew: Bool?
+
+    public init(
+        wordIds: [String]? = nil,
+        words: [String]? = nil,
+        lines: String? = nil,
+        bookCode: String? = nil,
+        unitTag: String? = nil,
+        masteryLevel: String? = nil,
+        studyDay: String? = nil,
+        title: String? = nil,
+        mode: String = "full_4step",
+        resetToNew: Bool? = nil
+    ) {
+        self.wordIds = wordIds
+        self.words = words
+        self.lines = lines
+        self.bookCode = bookCode
+        self.unitTag = unitTag
+        self.masteryLevel = masteryLevel
+        self.studyDay = studyDay
+        self.title = title
+        self.mode = mode
+        self.resetToNew = resetToNew
+    }
+}
+
+public struct EnglishFirstLearnResponse: Decodable, Equatable, Sendable {
+    public let studyDay: String
+    public let mode: String
+    public let wordCount: Int
+    public let fourSkillsCount: Int
+    public let threeSkillsCount: Int
+    public let wordIds: [String]
+    public let studyActivities: [EnglishStudyActivity]
+    public let studySummary: EnglishStudySummary
+    public let reviewPreview: [EnglishReviewScheduleDay]
+    public let homeworkTask: PlatformHomeworkTask?
+}
+
 public struct EnglishCalendarDay: Codable, Equatable, Identifiable, Sendable {
     public var id: String { day }
     public let day: String
@@ -1307,6 +1445,8 @@ public struct EnglishCalendarDay: Codable, Equatable, Identifiable, Sendable {
     public let reviewPlans: [EnglishCalendarReviewPlanBrief]?
     public let actual: EnglishCalendarActualSummary?
     public let counts: EnglishCalendarDayCounts
+    public let studyActivities: [EnglishStudyActivity]?
+    public let studySummary: EnglishStudySummary?
     public let fourSkillsItems: [EnglishCalendarWordItem]
     public let threeSkillsItems: [EnglishCalendarWordItem]
     public let deferredWrong: [EnglishCalendarWordItem]
@@ -1420,6 +1560,8 @@ public struct EnglishBatchPlanResponse: Decodable, Equatable, Sendable {
     public let skippedStudiedCount: Int?
     public let skippedQueuedCount: Int?
     public let slots: [EnglishBatchPlanSlotPreview]
+    public let reviewSchedule: [EnglishReviewScheduleDay]?
+    public let reviewIntervals: [Int]?
 }
 
 public struct EnglishCalendarMutateRequest: Encodable, Sendable {
