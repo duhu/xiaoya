@@ -121,6 +121,98 @@ public struct PlatformDictationCalendarLessonRef: Codable, Equatable, Identifiab
     }
 }
 
+public struct PlatformDictationCalendarActualLesson: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let lessonNo: Int
+    public let textbookLessonNo: Int?
+    public let displayLabel: String?
+    public let title: String
+
+    public var resolvedLabel: String {
+        if let lbl = displayLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !lbl.isEmpty {
+            return lbl
+        }
+        if let tb = textbookLessonNo {
+            return "第\(tb)课"
+        }
+        return "第\(lessonNo)课"
+    }
+}
+
+public struct PlatformDictationCalendarActualSession: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { sessionId }
+    public let sessionId: String
+    public let time: String
+    public let kind: String
+    public let track: String
+    public let trackLabel: String
+    public let lessonIds: [String]
+    public let lessonLabels: [String]
+    public let totalCount: Int
+    public let correctCount: Int
+    public let wrongCount: Int
+    public let accuracy: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId, time, kind, track, trackLabel, lessonIds, lessonLabels
+        case totalCount, correctCount, wrongCount, accuracy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try c.decode(String.self, forKey: .sessionId)
+        time = try c.decodeIfPresent(String.self, forKey: .time) ?? ""
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "combined"
+        track = try c.decodeIfPresent(String.self, forKey: .track) ?? "calendar"
+        trackLabel = try c.decodeIfPresent(String.self, forKey: .trackLabel) ?? "默写"
+        lessonIds = try c.decodeIfPresent([String].self, forKey: .lessonIds) ?? []
+        lessonLabels = try c.decodeIfPresent([String].self, forKey: .lessonLabels) ?? []
+        totalCount = try c.decodeIfPresent(Int.self, forKey: .totalCount) ?? 0
+        correctCount = try c.decodeIfPresent(Int.self, forKey: .correctCount) ?? 0
+        wrongCount = try c.decodeIfPresent(Int.self, forKey: .wrongCount) ?? 0
+        accuracy = try c.decodeIfPresent(Double.self, forKey: .accuracy)
+    }
+}
+
+public struct PlatformDictationCalendarWordSchedule: Codable, Equatable, Sendable {
+    public let plannedDay: String?
+    public let bucket: String
+    public let reason: String
+    public let lessonId: String?
+    public let lessonLabel: String?
+    public let isOverdue: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case plannedDay, bucket, reason, lessonId, lessonLabel, isOverdue
+    }
+
+    public init(
+        plannedDay: String?,
+        bucket: String,
+        reason: String,
+        lessonId: String? = nil,
+        lessonLabel: String? = nil,
+        isOverdue: Bool = false
+    ) {
+        self.plannedDay = plannedDay
+        self.bucket = bucket
+        self.reason = reason
+        self.lessonId = lessonId
+        self.lessonLabel = lessonLabel
+        self.isOverdue = isOverdue
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        plannedDay = try c.decodeIfPresent(String.self, forKey: .plannedDay)
+        bucket = try c.decodeIfPresent(String.self, forKey: .bucket) ?? ""
+        reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
+        lessonId = try c.decodeIfPresent(String.self, forKey: .lessonId)
+        lessonLabel = try c.decodeIfPresent(String.self, forKey: .lessonLabel)
+        isOverdue = try c.decodeIfPresent(Bool.self, forKey: .isOverdue) ?? false
+    }
+}
+
 public struct PlatformDictationCalendarActualItem: Codable, Equatable, Identifiable, Sendable {
     public var id: String { text }
     public let text: String
@@ -129,6 +221,7 @@ public struct PlatformDictationCalendarActualItem: Codable, Equatable, Identifia
     public let nextStage: Int?
     public let nextReviewDay: String?
     public let isExercise: Bool
+    public let lessonLabel: String?
 }
 
 public struct PlatformDictationCalendarActualSummary: Codable, Equatable, Sendable {
@@ -137,6 +230,8 @@ public struct PlatformDictationCalendarActualSummary: Codable, Equatable, Sendab
     public let correctCount: Int
     public let wrongCount: Int
     public let accuracy: Double?
+    public let lessons: [PlatformDictationCalendarActualLesson]?
+    public let sessions: [PlatformDictationCalendarActualSession]?
     public let items: [PlatformDictationCalendarActualItem]
 }
 
@@ -221,6 +316,7 @@ public struct PlatformDictationCalendarResponse: Codable, Equatable, Sendable {
     public let daysCount: Int
     public let poolOverview: PlatformDictationCalendarPoolOverview
     public let days: [PlatformDictationCalendarDay]
+    public let wordSchedule: [String: PlatformDictationCalendarWordSchedule]?
 }
 
 public struct PlatformChineseStudyWordCreateEntry: Encodable, Equatable, Sendable {
@@ -618,6 +714,35 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(PlatformChineseStudyWordResponse.self, from: data).word
+    }
+
+    public func updateChineseStudyLesson(
+        lessonId: String,
+        scheduledDay: String? = nil,
+        status: String? = nil
+    ) async throws -> DictationLesson {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        struct PatchPayload: Encodable {
+            let scheduledDay: String?
+            let status: String?
+        }
+        struct LessonResp: Decodable {
+            let lesson: DictationLesson
+        }
+        let encodedId = lessonId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? lessonId
+        var req = binding.request(path: "chinese-study/lessons/\(encodedId)")
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(PatchPayload(scheduledDay: scheduledDay, status: status))
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(LessonResp.self, from: data).lesson
     }
 
     public func deleteChineseStudyWord(wordId: String) async throws -> PlatformChineseStudyDeleteWordResponse {

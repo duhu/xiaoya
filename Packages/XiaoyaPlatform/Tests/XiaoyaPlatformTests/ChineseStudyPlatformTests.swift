@@ -288,4 +288,49 @@ struct ChineseStudyPlatformTests {
         #expect(graded.correctCount == 1)
         #expect(graded.items[1].errorType == "typo_in_meaning")
     }
+
+    @Test("TodaySessionState and calendar actual/wordSchedule DTOs decode forward and backward compatibly")
+    func todaySessionAndCalendarDTODecoding() throws {
+        // Legacy cached snapshot without lessonIds / lessonLabels
+        let legacySessionJSON = """
+        {"sessionId":"sess-1","day":"2026-12-27","submitted":true,"items":[]}
+        """.data(using: .utf8)!
+        let legacySess = try JSONDecoder().decode(ChineseStudyTodaySessionState.self, from: legacySessionJSON)
+        #expect(legacySess.lessonIds.isEmpty)
+        #expect(legacySess.lessonLabels.isEmpty)
+
+        // New snapshot with lessonIds / lessonLabels
+        let richSessionJSON = """
+        {"sessionId":"sess-2","day":"2026-12-27","submitted":true,"lessonIds":["ls_d06","ls_d08"],"lessonLabels":["语文园地三","第12课"],"items":[]}
+        """.data(using: .utf8)!
+        let richSess = try JSONDecoder().decode(ChineseStudyTodaySessionState.self, from: richSessionJSON)
+        #expect(richSess.lessonIds == ["ls_d06", "ls_d08"])
+        #expect(richSess.lessonLabels == ["语文园地三", "第12课"])
+
+        // Enriched actual summary + wordSchedule decoding
+        let actualJSON = """
+        {
+          "sessionCount": 1,
+          "totalCount": 10,
+          "correctCount": 8,
+          "wrongCount": 2,
+          "accuracy": 80.0,
+          "lessons": [{"id":"ls_d08","lessonNo":8,"textbookLessonNo":12,"displayLabel":"第12课","title":"总也倒不了的老屋"}],
+          "sessions": [{"sessionId":"sess-2","time":"20:56","kind":"combined","track":"calendar","trackLabel":"日常计划","lessonIds":["ls_d08"],"lessonLabels":["第12课"],"totalCount":10,"correctCount":8,"wrongCount":2,"accuracy":80.0}],
+          "items": [{"text":"准备","isWrong":false,"prevStage":0,"nextStage":3,"nextReviewDay":null,"isExercise":false,"lessonLabel":"第12课"}]
+        }
+        """.data(using: .utf8)!
+        let actual = try JSONDecoder().decode(PlatformDictationCalendarActualSummary.self, from: actualJSON)
+        #expect(actual.lessons?.first?.resolvedLabel == "第12课")
+        #expect(actual.sessions?.first?.trackLabel == "日常计划")
+        #expect(actual.items.first?.lessonLabel == "第12课")
+
+        let schedJSON = """
+        {"plannedDay":"2026-12-25","bucket":"missed_lesson","reason":"漏课未默 · 第11课","lessonId":"ls_d07","lessonLabel":"第11课","isOverdue":true}
+        """.data(using: .utf8)!
+        let sched = try JSONDecoder().decode(PlatformDictationCalendarWordSchedule.self, from: schedJSON)
+        #expect(sched.bucket == "missed_lesson")
+        #expect(sched.isOverdue == true)
+        #expect(sched.lessonLabel == "第11课")
+    }
 }

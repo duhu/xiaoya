@@ -832,15 +832,39 @@ struct NativeChineseStudyOverlay: View {
             }
             return "自由选课：\(lessonPart)"
         }()
+        let todayScheduledLessons = controller.snapshot.lessons
+            .filter {
+                $0.scheduledDay == controller.snapshot.day
+                    && $0.mode == .wordList
+                    && $0.status != .skipped
+                    && !($0.status == .completed && $0.completedDay != nil && $0.completedDay! < controller.snapshot.day)
+            }
+            .sorted { $0.lessonNo < $1.lessonNo }
+        let todayLessonSummary = todayScheduledLessons
+            .map { ChineseStudyController.formattedLessonDisplayTitle($0) }
+            .joined(separator: "、")
+        let todayDoneLessonSummary = controller.snapshot.todaySession.lessonLabels
+            .map { XiaoyaTextSanitizer.clean($0) }
+            .joined(separator: "、")
+        let missedLessons = controller.missedDictationLessons
         let planSubtitle: String = {
             if isCustomLessons { return customSubtitle }
             if dictDone {
+                let donePrefix = todayDoneLessonSummary.isEmpty ? "" : "已默 \(todayDoneLessonSummary) · "
                 if !remainingReviews.isEmpty {
-                    return "已完成今日默写，另有 \(remainingReviews.count) 个到期复习待重默"
+                    return "\(donePrefix)另有 \(remainingReviews.count) 个到期复习待重默"
                 }
-                return wrongCount == 0 ? "今天全对过关，随时可以点开看默写单" : "已完成今日默写，错题可一键复测"
+                return wrongCount == 0
+                    ? "\(donePrefix)今天全对过关，随时可以点开看默写单"
+                    : "\(donePrefix)已完成今日默写，错题可一键复测"
             }
             if dictCount > 0 {
+                if !todayLessonSummary.isEmpty {
+                    if !reviewItems.isEmpty {
+                        return "今日 \(todayLessonSummary) + 到期复习 \(reviewItems.count) 题，一次默完"
+                    }
+                    return "今日 \(todayLessonSummary)（共 \(dictCount) 题）"
+                }
                 if !reviewItems.isEmpty && !lessonLabels.isEmpty {
                     return "本课 \(lessonLabels.count) 题 + 到期复习 \(reviewItems.count) 题，一次默完"
                 }
@@ -870,6 +894,35 @@ struct NativeChineseStudyOverlay: View {
             )
 
             XiaoyaHairlineDivider()
+
+            if !isCustomLessons && !missedLessons.isEmpty {
+                let missedNames = missedLessons
+                    .prefix(2)
+                    .map { ChineseStudyController.formattedLessonDisplayTitle($0) }
+                    .joined(separator: "、")
+                let suffix = missedLessons.count > 2 ? "等 \(missedLessons.count) 课" : ""
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(coralRed)
+                    Text("往期未默：\(missedNames)\(suffix)")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(coralRed)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Button("查看补默") {
+                        controller.openDictationCalendar()
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: coralRed, compact: true))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(coralRed.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(coralRed.opacity(0.24), lineWidth: 1)
+                )
+            }
 
             // Main Body: Fixed header/footer with dedicated vertical ScrollView so long daily word lists never overflow the shell.
             if showCompletedLedger {
@@ -1958,7 +2011,12 @@ struct NativeChineseStudyOverlay: View {
                             tint: wrongCount == 0 ? brandGreen : coralRed
                         )
                     }
-                    Text("\(controller.snapshot.day.rawValue) · 查看各题答案和下次复习日期")
+                    let sessionLessonsText = controller.snapshot.todaySession.lessonLabels
+                        .map { XiaoyaTextSanitizer.clean($0) }
+                        .joined(separator: "、")
+                    Text(sessionLessonsText.isEmpty
+                        ? "\(controller.snapshot.day.rawValue) · 查看各题答案和下次复习日期"
+                        : "\(controller.snapshot.day.rawValue) · 本次课次：\(sessionLessonsText)")
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                 }

@@ -202,10 +202,12 @@ struct ChineseDictationCalendarView: View {
         let isSelected = (selectedDayData?.day == day.day)
         let errorTotal = day.counts.errorReview + day.counts.weeklyRollover
         let hasDeferred = day.counts.deferredErrors > 0 || day.counts.deferredLookups > 0
+        let hasMissedLesson = day.lessons.contains(where: \.isMissed)
 
         let bg: Color = {
             if isSelected { return accent.opacity(0.11) }
             if day.isToday { return accent.opacity(0.05) }
+            if day.isPast && hasMissedLesson { return coralRed.opacity(0.06) }
             if day.isWeeklyRolloverDay && !day.isPast { return paperBg }
             if day.isPast { return XiaoyaPalette.subtleSurface.opacity(0.45) }
             return XiaoyaPalette.cardSurface
@@ -213,6 +215,7 @@ struct ChineseDictationCalendarView: View {
 
         let border: Color = {
             if isSelected { return accent }
+            if day.isPast && hasMissedLesson { return coralRed.opacity(0.45) }
             if day.isToday { return accent.opacity(0.45) }
             return ink.opacity(day.isPast ? 0.05 : 0.08)
         }()
@@ -234,17 +237,21 @@ struct ChineseDictationCalendarView: View {
                 } else {
                     Text(dayCellDateLabel(day.day))
                         .font(.system(size: 13.5, weight: isSelected ? .heavy : .semibold, design: .monospaced))
-                        .foregroundStyle(isSelected ? accent : (day.isPast ? muted : ink))
+                        .foregroundStyle(isSelected ? accent : (hasMissedLesson ? coralRed : (day.isPast ? muted : ink)))
                         .frame(height: 19)
                 }
 
-                // Row 2: Essential status (past checkmark OR planned total count)
+                // Row 2: Essential status (past checkmark/missed OR planned total count)
                 Group {
                     if day.isPast {
                         if let act = day.actual {
                             Image(systemName: act.wrongCount == 0 ? "checkmark.circle.fill" : "circle.inset.filled")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(act.wrongCount == 0 ? accent : warmAmber)
+                        } else if hasMissedLesson {
+                            Image(systemName: "exclamationmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(coralRed)
                         } else {
                             Color.clear
                         }
@@ -263,9 +270,13 @@ struct ChineseDictationCalendarView: View {
                 }
                 .frame(height: 16)
 
-                // Row 3: Source indicator dots (only for today & future planned days)
+                // Row 3: Source indicator dots (plus missed-lesson coral dot on past days)
                 HStack(spacing: 3) {
-                    if !day.isPast && day.counts.total > 0 {
+                    if day.isPast {
+                        if hasMissedLesson {
+                            Circle().fill(coralRed).frame(width: 5, height: 5)
+                        }
+                    } else if day.counts.total > 0 {
                         if day.counts.pinned > 0 {
                             Circle().fill(ink).frame(width: 5, height: 5)
                         }
@@ -328,18 +339,44 @@ struct ChineseDictationCalendarView: View {
             XiaoyaHairlineDivider()
 
             if !ov.missedLessons.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                let todayRaw = controller.dictationCalendar?.today ?? controller.snapshot.day.rawValue
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Circle().fill(coralRed).frame(width: 7, height: 7)
                         Text("有 \(ov.missedLessons.count) 节逾期未默课")
                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
                             .foregroundStyle(coralRed)
                     }
-                    Text(ov.missedLessons.map { XiaoyaTextSanitizer.clean($0.resolvedLabel) }.joined(separator: "、"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    let todayRaw = controller.dictationCalendar?.today ?? controller.snapshot.day.rawValue
+                    ForEach(ov.missedLessons) { missed in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(XiaoyaTextSanitizer.clean(missed.resolvedLabel))
+                                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text("原定 \(shortMD(missed.scheduledDay))")
+                                    .font(.system(size: 13, design: .monospaced))
+                                    .foregroundStyle(muted)
+                            }
+                            HStack(spacing: 6) {
+                                Button("立即补默") {
+                                    controller.startCatchUpDictation(forLessonId: missed.id)
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: coralRed, emphasized: true, compact: true))
+
+                                Button("移到今天") {
+                                    Task {
+                                        await controller.rescheduleMissedLesson(missed.id, toDay: todayRaw)
+                                    }
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                                .disabled(controller.isLoadingCalendar)
+                            }
+                        }
+                        .padding(8)
+                        .background(coralRed.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
                     let targetDeadline: String = {
                         if todayRaw < "2027-01-02" { return "2027-01-02" }
                         let baseDay = StudyDay(todayRaw) ?? controller.snapshot.day
@@ -632,7 +669,116 @@ struct ChineseDictationCalendarView: View {
     // MARK: - 2A. Past Day Grouped Results
 
     @ViewBuilder
+    private func sessionRecapSection(act: PlatformDictationCalendarActualSummary, titlePrefix: String) -> some View {
+        let actualLessons = act.lessons ?? []
+        let actualSessions = act.sessions ?? []
+        if !actualLessons.isEmpty || !actualSessions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "book.closed.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text(actualLessons.isEmpty ? "默写场次记录" : titlePrefix)
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(ink)
+                }
+
+                if !actualLessons.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(actualLessons) { ls in
+                            let label = XiaoyaTextSanitizer.clean(ls.resolvedLabel)
+                            let titlePart = ls.title.isEmpty || label.contains(ls.title) ? "" : "《\(XiaoyaTextSanitizer.clean(ls.title))》"
+                            inspectorTag("\(label)\(titlePart)", tint: accent)
+                        }
+                    }
+                }
+
+                ForEach(actualSessions) { sess in
+                    let timeText = sess.time.isEmpty ? "" : "\(sess.time) · "
+                    let lessonText = sess.lessonLabels.isEmpty ? "" : "（\(sess.lessonLabels.map { XiaoyaTextSanitizer.clean($0) }.joined(separator: "、"))）"
+                    let accText: String = {
+                        guard let acc = sess.accuracy else { return "" }
+                        let pct = acc > 1.0 ? Int(acc.rounded()) : Int((acc * 100).rounded())
+                        return " · \(pct)%"
+                    }()
+                    HStack(spacing: 8) {
+                        Text("\(timeText)\(sess.trackLabel)\(lessonText)")
+                            .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Text("对 \(sess.correctCount)/\(sess.totalCount)\(accText)")
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(sess.wrongCount == 0 ? accent : muted)
+                            .monospacedDigit()
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(XiaoyaPalette.subtleSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(accent.opacity(0.18), lineWidth: 1)
+            )
+        }
+    }
+
+    @ViewBuilder
     private func pastDayInspectorSection(day: PlatformDictationCalendarDay) -> some View {
+        let missedHere = day.lessons.filter(\.isMissed)
+        let todayRaw = controller.dictationCalendar?.today ?? controller.snapshot.day.rawValue
+
+        if let act = day.actual {
+            sessionRecapSection(act: act, titlePrefix: "当日实默课次")
+        }
+
+        if !missedHere.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(coralRed)
+                    Text("当日有 \(missedHere.count) 节课尚未默写")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(coralRed)
+                }
+
+                ForEach(missedHere) { ls in
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(XiaoyaTextSanitizer.clean(ls.resolvedLabel))
+                                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                            Text("含 \(ls.wordCount) 词 · \(ls.pinyinCount) 注音 · \(ls.polyphoneCount) 多音字")
+                                .font(.system(size: 13))
+                                .foregroundStyle(muted)
+                        }
+                        Spacer(minLength: 8)
+                        Button("立即补默") {
+                            controller.startCatchUpDictation(forLessonId: ls.id)
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent, compact: true))
+
+                        Button("移到今天") {
+                            Task {
+                                await controller.rescheduleMissedLesson(ls.id, toDay: todayRaw)
+                            }
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        .disabled(controller.isLoadingCalendar)
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(coralRed.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(coralRed.opacity(0.28), lineWidth: 1)
+            )
+        }
+
         if let act = day.actual, !act.items.isEmpty {
             let wrongItems = act.items.filter(\.isWrong)
             let correctItems = act.items.filter { !$0.isWrong }
@@ -653,10 +799,14 @@ struct ChineseDictationCalendarView: View {
 
                     if !words.isEmpty {
                         ChineseEagerCardRows(items: words, minColumnWidth: 152, spacing: 10) { item in
+                            let badge = [
+                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                            ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             wordTile(
                                 word: XiaoyaTextSanitizer.clean(item.text),
                                 pinyin: nil,
-                                badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                                badgeText: badge.isEmpty ? nil : badge,
                                 badgeTint: coralRed
                             )
                         }
@@ -664,10 +814,14 @@ struct ChineseDictationCalendarView: View {
 
                     if !exercises.isEmpty {
                         ChineseEagerCardRows(items: exercises, minColumnWidth: 260, spacing: 10) { item in
+                            let badge = [
+                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                            ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             exerciseTile(
                                 kind: nil,
                                 text: XiaoyaTextSanitizer.clean(item.text),
-                                badgeText: commonNextDay == nil ? item.nextReviewDay.map { shortMD($0) } : nil,
+                                badgeText: badge.isEmpty ? nil : badge,
                                 badgeTint: coralRed
                             )
                         }
@@ -690,10 +844,14 @@ struct ChineseDictationCalendarView: View {
 
                     if !words.isEmpty {
                         ChineseEagerCardRows(items: words, minColumnWidth: 152, spacing: 10) { item in
+                            let badge = [
+                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                item.nextReviewDay.map { shortMD($0) },
+                            ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             wordTile(
                                 word: XiaoyaTextSanitizer.clean(item.text),
                                 pinyin: nil,
-                                badgeText: item.nextReviewDay.map { shortMD($0) },
+                                badgeText: badge.isEmpty ? nil : badge,
                                 badgeTint: muted
                             )
                         }
@@ -701,17 +859,21 @@ struct ChineseDictationCalendarView: View {
 
                     if !exercises.isEmpty {
                         ChineseEagerCardRows(items: exercises, minColumnWidth: 260, spacing: 10) { item in
+                            let badge = [
+                                item.lessonLabel.map { XiaoyaTextSanitizer.clean($0) },
+                                item.nextReviewDay.map { shortMD($0) },
+                            ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "·")
                             exerciseTile(
                                 kind: nil,
                                 text: XiaoyaTextSanitizer.clean(item.text),
-                                badgeText: item.nextReviewDay.map { shortMD($0) },
+                                badgeText: badge.isEmpty ? nil : badge,
                                 badgeTint: muted
                             )
                         }
                     }
                 }
             }
-        } else {
+        } else if missedHere.isEmpty {
             emptyInspectorState(
                 icon: "calendar",
                 title: "当天无默写记录",
@@ -724,6 +886,10 @@ struct ChineseDictationCalendarView: View {
 
     @ViewBuilder
     private func plannedDayInspectorSection(day: PlatformDictationCalendarDay) -> some View {
+        if day.isToday, let act = day.actual {
+            sessionRecapSection(act: act, titlePrefix: "今日已默课次")
+        }
+
         if !day.buckets.pinned.isEmpty {
             pinnedGroupSection(entries: day.buckets.pinned, targetDay: day.day)
         }

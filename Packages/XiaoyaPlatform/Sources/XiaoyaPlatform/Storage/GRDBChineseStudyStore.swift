@@ -781,13 +781,38 @@ public struct ChineseStudyTodaySessionState: Codable, Equatable, Sendable {
     public let sessionId: String
     public let day: StudyDay
     public var submitted: Bool
+    public var lessonIds: [String]
+    public var lessonLabels: [String]
     public var items: [DictationSessionItem]
 
-    public init(sessionId: String = UUID().uuidString, day: StudyDay, submitted: Bool = false, items: [DictationSessionItem] = []) {
+    enum CodingKeys: String, CodingKey {
+        case sessionId, day, submitted, lessonIds, lessonLabels, items
+    }
+
+    public init(
+        sessionId: String = UUID().uuidString,
+        day: StudyDay,
+        submitted: Bool = false,
+        lessonIds: [String] = [],
+        lessonLabels: [String] = [],
+        items: [DictationSessionItem] = []
+    ) {
         self.sessionId = sessionId
         self.day = day
         self.submitted = submitted
+        self.lessonIds = lessonIds
+        self.lessonLabels = lessonLabels
         self.items = items
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = try c.decode(String.self, forKey: .sessionId)
+        day = try c.decode(StudyDay.self, forKey: .day)
+        submitted = try c.decodeIfPresent(Bool.self, forKey: .submitted) ?? false
+        lessonIds = try c.decodeIfPresent([String].self, forKey: .lessonIds) ?? []
+        lessonLabels = try c.decodeIfPresent([String].self, forKey: .lessonLabels) ?? []
+        items = try c.decodeIfPresent([DictationSessionItem].self, forKey: .items) ?? []
     }
 }
 

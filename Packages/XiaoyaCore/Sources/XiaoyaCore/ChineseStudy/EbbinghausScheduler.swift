@@ -229,7 +229,17 @@ public enum EbbinghausScheduler {
         }
             .sorted { ($0.lessonNo, $0.id) < ($1.lessonNo, $1.id) }
         for lesson in scheduled {
-            let lsLabel = "第\(lesson.lessonNo)课《\(lesson.title)》"
+            let cleanDisplay = lesson.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lsLabel: String
+            if !cleanDisplay.isEmpty {
+                lsLabel = lesson.title.isEmpty || cleanDisplay.contains(lesson.title)
+                    ? cleanDisplay
+                    : "\(cleanDisplay)《\(lesson.title)》"
+            } else if let tb = lesson.textbookLessonNo {
+                lsLabel = lesson.title.isEmpty ? "第\(tb)课" : "第\(tb)课《\(lesson.title)》"
+            } else {
+                lsLabel = lesson.title.isEmpty ? "第\(lesson.lessonNo)课" : "第\(lesson.lessonNo)课《\(lesson.title)》"
+            }
             if lesson.mode == .wordList {
                 for entry in lesson.words {
                     let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -641,7 +651,6 @@ public enum EbbinghausScheduler {
                         && word.wrongCount == 0
                         && word.srsStage == 0
                         && word.lastAdvancedDay == nil
-                        && word.exercise == nil
                         && Set(word.sources).isSubset(of: [.lessonImport, .hanziLookup, .homeworkPinyin, .readingBook])
 
                     // Same-day comeback: counts for today's score/lesson completion, but does not skip Stage 0.

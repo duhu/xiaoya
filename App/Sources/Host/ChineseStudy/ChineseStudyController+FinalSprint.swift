@@ -303,6 +303,24 @@ extension ChineseStudyController {
         }
     }
 
+    func rescheduleMissedLesson(_ lessonId: String, toDay: String) async {
+        guard scope != nil else {
+            showBanner("请先连接家庭后台后再调整课表日期")
+            return
+        }
+        isLoadingCalendar = true
+        defer { isLoadingCalendar = false }
+        do {
+            let updated = try await pairing.updateChineseStudyLesson(lessonId: lessonId, scheduledDay: toDay)
+            await loadAndRefresh()
+            await loadDictationCalendar(startDay: calendarStartDay)
+            await homework?.refresh()
+            showBanner("已将「\(Self.formattedLessonDisplayTitle(updated))」调整到 \(toDay)")
+        } catch {
+            showBanner("调整课表日期失败：\(error.localizedDescription)")
+        }
+    }
+
     static func strippedLessonTitle(_ lesson: DictationLesson) -> String {
         let cleanTitle = XiaoyaTextSanitizer.clean(lesson.title).trimmingCharacters(in: .whitespacesAndNewlines)
         for prefix in ["第\(lesson.lessonNo)课", "第 \(lesson.lessonNo) 课"] {
@@ -516,6 +534,76 @@ extension ChineseStudyController {
                 symbol: "pin.fill"
             )
         }
+        if word.status == .ignored {
+            return WordReviewScheduleDisplay(
+                text: "已剔除",
+                detail: "已从复习计划中剔除",
+                tone: .muted,
+                symbol: "minus.circle"
+            )
+        }
+
+        // Single source of truth: consult the server-computed calendar schedule first so Word Bank and Calendar never drift.
+        if let sched = dictationCalendar?.wordSchedule?[word.text] {
+            let plannedStudyDay = sched.plannedDay.flatMap(StudyDay.init)
+            let dayDelta = plannedStudyDay.map { today.daysSince($0) }
+            let detail = sched.reason.isEmpty ? (sched.plannedDay ?? "已排期") : sched.reason
+            switch sched.bucket {
+            case "pinned":
+                let lbl: String
+                if dayDelta == 0 || sched.plannedDay == nil {
+                    lbl = "今日必默"
+                } else if dayDelta == -1 {
+                    lbl = "明天必默"
+                } else if let d = plannedStudyDay {
+                    lbl = "\(Self.shortMonthDay(d))必默"
+                } else {
+                    lbl = "指定必默"
+                }
+                return WordReviewScheduleDisplay(text: lbl, detail: detail, tone: .urgent, symbol: "pin.fill")
+            case "missed_lesson":
+                let lbl = plannedStudyDay.map { "漏课(\(Self.shortMonthDay($0)))" } ?? "漏课未默"
+                return WordReviewScheduleDisplay(text: lbl, detail: detail, tone: .urgent, symbol: "exclamationmark.circle.fill")
+            case "lesson":
+                if dayDelta == 0 {
+                    return WordReviewScheduleDisplay(text: "今日首默", detail: detail, tone: .soon, symbol: "book.closed")
+                }
+                if dayDelta == -1 {
+                    return WordReviewScheduleDisplay(text: "明天首默", detail: detail, tone: .scheduled, symbol: "calendar")
+                }
+                if let d = plannedStudyDay {
+                    return WordReviewScheduleDisplay(text: "\(Self.shortMonthDay(d))首默", detail: detail, tone: .scheduled, symbol: "calendar")
+                }
+                return WordReviewScheduleDisplay(text: "待首默", detail: detail, tone: .muted, symbol: "book.closed")
+            case "error_review", "weekly_rollover":
+                if dayDelta == 0 || (dayDelta ?? 1) > 0 {
+                    return WordReviewScheduleDisplay(text: "今日重默", detail: detail, tone: .urgent, symbol: "clock.arrow.circlepath")
+                }
+                if dayDelta == -1 {
+                    return WordReviewScheduleDisplay(text: "明天重默", detail: detail, tone: .scheduled, symbol: "calendar.badge.clock")
+                }
+                if let d = plannedStudyDay {
+                    return WordReviewScheduleDisplay(text: "\(Self.shortMonthDay(d))重默", detail: detail, tone: .scheduled, symbol: "calendar")
+                }
+                return WordReviewScheduleDisplay(text: "排队重默", detail: detail, tone: .scheduled, symbol: "clock")
+            case "lookup_intake":
+                if dayDelta == 0 {
+                    return WordReviewScheduleDisplay(text: "今日滚入", detail: detail, tone: .soon, symbol: "magnifyingglass")
+                }
+                if dayDelta == -1 {
+                    return WordReviewScheduleDisplay(text: "明天滚入", detail: detail, tone: .scheduled, symbol: "magnifyingglass")
+                }
+                if let d = plannedStudyDay {
+                    return WordReviewScheduleDisplay(text: "\(Self.shortMonthDay(d))滚入", detail: detail, tone: .scheduled, symbol: "magnifyingglass")
+                }
+                return WordReviewScheduleDisplay(text: "排队滚入", detail: detail, tone: .muted, symbol: "magnifyingglass")
+            case "untested_legacy":
+                return WordReviewScheduleDisplay(text: "往期未测", detail: detail, tone: .muted, symbol: "book.closed")
+            default:
+                break
+            }
+        }
+
         switch word.status {
         case .mastered:
             return WordReviewScheduleDisplay(
@@ -532,28 +620,73 @@ extension ChineseStudyController {
                 symbol: "minus.circle"
             )
         case .active:
+            let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let boundLesson = word.lessonId.flatMap { lessonById[$0] }
             let untouchedNewLesson = isUntouchedLessonVocabulary(word)
             let inTodayPlan = (todayPlannedKeys ?? todayPlannedWordKeys).contains(word.text)
             let isErrorWord = word.wrongCount > 0 || word.sources.contains(.dictationError)
 
+            if untouchedNewLesson {
+                if let ls = boundLesson, ls.status == .completed {
+                    return WordReviewScheduleDisplay(
+                        text: "往期未测",
+                        detail: "原属已默课次「\(Self.formattedLessonDisplayTitle(ls))」",
+                        tone: .muted,
+                        symbol: "book.closed"
+                    )
+                }
+                let effectiveDay = boundLesson?.scheduledDay ?? word.nextReviewDay
+                guard let lessonDay = effectiveDay else {
+                    return WordReviewScheduleDisplay(
+                        text: "待首默",
+                        detail: "新课词语 · 可在日历查看排期",
+                        tone: .muted,
+                        symbol: "book.closed"
+                    )
+                }
+                let overdue = today.daysSince(lessonDay)
+                if overdue > 0 {
+                    return WordReviewScheduleDisplay(
+                        text: "漏课(\(Self.shortMonthDay(lessonDay)))",
+                        detail: "原定 \(lessonDay.rawValue) · 可在日历一键补默",
+                        tone: .urgent,
+                        symbol: "exclamationmark.circle.fill"
+                    )
+                }
+                if overdue == 0 {
+                    return WordReviewScheduleDisplay(
+                        text: "今日首默",
+                        detail: "\(lessonDay.rawValue)（今天新课）",
+                        tone: .soon,
+                        symbol: "book.closed"
+                    )
+                }
+                if overdue == -1 {
+                    return WordReviewScheduleDisplay(
+                        text: "明天首默",
+                        detail: "\(lessonDay.rawValue)（明天新课）",
+                        tone: .scheduled,
+                        symbol: "calendar"
+                    )
+                }
+                return WordReviewScheduleDisplay(
+                    text: "\(Self.shortMonthDay(lessonDay))首默",
+                    detail: "\(lessonDay.rawValue)（\(-overdue) 天后新课）",
+                    tone: .scheduled,
+                    symbol: "calendar"
+                )
+            }
+
             if EbbinghausScheduler.isPureHanziLookup(word) {
                 return WordReviewScheduleDisplay(
-                    text: "查字候选",
-                    detail: "问生字查过，家长可按需加入今日默写",
-                    tone: .muted,
+                    text: inTodayPlan ? "今日滚入" : "排队滚入",
+                    detail: "问生字新词 · 按每日配额自动滚入默写",
+                    tone: inTodayPlan ? .soon : .muted,
                     symbol: "magnifyingglass"
                 )
             }
 
             guard let nextDay = word.nextReviewDay else {
-                if untouchedNewLesson {
-                    return WordReviewScheduleDisplay(
-                        text: "今日首默",
-                        detail: "\(today.rawValue) · 第 \(stageRound) 轮",
-                        tone: .soon,
-                        symbol: "book.closed"
-                    )
-                }
                 if inTodayPlan {
                     return WordReviewScheduleDisplay(
                         text: isErrorWord ? "今日重默" : "今日待默",
@@ -570,38 +703,6 @@ extension ChineseStudyController {
                 )
             }
             let overdue = today.daysSince(nextDay)
-            if untouchedNewLesson {
-                if overdue > 0 {
-                    return WordReviewScheduleDisplay(
-                        text: "待首默",
-                        detail: "新课词语 · 可通过「选课默写」学习",
-                        tone: .muted,
-                        symbol: "book.closed"
-                    )
-                }
-                if overdue == 0 {
-                    return WordReviewScheduleDisplay(
-                        text: "今日首默",
-                        detail: "\(nextDay.rawValue)（今天新课）",
-                        tone: .soon,
-                        symbol: "book.closed"
-                    )
-                }
-                if overdue == -1 {
-                    return WordReviewScheduleDisplay(
-                        text: "明天首默",
-                        detail: "\(nextDay.rawValue)（明天新课）",
-                        tone: .scheduled,
-                        symbol: "calendar"
-                    )
-                }
-                return WordReviewScheduleDisplay(
-                    text: "\(Self.shortMonthDay(nextDay))首默",
-                    detail: "\(nextDay.rawValue)（\(-overdue) 天后新课）",
-                    tone: .scheduled,
-                    symbol: "calendar"
-                )
-            }
             if overdue >= 0 {
                 if inTodayPlan {
                     return WordReviewScheduleDisplay(
@@ -643,6 +744,7 @@ extension ChineseStudyController {
         let today = snapshot.day
         let planned = todayPlannedKeys ?? todayPlannedWordKeys
         let lessonById = Dictionary(snapshot.lessons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let scheduleMap = dictationCalendar?.wordSchedule ?? [:]
         return words.sorted { lhs, rhs in
             let lActive = lhs.status == .active
             let rActive = rhs.status == .active
@@ -656,8 +758,14 @@ extension ChineseStudyController {
                 if lErr != rErr { return lErr }
                 let lUntouched = EbbinghausScheduler.isUntouchedBoundLessonWord(lhs, lessonById: lessonById)
                 let rUntouched = EbbinghausScheduler.isUntouchedBoundLessonWord(rhs, lessonById: lessonById)
-                let lDay = lhs.nextReviewDay ?? today
-                let rDay = rhs.nextReviewDay ?? today
+                let lDay = scheduleMap[lhs.text]?.plannedDay.flatMap(StudyDay.init)
+                    ?? (lUntouched ? lhs.lessonId.flatMap { lessonById[$0]?.scheduledDay } : nil)
+                    ?? lhs.nextReviewDay
+                    ?? today
+                let rDay = scheduleMap[rhs.text]?.plannedDay.flatMap(StudyDay.init)
+                    ?? (rUntouched ? rhs.lessonId.flatMap { lessonById[$0]?.scheduledDay } : nil)
+                    ?? rhs.nextReviewDay
+                    ?? today
                 let lDueNow = !lUntouched && lDay <= today
                 let rDueNow = !rUntouched && rDay <= today
                 if lDueNow != rDueNow { return lDueNow }

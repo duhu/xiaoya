@@ -78,6 +78,12 @@ extension ChineseStudyController {
         }
     }
 
+    func startCatchUpDictation(forLessonId lessonId: String) {
+        onlyPinnedDictationMode = false
+        selectedDictationLessonIds = [lessonId]
+        startDictation()
+    }
+
     func loadWorkout(_ workout: DictationWorkout) {
         dictationQueue = wordItems(workout.words)
         pinyinQueue = workout.pinyin
@@ -1400,17 +1406,6 @@ extension ChineseStudyController {
             sessionId: sessionId,
             rules: snapshot.rules
         )
-        snapshot.words = outcome.updatedWords.filter { $0.exercise == nil }
-        snapshot.exerciseReviews = outcome.updatedWords.filter { $0.exercise != nil }
-        if activeFinalSprintDay == nil {
-            snapshot.todaySession = ChineseStudyTodaySessionState(
-                sessionId: sessionId,
-                day: snapshot.day,
-                submitted: true,
-                items: outcome.sessionItems
-            )
-        }
-
         let targetLessonIdSet: Set<String>
         if activeSessionIsCustomLessons {
             targetLessonIdSet = Set(activeSessionLessonIds)
@@ -1430,17 +1425,37 @@ extension ChineseStudyController {
             ? 0.80
             : XiaoyaOSKernel.shared.growth.snapshot.growthRules.dictationMinAccuracy
         let sessionPassed = !attempts.isEmpty && accuracy >= minAccuracy
+        // Submitting any non-empty dictation completes the covered lessons & calendar homework;
+        // `dictationMinAccuracy` (e.g. 90%) gates orchard rewards and final sprint badges only.
+        let hasSubmittedItems = !attempts.isEmpty
 
         var sessionLessonIds: [String] = []
+        var sessionLessonLabels: [String] = []
         for idx in snapshot.lessons.indices {
             let lid = snapshot.lessons[idx].id
             if targetLessonIdSet.contains(lid) {
-                if sessionPassed && snapshot.lessons[idx].status == .pending {
+                if activeFinalSprintDay == nil && hasSubmittedItems && snapshot.lessons[idx].status == .pending {
                     snapshot.lessons[idx].status = .completed
                     snapshot.lessons[idx].completedDay = snapshot.day
                 }
                 sessionLessonIds.append(lid)
+                sessionLessonLabels.append(Self.formattedLessonDisplayTitle(snapshot.lessons[idx]))
             }
+        }
+
+        snapshot.words = outcome.updatedWords.filter { $0.exercise == nil }
+        snapshot.exerciseReviews = outcome.updatedWords.filter { $0.exercise != nil }
+        if activeFinalSprintDay == nil {
+            let mergedIds = Array(NSOrderedSet(array: snapshot.todaySession.lessonIds + sessionLessonIds).compactMap { $0 as? String })
+            let mergedLabels = Array(NSOrderedSet(array: snapshot.todaySession.lessonLabels + sessionLessonLabels).compactMap { $0 as? String })
+            snapshot.todaySession = ChineseStudyTodaySessionState(
+                sessionId: sessionId,
+                day: snapshot.day,
+                submitted: true,
+                lessonIds: mergedIds,
+                lessonLabels: mergedLabels,
+                items: outcome.sessionItems
+            )
         }
         let submittedSessionKind = activeSessionIsCustomLessons ? "lesson" : "combined"
         let submittedTrack: String = {
@@ -1475,7 +1490,7 @@ extension ChineseStudyController {
                 note: "今日默写 \(attempts.count) 题，对 \(correctCount) 题",
                 eventId: "chinese-dictation-\(snapshot.day.rawValue)"
             )
-            if sessionPassed && submittedTrack == "calendar" {
+            if hasSubmittedItems && submittedTrack == "calendar" {
                 completeLinkedHomeworkIfPresent(id: "dictation-plan-\(snapshot.day.rawValue)")
             }
         } else {
@@ -1505,6 +1520,13 @@ extension ChineseStudyController {
                     await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
                     if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
+                    }
+                    if let activeScope,
+                       let remoteDetail = try? await self.pairing.fetchChineseStudyTodayDetail(day: self.snapshot.day, scope: activeScope)
+                    {
+                        self.snapshot = Self.rolloverToTodayIfNeeded(remoteDetail.snapshot, today: self.snapshot.day)
+                        self.activeTomorrowGoal = remoteDetail.activeTomorrowGoal
+                        self.persistSnapshot()
                     }
                     await self.homework?.refresh()
                     await self.loadDictationCalendar()

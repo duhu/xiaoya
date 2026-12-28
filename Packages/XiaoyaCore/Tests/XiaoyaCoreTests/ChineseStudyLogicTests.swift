@@ -1001,4 +1001,47 @@ struct ChineseStudyLogicTests {
         #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: ["p1"], completedTodayIds: []) == ["p1"])
         #expect(EbbinghausScheduler.dailyFocusedRecitationIds(allDueIds: ["p1"], completedTodayIds: ["p1"]).isEmpty)
     }
+
+    @Test("Exercise first-try correct graduates to mastered and workout uses displayLabel")
+    func exerciseFirstTryMasteryAndDisplayLabel() {
+        let day = StudyDay(year: 2026, month: 12, day: 28)
+        let pyItem = LessonPinyinItem(char: "臂", word: "手臂", pinyin: "bì")
+        let exercise = DictationExercise.pinyin(item: pyItem)
+        var exWord = DictationWord(
+            id: "w-ex-1",
+            text: exercise.text,
+            lessonId: "ls-d11",
+            sources: [.lessonImport],
+            status: .active,
+            srsStage: 0,
+            nextReviewDay: day,
+            wrongCount: 0
+        )
+        exWord.exercise = exercise
+
+        let outcome = EbbinghausScheduler.applyDictationResults(
+            words: [exWord],
+            attempts: [DictationAttemptInput(text: exercise.text, isWrong: false, lessonId: "ls-d11", exercise: exercise)],
+            today: day,
+            sessionId: "sess-ex-1"
+        )
+        let updated = outcome.updatedWords.first(where: { $0.id == "w-ex-1" })
+        #expect(updated?.status == .mastered)
+        #expect(updated?.nextReviewDay == nil)
+
+        let lesson = DictationLesson(
+            id: "ls-d11",
+            lessonNo: 11,
+            textbookLessonNo: 14,
+            displayLabel: "第14课《搭船的鸟》",
+            title: "搭船的鸟",
+            scheduledDay: day,
+            mode: .wordList,
+            words: [LessonWordEntry(text: "母亲")]
+        )
+        let workout = EbbinghausScheduler.buildWorkout(lessons: [lesson], words: [], today: day)
+        let prompt = workout.words.first(where: { $0.text == "母亲" })
+        #expect(prompt?.reason.contains("第14课") == true)
+        #expect(prompt?.reason.contains("第11课") == false)
+    }
 }
