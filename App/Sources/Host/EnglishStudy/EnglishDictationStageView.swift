@@ -185,7 +185,11 @@ struct EnglishDictationStageView: View {
                     Text("排查对答案")
                         .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("对照纸上编号逐题勾选；首次默对直接标为「已会」，写错进入艾宾浩斯复习曲线")
+                    Text(
+                        controller.settings.masteryRule == "ebbinghaus_7"
+                            ? "对照纸上编号逐题勾选；默对按艾宾浩斯复习曲线推进，写错进入错词 7 次巩固曲线"
+                            : "对照纸上编号逐题勾选；首次默对直接标为「已会」，写错进入艾宾浩斯复习曲线"
+                    )
                         .font(XiaoyaType.rounded(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }

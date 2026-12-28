@@ -363,4 +363,144 @@ struct PlatformEnglishStudyTests {
         #expect(decoded.candidates[1].masteryLevel == "three_skills")
         #expect(decoded.candidates[1].alreadyInMyWords == false)
     }
+
+    @Test("Decodes unified English calendar wordSchedule, slots, and past actual recap")
+    func decodesUnifiedEnglishCalendarAndWordSchedule() throws {
+        let json = """
+        {
+          "today": "2026-12-28",
+          "startDay": "2026-12-27",
+          "endDay": "2026-12-28",
+          "daysCount": 2,
+          "overview": {
+            "totalWords": 2,
+            "fourSkillsWords": 1,
+            "threeSkillsWords": 1,
+            "wrongCurveWords": 1,
+            "missedSlots": [
+              {
+                "id": "engsl_old",
+                "batchId": "engb_1",
+                "title": "PU5 · U1 新学计划（第 1 批）",
+                "scheduledDay": "2026-12-25",
+                "wordCount": 2,
+                "fourSkillsCount": 1,
+                "threeSkillsCount": 1,
+                "wordIds": ["engw_1", "engw_2"]
+              }
+            ],
+            "batches": [],
+            "reviewIntervals": [1, 2, 4, 7, 15, 30],
+            "wrongIntervals": [1, 2, 4, 7, 15, 30, 60],
+            "wrongRepeatTarget": 7,
+            "dailyReviewLimit": 20,
+            "dailyWrongLimit": 15
+          },
+          "days": [
+            {
+              "day": "2026-12-27",
+              "weekday": 7,
+              "isPast": true,
+              "isToday": false,
+              "isFuture": false,
+              "slots": [
+                {
+                  "id": "engsl_old",
+                  "batchId": "engb_1",
+                  "title": "PU5 · U1 新学计划（第 1 批）",
+                  "scheduledDay": "2026-12-27",
+                  "taskKind": "mixed",
+                  "status": "pending",
+                  "isMissed": true,
+                  "wordCount": 2,
+                  "fourSkillsCount": 1,
+                  "threeSkillsCount": 1,
+                  "wordIds": ["engw_1", "engw_2"]
+                }
+              ],
+              "reviewPlans": [],
+              "actual": {
+                "sessionCount": 1,
+                "totalCount": 2,
+                "correctCount": 1,
+                "wrongCount": 1,
+                "accuracy": 50.0,
+                "trainingSessionCount": 2,
+                "trainingTotalCount": 20,
+                "trainingCorrectCount": 19,
+                "trainingWrongCount": 1,
+                "unitLabels": ["PU5 · U1"],
+                "slotTitles": [],
+                "sessions": [
+                  {
+                    "sessionId": "engs_1",
+                    "time": "11:37",
+                    "kind": "dictation_once",
+                    "kindLabel": "纸上默写 · 自由选词（念中文）",
+                    "isFormal": true,
+                    "slotTitles": [],
+                    "unitLabels": ["PU5 · U1"],
+                    "totalCount": 2,
+                    "correctCount": 1,
+                    "wrongCount": 1,
+                    "accuracy": 50.0
+                  }
+                ],
+                "items": [
+                  {
+                    "wordId": "engw_1",
+                    "word": "silk",
+                    "zhSummary": "丝绸",
+                    "masteryLevel": "four_skills",
+                    "isWrong": false,
+                    "unitLabel": "PU5 · U1",
+                    "newStatus": "learning",
+                    "nextReviewDay": "2026-12-28",
+                    "kind": "dictation_once"
+                  }
+                ]
+              },
+              "counts": {
+                "total": 2,
+                "fourSkills": 0,
+                "threeSkills": 0,
+                "pinned": 0,
+                "newLearn": 0,
+                "review": 0,
+                "wrong": 0,
+                "deferredWrong": 0,
+                "deferredReview": 0,
+                "missedSlots": 1,
+                "trainingSessions": 2
+              },
+              "fourSkillsItems": [],
+              "threeSkillsItems": [],
+              "deferredWrong": [],
+              "deferredReview": []
+            }
+          ],
+          "wordSchedule": {
+            "engw_1": {
+              "plannedDay": "2026-12-28",
+              "bucket": "review",
+              "reason": "复习 · 艾宾浩斯 第 1/6 轮",
+              "slotId": null,
+              "slotTitle": null,
+              "isOverdue": false,
+              "masteryLevel": "four_skills"
+            }
+          }
+        }
+        """
+        let cal = try JSONDecoder().decode(EnglishCalendarResponse.self, from: Data(json.utf8))
+        #expect(cal.wordSchedule?["engw_1"]?.plannedDay == "2026-12-28")
+        #expect(cal.wordSchedule?["engw_1"]?.bucket == "review")
+        let d27 = try #require(cal.days.first)
+        #expect(d27.actual?.sessionCount == 1)
+        #expect(d27.actual?.trainingSessionCount == 2)
+        #expect(d27.actual?.items?.first?.word == "silk")
+        #expect(d27.slots?.first?.isMissed == true)
+        #expect(d27.counts.missedSlots == 1)
+        #expect(cal.overview.missedSlots.first?.wordIds == ["engw_1", "engw_2"])
+    }
 }

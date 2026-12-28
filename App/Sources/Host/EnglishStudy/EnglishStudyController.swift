@@ -748,9 +748,34 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         do {
             try await pairing.mutateEnglishCalendar(payload)
             showBanner(successMessage)
+            await refreshAll()
             await loadEnglishCalendar(startDay: calendarStartDay)
         } catch {
             showBanner("调整日历失败：\(error.localizedDescription)")
+        }
+    }
+
+    func resolvedSchedule(for word: EnglishWordItem) -> (day: String, bucket: String, reason: String, isOverdue: Bool)? {
+        if let sched = englishCalendar?.wordSchedule?[word.id], !sched.plannedDay.isEmpty {
+            return (sched.plannedDay, sched.bucket, sched.reason, sched.isOverdue)
+        }
+        if let pDay = word.plannedDay, !pDay.isEmpty {
+            return (pDay, word.plannedBucket ?? "", word.plannedReason ?? "", word.plannedIsOverdue ?? false)
+        }
+        return nil
+    }
+
+    func startCatchUpSlot(wordIds: [String], title: String, isThreeSkillsOnly: Bool = false) async {
+        let todayStr = englishCalendar?.today ?? snapshot?.day ?? Self.todayDayKeyString
+        guard !wordIds.isEmpty else {
+            showBanner("该逾期批次暂无可补默词汇")
+            return
+        }
+        if isThreeSkillsOnly {
+            await startRecognitionCheck(wordIds: wordIds, title: "补测 · \(title)", sessionDay: todayStr)
+        } else {
+            let scope = EnglishPlanScope(wordIds: wordIds, includeMastered: false)
+            await startDictation(kind: "dictation_daily", scope: scope, title: "补默 · \(title)", sessionDay: todayStr)
         }
     }
 

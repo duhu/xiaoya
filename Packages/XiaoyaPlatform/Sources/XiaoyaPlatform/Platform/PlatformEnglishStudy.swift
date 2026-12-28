@@ -70,6 +70,7 @@ public struct EnglishWordItem: Codable, Equatable, Identifiable, Sendable {
     public let curveTrack: String?
     public let wrongEbbinghausDone: Int?
     public let recognitionCount: Int?
+    public let recognitionWrongCount: Int?
     public let pinnedDay: String?
     public let isCustomAdded: Bool?
     public let dictationCount: Int
@@ -79,6 +80,11 @@ public struct EnglishWordItem: Codable, Equatable, Identifiable, Sendable {
     public let familiarSkimmed: Bool
     public let srsStage: Int
     public let nextReviewDay: String
+    public let plannedDay: String?
+    public let plannedBucket: String?
+    public let plannedReason: String?
+    public let plannedSlotTitle: String?
+    public let plannedIsOverdue: Bool?
 
     public var isThreeSkills: Bool {
         masteryLevel == "three_skills"
@@ -215,8 +221,17 @@ public struct EnglishWordbookEntryItem: Codable, Equatable, Identifiable, Sendab
     public let correctCount: Int?
     public let wrongCount: Int?
     public let correctStreak: Int?
+    public let recognitionCount: Int?
+    public let recognitionWrongCount: Int?
+    public let srsStage: Int?
+    public let pinnedDay: String?
     public let familiarSkimmed: Bool?
     public let nextReviewDay: String?
+    public let plannedDay: String?
+    public let plannedBucket: String?
+    public let plannedReason: String?
+    public let plannedSlotTitle: String?
+    public let plannedIsOverdue: Bool?
 
     public var asWordItem: EnglishWordItem {
         let resolvedId = (personalWordId?.isEmpty == false) ? personalWordId! : ((wordId?.isEmpty == false) ? wordId! : id)
@@ -246,16 +261,22 @@ public struct EnglishWordbookEntryItem: Codable, Equatable, Identifiable, Sendab
             masteryLevel: masteryLevel ?? "four_skills",
             curveTrack: curveTrack,
             wrongEbbinghausDone: wrongEbbinghausDone,
-            recognitionCount: nil,
-            pinnedDay: nil,
+            recognitionCount: recognitionCount,
+            recognitionWrongCount: recognitionWrongCount,
+            pinnedDay: pinnedDay,
             isCustomAdded: isCustomAdded,
             dictationCount: dictationCount ?? 0,
             correctCount: correctCount ?? 0,
             wrongCount: wrongCount ?? 0,
             correctStreak: correctStreak ?? 0,
             familiarSkimmed: familiarSkimmed ?? false,
-            srsStage: 0,
-            nextReviewDay: nextReviewDay ?? ""
+            srsStage: srsStage ?? 0,
+            nextReviewDay: nextReviewDay ?? "",
+            plannedDay: plannedDay,
+            plannedBucket: plannedBucket,
+            plannedReason: plannedReason,
+            plannedSlotTitle: plannedSlotTitle,
+            plannedIsOverdue: plannedIsOverdue
         )
     }
 }
@@ -351,6 +372,8 @@ public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
     public let counts: EnglishTodayCounts
     public let dueWords: [EnglishWordItem]
     public let threeSkillsDueWords: [EnglishWordItem]?
+    public let calendarToday: EnglishCalendarDay?
+    public let calendarMissedSlots: [EnglishCalendarMissedSlot]?
     public let wrongWords: [EnglishWordItem]?
     public let todayPlans: [EnglishDictationPlan]
     public let todayReviewPlans: [EnglishReviewPlan]
@@ -1191,6 +1214,69 @@ public struct EnglishCalendarDayCounts: Codable, Equatable, Sendable {
     public let wrong: Int
     public let deferredWrong: Int
     public let deferredReview: Int
+    public let missedSlots: Int?
+    public let trainingSessions: Int?
+}
+
+public struct EnglishCalendarWordSchedule: Codable, Equatable, Sendable {
+    public let plannedDay: String
+    public let bucket: String
+    public let reason: String
+    public let slotId: String?
+    public let slotTitle: String?
+    public let isOverdue: Bool
+    public let masteryLevel: String?
+}
+
+public struct EnglishCalendarSlotItem: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let batchId: String?
+    public let title: String
+    public let scheduledDay: String
+    public let taskKind: String
+    public let status: String
+    public let isMissed: Bool
+    public let wordCount: Int
+    public let fourSkillsCount: Int
+    public let threeSkillsCount: Int
+    public let wordIds: [String]?
+}
+
+public struct EnglishCalendarReviewPlanBrief: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let scheduledDay: String
+    public let mode: String
+    public let promptMode: String
+    public let status: String
+}
+
+public struct EnglishCalendarActualSession: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { sessionId }
+    public let sessionId: String
+    public let time: String
+    public let kind: String
+    public let kindLabel: String
+    public let isFormal: Bool
+    public let slotTitles: [String]?
+    public let unitLabels: [String]?
+    public let totalCount: Int
+    public let correctCount: Int
+    public let wrongCount: Int
+    public let accuracy: Double?
+}
+
+public struct EnglishCalendarActualItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { wordId }
+    public let wordId: String
+    public let word: String
+    public let zhSummary: String
+    public let masteryLevel: String
+    public let isWrong: Bool
+    public let unitLabel: String
+    public let newStatus: String?
+    public let nextReviewDay: String?
+    public let kind: String?
 }
 
 public struct EnglishCalendarActualSummary: Codable, Equatable, Sendable {
@@ -1198,6 +1284,15 @@ public struct EnglishCalendarActualSummary: Codable, Equatable, Sendable {
     public let totalCount: Int
     public let correctCount: Int
     public let wrongCount: Int
+    public let accuracy: Double?
+    public let trainingSessionCount: Int?
+    public let trainingTotalCount: Int?
+    public let trainingCorrectCount: Int?
+    public let trainingWrongCount: Int?
+    public let unitLabels: [String]?
+    public let slotTitles: [String]?
+    public let sessions: [EnglishCalendarActualSession]?
+    public let items: [EnglishCalendarActualItem]?
 }
 
 public struct EnglishCalendarDay: Codable, Equatable, Identifiable, Sendable {
@@ -1207,6 +1302,8 @@ public struct EnglishCalendarDay: Codable, Equatable, Identifiable, Sendable {
     public let isPast: Bool
     public let isToday: Bool
     public let isFuture: Bool
+    public let slots: [EnglishCalendarSlotItem]?
+    public let reviewPlans: [EnglishCalendarReviewPlanBrief]?
     public let actual: EnglishCalendarActualSummary?
     public let counts: EnglishCalendarDayCounts
     public let fourSkillsItems: [EnglishCalendarWordItem]
@@ -1217,9 +1314,13 @@ public struct EnglishCalendarDay: Codable, Equatable, Identifiable, Sendable {
 
 public struct EnglishCalendarMissedSlot: Codable, Equatable, Identifiable, Sendable {
     public let id: String
+    public let batchId: String?
     public let title: String
     public let scheduledDay: String
     public let wordCount: Int
+    public let fourSkillsCount: Int?
+    public let threeSkillsCount: Int?
+    public let wordIds: [String]?
 }
 
 public struct EnglishCalendarBatchSummary: Codable, Equatable, Identifiable, Sendable {
@@ -1253,6 +1354,7 @@ public struct EnglishCalendarResponse: Codable, Equatable, Sendable {
     public let daysCount: Int
     public let overview: EnglishCalendarOverview
     public let days: [EnglishCalendarDay]
+    public let wordSchedule: [String: EnglishCalendarWordSchedule]?
 }
 
 public struct EnglishBatchPlanRequest: Encodable, Sendable {
@@ -1311,6 +1413,9 @@ public struct EnglishBatchPlanResponse: Decodable, Equatable, Sendable {
     public let title: String
     public let totalWords: Int
     public let slotCount: Int
+    public let skippedMasteredCount: Int?
+    public let skippedStudiedCount: Int?
+    public let skippedQueuedCount: Int?
     public let slots: [EnglishBatchPlanSlotPreview]
 }
 
@@ -1323,6 +1428,8 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
     public let deltaDays: Int?
     public let slotId: String?
     public let batchId: String?
+    public let cascade: Bool?
+    public let includeOverdue: Bool?
 
     public init(
         action: String,
@@ -1332,7 +1439,9 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
         toDay: String? = nil,
         deltaDays: Int? = nil,
         slotId: String? = nil,
-        batchId: String? = nil
+        batchId: String? = nil,
+        cascade: Bool? = nil,
+        includeOverdue: Bool? = nil
     ) {
         self.action = action
         self.wordId = wordId
@@ -1342,6 +1451,8 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
         self.deltaDays = deltaDays
         self.slotId = slotId
         self.batchId = batchId
+        self.cascade = cascade
+        self.includeOverdue = includeOverdue
     }
 }
 

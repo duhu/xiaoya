@@ -177,6 +177,9 @@ struct EnglishDictationCalendarView: View {
         let total = day.counts.total
         let hasWrong = day.counts.wrong > 0
         let hasThree = day.counts.threeSkills > 0
+        let missedCount = day.counts.missedSlots ?? 0
+        let trainCount = day.counts.trainingSessions ?? 0
+        let hasMissed = missedCount > 0
 
         return Button {
             selectedDayKey = day.day
@@ -186,15 +189,36 @@ struct EnglishDictationCalendarView: View {
                     .font(XiaoyaType.mono(13, weight: day.isToday || isSelected ? .bold : .medium))
                     .foregroundStyle(day.isToday ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.ink)
 
-                if total > 0 {
+                if day.isPast {
+                    if total > 0 {
+                        Text("默\(total)")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(hasMissed ? XiaoyaPalette.statusCoral : XiaoyaAccentContrast(accent).onPaper)
+                    } else if hasMissed {
+                        Text("漏\(missedCount)批")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                    } else if trainCount > 0 {
+                        Text("练\(trainCount)场")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    } else {
+                        Text("—")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    }
+                } else if total > 0 {
                     Text("\(total)词")
                         .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(hasWrong ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
-                } else if let actual = day.actual, actual.totalCount > 0 {
-                    Text("默\(actual.totalCount)")
+                } else if let rps = day.reviewPlans, !rps.isEmpty {
+                    Text("\(rps.count)计划")
                         .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
-                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                        .foregroundStyle(XiaoyaPalette.statusAmber)
                 } else {
                     Text("—")
                         .font(XiaoyaType.rounded(XiaoyaType.floor))
@@ -202,13 +226,13 @@ struct EnglishDictationCalendarView: View {
                 }
 
                 HStack(spacing: 3) {
-                    if day.counts.fourSkills > 0 {
+                    if day.isPast ? (total > 0) : (day.counts.fourSkills > 0) {
                         Circle().fill(accent).frame(width: 5, height: 5)
                     }
-                    if hasThree {
+                    if day.isPast ? (trainCount > 0) : hasThree {
                         Circle().fill(XiaoyaPalette.statusAmber).frame(width: 5, height: 5)
                     }
-                    if hasWrong {
+                    if hasWrong || hasMissed {
                         Circle().fill(XiaoyaPalette.statusCoral).frame(width: 5, height: 5)
                     }
                 }
@@ -219,13 +243,19 @@ struct EnglishDictationCalendarView: View {
             .background(
                 isSelected
                     ? accent.opacity(0.14)
-                    : day.isToday ? accent.opacity(0.06) : XiaoyaPalette.warmPaper.opacity(0.6),
+                    : hasMissed
+                        ? XiaoyaPalette.statusCoral.opacity(0.08)
+                        : day.isToday ? accent.opacity(0.06) : XiaoyaPalette.warmPaper.opacity(0.6),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        isSelected ? accent.opacity(0.55) : (day.isToday ? accent.opacity(0.35) : XiaoyaPalette.hairline),
+                        isSelected
+                            ? accent.opacity(0.55)
+                            : hasMissed
+                                ? XiaoyaPalette.statusCoral.opacity(0.45)
+                                : (day.isToday ? accent.opacity(0.35) : XiaoyaPalette.hairline),
                         lineWidth: isSelected ? 1.5 : 1
                     )
             )
@@ -275,6 +305,19 @@ struct EnglishDictationCalendarView: View {
                                 .foregroundStyle(XiaoyaPalette.secondaryInk)
                                 .lineLimit(1)
                             Spacer()
+                            if let wids = ms.wordIds, !wids.isEmpty {
+                                let isThreeOnly = (ms.fourSkillsCount ?? 1) == 0 && (ms.threeSkillsCount ?? 0) > 0
+                                Button("立即补默") {
+                                    Task {
+                                        await controller.startCatchUpSlot(
+                                            wordIds: wids,
+                                            title: ms.title,
+                                            isThreeSkillsOnly: isThreeOnly
+                                        )
+                                    }
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: XiaoyaPalette.statusCoral, compact: true))
+                            }
                             Button("移至今天") {
                                 let todayStr = controller.englishCalendar?.today ?? ""
                                 Task {
@@ -339,60 +382,324 @@ struct EnglishDictationCalendarView: View {
     private func rightInspectorColumn(data: EnglishCalendarResponse, day: EnglishCalendarDay?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if let day {
-                HStack(alignment: .center, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
+                if day.isPast {
+                    pastDayInspector(data: data, day: day)
+                } else {
+                    activeOrFutureDayInspector(data: data, day: day)
+                }
+            }
+        }
+        .xiaoyaPaperCard(cornerRadius: 18, padding: 18)
+    }
+
+    private func pastDayInspector(data: EnglishCalendarResponse, day: EnglishCalendarDay) -> some View {
+        let missedSlots = (day.slots ?? []).filter(\.isMissed)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(day.day)
+                            .font(XiaoyaType.mono(XiaoyaType.sectionTitle, weight: .bold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                        Text("历史回顾")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                    }
+                    if let act = day.actual {
+                        let trainText = (act.trainingSessionCount ?? 0) > 0 ? " · 专项训练 \(act.trainingSessionCount ?? 0) 场" : ""
+                        Text("正式默写/打卡 \(act.totalCount) 词（对 \(act.correctCount) · 错 \(act.wrongCount)）\(trainText)")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    } else {
+                        Text("当日暂无默写或训练记录")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    }
+                }
+                Spacer()
+            }
+
+            if !missedSlots.isEmpty {
+                XiaoyaHairlineDivider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("当日逾期未完成批次（\(missedSlots.count)）")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.statusCoral)
+                    ForEach(missedSlots) { ms in
                         HStack(spacing: 8) {
-                            Text(day.day)
-                                .font(XiaoyaType.mono(XiaoyaType.sectionTitle, weight: .bold))
+                            Text("\(XiaoyaTextSanitizer.clean(ms.title))（\(ms.wordCount) 词 · 四会 \(ms.fourSkillsCount) · 三会 \(ms.threeSkillsCount)）")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption))
                                 .foregroundStyle(XiaoyaPalette.ink)
-                            if day.isToday {
-                                Text("今天")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
-                                    .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 2)
-                                    .background(accent.opacity(0.13), in: Capsule())
+                                .lineLimit(2)
+                            Spacer()
+                            if let wids = ms.wordIds, !wids.isEmpty {
+                                Button("立即补默") {
+                                    Task {
+                                        await controller.startCatchUpSlot(
+                                            wordIds: wids,
+                                            title: ms.title,
+                                            isThreeSkillsOnly: ms.fourSkillsCount == 0 && ms.threeSkillsCount > 0
+                                        )
+                                    }
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: XiaoyaPalette.statusCoral, compact: true))
                             }
+                            Button("移至今天") {
+                                Task {
+                                    await controller.mutateEnglishCalendar(
+                                        EnglishCalendarMutateRequest(action: "reschedule_slot", toDay: data.today, slotId: ms.id),
+                                        successMessage: "已将「\(ms.title)」移至今天"
+                                    )
+                                }
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         }
-                        Text("四会 \(day.counts.fourSkills) 词 · 三会 \(day.counts.threeSkills) 词 · 错词巩固 \(day.counts.wrong) 词")
+                    }
+                }
+                .padding(12)
+                .background(XiaoyaPalette.statusCoral.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            if let act = day.actual {
+                XiaoyaHairlineDivider()
+                actualRecapSection(actual: act, title: "当日实绩回顾")
+            } else if missedSlots.isEmpty {
+                XiaoyaHairlineDivider()
+                Text("当日无默写、听读认或专项训练记录。")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    .padding(.vertical, 12)
+            }
+        }
+    }
+
+    private func actualRecapSection(actual: EnglishCalendarActualSummary, title: String) -> some View {
+        let formalSessions = (actual.sessions ?? []).filter(\.isFormal)
+        let trainSessions = (actual.sessions ?? []).filter { !$0.isFormal }
+        let formalItems = actual.items ?? []
+        let unitLabels = actual.unitLabels ?? []
+        let slotTitles = actual.slotTitles ?? []
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+                if actual.sessionCount > 0 {
+                    let accText = actual.accuracy.map { String(format: " · %.1f%%", $0) } ?? ""
+                    Text("正式考核 \(actual.sessionCount) 场 · \(actual.totalCount) 词（对 \(actual.correctCount) / 错 \(actual.wrongCount)\(accText)）")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                }
+            }
+
+            if !slotTitles.isEmpty || !unitLabels.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(slotTitles, id: \.self) { st in
+                        Text("完成批次：\(XiaoyaTextSanitizer.clean(st))")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                            .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                    }
+                    if !unitLabels.isEmpty {
+                        Text("涉及单元：\(unitLabels.map { XiaoyaTextSanitizer.clean($0) }.joined(separator: "、"))")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    }
+                }
+            }
+
+            if !formalSessions.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(formalSessions) { ss in
+                        HStack(spacing: 8) {
+                            Text(ss.time.isEmpty ? "--:--" : ss.time)
+                                .font(XiaoyaType.mono(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            Text(XiaoyaTextSanitizer.clean(ss.kindLabel))
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                            if let units = ss.unitLabels, !units.isEmpty {
+                                Text(units.joined(separator: "、"))
+                                    .font(XiaoyaType.rounded(XiaoyaType.floor))
+                                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            let accText = ss.accuracy.map { String(format: " · %.0f%%", $0) } ?? ""
+                            Text("对 \(ss.correctCount) / 错 \(ss.wrongCount)\(accText)")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(ss.wrongCount > 0 ? XiaoyaPalette.statusCoral : XiaoyaAccentContrast(accent).onPaper)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(XiaoyaPalette.warmPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+
+            if !formalItems.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("当日实默词汇（\(formalItems.count) 词）")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 196), spacing: 8)], spacing: 8) {
+                        ForEach(formalItems) { item in
+                            HStack(spacing: 6) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.word)
+                                        .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                                        .foregroundStyle(XiaoyaPalette.ink)
+                                        .lineLimit(1)
+                                    Text(XiaoyaTextSanitizer.clean(item.zhSummary.isEmpty ? item.unitLabel : item.zhSummary))
+                                        .font(XiaoyaType.rounded(XiaoyaType.floor))
+                                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                Text(item.isWrong ? "错" : "对")
+                                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                                    .foregroundStyle(item.isWrong ? XiaoyaPalette.statusCoral : XiaoyaAccentContrast(accent).onPaper)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        (item.isWrong ? XiaoyaPalette.statusCoral : accent).opacity(0.12),
+                                        in: Capsule()
+                                    )
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(
+                                item.isWrong ? XiaoyaPalette.statusCoral.opacity(0.06) : XiaoyaPalette.warmPaper,
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(item.isWrong ? XiaoyaPalette.statusCoral.opacity(0.35) : XiaoyaPalette.hairline, lineWidth: 1)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if !trainSessions.isEmpty {
+                let summaryText = trainSessions
+                    .map { "\(XiaoyaTextSanitizer.clean($0.kindLabel)) \($0.correctCount)/\($0.totalCount)" }
+                    .joined(separator: " · ")
+                Text("另含专项训练 \(trainSessions.count) 场：\(summaryText)")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func activeOrFutureDayInspector(data: EnglishCalendarResponse, day: EnglishCalendarDay) -> some View {
+        let daySlots = day.slots ?? []
+        let dayReviewPlans = day.reviewPlans ?? []
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(day.day)
+                            .font(XiaoyaType.mono(XiaoyaType.sectionTitle, weight: .bold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                        if day.isToday {
+                            Text("今天")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(accent.opacity(0.13), in: Capsule())
+                        }
+                    }
+                    Text("四会 \(day.counts.fourSkills) 词 · 三会 \(day.counts.threeSkills) 词 · 错词巩固 \(day.counts.wrong) 词")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                Spacer()
+                Button {
+                    isShowingPinWordSheet = true
+                } label: {
+                    Label("手动加词", systemImage: "plus")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+                if !day.fourSkillsItems.isEmpty || !day.threeSkillsItems.isEmpty {
+                    Button("顺延后续排期 +1 天") {
+                        Task {
+                            await controller.mutateEnglishCalendar(
+                                EnglishCalendarMutateRequest(
+                                    action: "shift_day",
+                                    fromDay: day.day,
+                                    deltaDays: 1,
+                                    cascade: true,
+                                    includeOverdue: true
+                                ),
+                                successMessage: "已将 \(day.day) 及后续排期顺延 1 天（不撞车）"
+                            )
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                }
+            }
+
+            if day.isToday, let act = day.actual {
+                XiaoyaHairlineDivider()
+                actualRecapSection(actual: act, title: "今日已完成战报")
+            }
+
+            if !daySlots.isEmpty || !dayReviewPlans.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(daySlots) { sl in
+                        HStack(spacing: 6) {
+                            Text(sl.status == "completed" ? "已完成批次" : "当日新学批次")
+                                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                .foregroundStyle(sl.status == "completed" ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background((sl.status == "completed" ? accent : XiaoyaPalette.tertiaryInk).opacity(0.11), in: Capsule())
+                            Text("\(XiaoyaTextSanitizer.clean(sl.title))（\(sl.wordCount) 词）")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                        }
+                    }
+                    ForEach(dayReviewPlans) { rp in
+                        HStack(spacing: 6) {
+                            Text("指定复习")
+                                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.statusAmber)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(XiaoyaPalette.statusAmber.opacity(0.12), in: Capsule())
+                            Text(XiaoyaTextSanitizer.clean(rp.title))
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                        }
+                    }
+                }
+            }
+
+            XiaoyaHairlineDivider()
+
+            // Track A: Four-Skills Dictation List
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("四会 · 纸上默写清单（\(day.fourSkillsItems.count) 词）")
+                            .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                        Text("要求听·说·读·写，纸上默写后计入艾宾浩斯与错词 7 次巩固曲线")
                             .font(XiaoyaType.rounded(XiaoyaType.caption))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
                     Spacer()
-                    Button {
-                        isShowingPinWordSheet = true
-                    } label: {
-                        Label("手动加词", systemImage: "plus")
-                    }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-
-                    if !day.fourSkillsItems.isEmpty || !day.threeSkillsItems.isEmpty {
-                        Button("整体顺延 1 天") {
-                            Task {
-                                await controller.mutateEnglishCalendar(
-                                    EnglishCalendarMutateRequest(action: "shift_day", fromDay: day.day, deltaDays: 1),
-                                    successMessage: "已将 \(day.day) 排期顺延 1 天"
-                                )
-                            }
-                        }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                    }
-                }
-
-                XiaoyaHairlineDivider()
-
-                // Track A: Four-Skills Dictation List
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("四会 · 纸上默写清单（\(day.fourSkillsItems.count) 词）")
-                                .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
-                                .foregroundStyle(XiaoyaPalette.ink)
-                            Text("要求听·说·读·写，纸上默写后计入艾宾浩斯与错词 7 次巩固曲线")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                        }
-                        Spacer()
+                    if day.isToday {
                         Button {
                             let ids = day.fourSkillsItems.map(\.id)
                             let scope = EnglishPlanScope(wordIds: ids, includeMastered: true)
@@ -401,7 +708,7 @@ struct EnglishDictationCalendarView: View {
                                     kind: "dictation_daily",
                                     scope: scope,
                                     title: "\(day.day) 四会默写",
-                                    sessionDay: day.day
+                                    sessionDay: data.today
                                 )
                             }
                         } label: {
@@ -409,44 +716,50 @@ struct EnglishDictationCalendarView: View {
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                         .disabled(day.fourSkillsItems.isEmpty)
-                    }
-
-                    if day.fourSkillsItems.isEmpty {
-                        Text("当日暂无四会默写词，可点右上角「批量制定计划」或「手动加词」。")
-                            .font(XiaoyaType.rounded(XiaoyaType.subhead))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            .padding(.vertical, 8)
                     } else {
-                        VStack(spacing: 0) {
-                            ForEach(day.fourSkillsItems) { item in
-                                calendarWordRow(item: item, day: day)
-                                XiaoyaHairlineDivider()
-                            }
-                        }
+                        Text("未来排期预览")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     }
                 }
 
-                XiaoyaHairlineDivider()
-
-                // Track B: Three-Skills Recognition Check List
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("三会 · 听读认清单（\(day.threeSkillsItems.count) 词）")
-                                .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
-                                .foregroundStyle(XiaoyaPalette.ink)
-                            Text("不考拼写，仅听音选义 + 看完整词与音节跟读自检，同样走艾宾浩斯曲线")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                if day.fourSkillsItems.isEmpty {
+                    Text("当日暂无四会默写词，可点右上角「批量制定计划」或「手动加词」。")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        .padding(.vertical, 8)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(day.fourSkillsItems) { item in
+                            calendarWordRow(item: item, day: day)
+                            XiaoyaHairlineDivider()
                         }
-                        Spacer()
+                    }
+                }
+            }
+
+            XiaoyaHairlineDivider()
+
+            // Track B: Three-Skills Recognition Check List
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("三会 · 听读认清单（\(day.threeSkillsItems.count) 词）")
+                            .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.ink)
+                        Text("不考拼写，仅听音选义 + 看完整词与音节跟读自检，同样走艾宾浩斯曲线")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    }
+                    Spacer()
+                    if day.isToday {
                         Button {
                             let ids = day.threeSkillsItems.map(\.id)
                             Task {
                                 await controller.startRecognitionCheck(
                                     wordIds: ids,
                                     title: "\(day.day) 三会词听读认打卡",
-                                    sessionDay: day.day
+                                    sessionDay: data.today
                                 )
                             }
                         } label: {
@@ -454,32 +767,35 @@ struct EnglishDictationCalendarView: View {
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                         .disabled(day.threeSkillsItems.isEmpty)
-                    }
-
-                    if day.threeSkillsItems.isEmpty {
-                        Text("当日暂无三会词；在「词库」中可将任意词汇一键设为「三会」。")
-                            .font(XiaoyaType.rounded(XiaoyaType.subhead))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            .padding(.vertical, 8)
                     } else {
-                        VStack(spacing: 0) {
-                            ForEach(day.threeSkillsItems) { item in
-                                calendarWordRow(item: item, day: day)
-                                XiaoyaHairlineDivider()
-                            }
+                        Text("未来排期预览")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    }
+                }
+
+                if day.threeSkillsItems.isEmpty {
+                    Text("当日暂无三会词；在「词库」中可将任意词汇一键设为「三会」。")
+                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        .padding(.vertical, 8)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(day.threeSkillsItems) { item in
+                            calendarWordRow(item: item, day: day)
+                            XiaoyaHairlineDivider()
                         }
                     }
                 }
+            }
 
-                if !day.deferredWrong.isEmpty || !day.deferredReview.isEmpty {
-                    XiaoyaHairlineDivider()
-                    Text("已透明顺延至次日：错词 \(day.deferredWrong.count) 词 · 复习 \(day.deferredReview.count) 词")
-                        .font(XiaoyaType.rounded(XiaoyaType.caption))
-                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                }
+            if !day.deferredWrong.isEmpty || !day.deferredReview.isEmpty {
+                XiaoyaHairlineDivider()
+                Text("已按每日上限透明顺延至次日：错词 \(day.deferredWrong.count) 词 · 复习 \(day.deferredReview.count) 词")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.tertiaryInk)
             }
         }
-        .xiaoyaPaperCard(cornerRadius: 18, padding: 18)
     }
 
     private func calendarWordRow(item: EnglishCalendarWordItem, day: EnglishCalendarDay) -> some View {
@@ -741,13 +1057,20 @@ private struct EnglishBatchPlanSheet: View {
                 }
                 .frame(width: 380)
 
-                Toggle("跳过已掌握词", isOn: $skipMastered)
+                Toggle("跳过已掌握 / 巩固中词", isOn: $skipMastered)
                     .toggleStyle(.checkbox)
             }
 
             if let preview {
+                let skippedNote: String = {
+                    var parts: [String] = []
+                    if let m = preview.skippedMasteredCount, m > 0 { parts.append("已掌握 \(m)") }
+                    if let s = preview.skippedStudiedCount, s > 0 { parts.append("巩固/错词中 \(s)") }
+                    if let q = preview.skippedQueuedCount, q > 0 { parts.append("待默批次 \(q)") }
+                    return parts.isEmpty ? "" : "（已自动跳过：\(parts.joined(separator: " · "))）"
+                }()
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("排期预览：共 \(preview.totalWords) 词，拆分为 \(preview.slotCount) 天")
+                    Text("排期预览：共 \(preview.totalWords) 词，拆分为 \(preview.slotCount) 天\(skippedNote)")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.ink)
                     ScrollView(.vertical) {

@@ -385,9 +385,43 @@ struct EnglishWordCardView: View {
                 .xiaoyaPointerHover()
                 .help("点击切换四会（听写拼）与三会（听读认）")
 
+                if let sched = controller.resolvedSchedule(for: item) {
+                    let todayStr = controller.englishCalendar?.today ?? controller.snapshot?.day ?? ""
+                    let md = sched.day == todayStr ? "今天" : String(sched.day.dropFirst(5))
+                    let bucketPrefix: String = {
+                        switch sched.bucket {
+                        case "pinned": return "指定"
+                        case "wrong": return "错词"
+                        case "new": return "新学"
+                        case "review": return "复习"
+                        case "missed_slot": return "逾期"
+                        default: return ""
+                        }
+                    }()
+                    let isAlert = sched.isOverdue || sched.bucket == "wrong" || sched.bucket == "missed_slot"
+                    Text(bucketPrefix.isEmpty ? md : "\(bucketPrefix) \(md)")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(isAlert ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            (isAlert ? XiaoyaPalette.statusCoral : XiaoyaPalette.tertiaryInk).opacity(0.10),
+                            in: Capsule()
+                        )
+                        .help(sched.reason.isEmpty ? sched.day : "\(sched.day) · \(sched.reason)")
+                }
+
                 HStack(spacing: 5) {
                     Circle().fill(dotColor).frame(width: 6, height: 6)
-                    Text(item.dictationCount > 0 ? "\(item.statusLabel) · 默\(item.dictationCount)" : item.statusLabel)
+                    let statText: String = {
+                        if item.isThreeSkills {
+                            let rc = item.recognitionCount ?? 0
+                            return rc > 0 ? "\(item.statusLabel) · 认\(rc)" : item.statusLabel
+                        }
+                        return item.dictationCount > 0 ? "\(item.statusLabel) · 默\(item.dictationCount)" : item.statusLabel
+                    }()
+                    Text(statText)
                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
@@ -544,10 +578,35 @@ struct EnglishWordCardView: View {
                         }
                     }
 
+                    if let sched = controller.resolvedSchedule(for: word) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "calendar")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(sched.isOverdue || sched.bucket == "wrong" ? XiaoyaPalette.statusCoral : XiaoyaAccentContrast(accent).onPaper)
+                            Text("日历排期：\(sched.day)\(sched.reason.isEmpty ? "" : " · \(XiaoyaTextSanitizer.clean(sched.reason))")")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(sched.isOverdue || sched.bucket == "wrong" ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            (sched.isOverdue || sched.bucket == "wrong" ? XiaoyaPalette.statusCoral : accent).opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        )
+                    }
+
                     XiaoyaHairlineDivider()
 
                     HStack {
-                        Text("默写 \(word.dictationCount) 次 · 错 \(word.wrongCount) 次 · 连对 \(word.correctStreak) 次")
+                        let footerStats: String = {
+                            if word.isThreeSkills {
+                                return "听读认 \(word.recognitionCount ?? 0) 次 · 错 \(word.recognitionWrongCount ?? 0) 次"
+                            }
+                            return "默写 \(word.dictationCount) 次 · 错 \(word.wrongCount) 次 · 连对 \(word.correctStreak) 次"
+                        }()
+                        Text(footerStats)
                             .font(XiaoyaType.rounded(XiaoyaType.caption))
                             .monospacedDigit()
                             .foregroundStyle(XiaoyaPalette.secondaryInk)

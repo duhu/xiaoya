@@ -301,6 +301,64 @@ struct NativeEnglishStudyOverlay: View {
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
 
+                    if let missed = controller.snapshot?.calendarMissedSlots, !missed.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("有 \(missed.count) 组逾期未完成批次")
+                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                    .foregroundStyle(XiaoyaPalette.statusCoral)
+                                Spacer()
+                                Button("去日历处理") {
+                                    controller.screen = .calendar
+                                    Task { await controller.loadEnglishCalendar() }
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: XiaoyaPalette.statusCoral, compact: true))
+                            }
+                            ForEach(missed.prefix(2)) { ms in
+                                HStack(spacing: 8) {
+                                    Text("\(XiaoyaTextSanitizer.clean(ms.title))（原定 \(ms.scheduledDay.dropFirst(5)) · \(ms.wordCount) 词）")
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Button("移至今天") {
+                                        let todayStr = controller.snapshot?.day ?? ""
+                                        Task {
+                                            await controller.mutateEnglishCalendar(
+                                                EnglishCalendarMutateRequest(action: "reschedule_slot", toDay: todayStr, slotId: ms.id),
+                                                successMessage: "已将逾期批次移至今天"
+                                            )
+                                        }
+                                    }
+                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                                }
+                            }
+                        }
+                        .padding(12)
+                        .background(XiaoyaPalette.statusCoral.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
+                    if let todayActual = controller.snapshot?.calendarToday?.actual, todayActual.sessionCount > 0 {
+                        let accStr = todayActual.accuracy.map { String(format: " · 正确率 %.0f%%", $0) } ?? ""
+                        let unitStr = (todayActual.unitLabels ?? []).isEmpty ? "" : " · \((todayActual.unitLabels ?? []).joined(separator: "、"))"
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(accent)
+                            Text("今日已完成 \(todayActual.sessionCount) 场正式默写/打卡（\(todayActual.totalCount) 词 · 对 \(todayActual.correctCount) / 错 \(todayActual.wrongCount)\(accStr)\(unitStr)）")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                                .lineLimit(2)
+                            Spacer()
+                            Button("看回顾") {
+                                controller.screen = .calendar
+                                Task { await controller.loadEnglishCalendar() }
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        }
+                        .padding(10)
+                        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+
                     if todayPlans.isEmpty && todayReviews.isEmpty {
                         fallbackDueCard
                     } else {
@@ -643,19 +701,35 @@ struct NativeEnglishStudyOverlay: View {
 
     private var fallbackDueCard: some View {
         let c = controller.counts
+        let calDay = controller.snapshot?.calendarToday
+        let todaySlots = (calDay?.slots ?? []).filter { $0.status == "pending" }
+        let calCounts = calDay?.counts
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("艾宾浩斯到期默写")
+                Text(todaySlots.isEmpty ? "今日日历队列（四会）" : XiaoyaTextSanitizer.clean(todaySlots.map(\.title).joined(separator: "、")))
                     .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                     .foregroundStyle(XiaoyaPalette.ink)
+                    .lineLimit(2)
                 Spacer()
                 Text("待默 \(c.due) 词")
                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                     .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
             }
-            Text("优先抽查写错的词，再推进新词；也可去「全部词库」直接选教材单元开默。")
-                .font(XiaoyaType.rounded(XiaoyaType.subhead))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
+            if let cc = calCounts, cc.total > 0 {
+                let parts: [String] = [
+                    cc.pinned > 0 ? "家长指定 \(cc.pinned) 词" : nil,
+                    cc.wrong > 0 ? "错词巩固 \(cc.wrong) 词" : nil,
+                    cc.newLearn > 0 ? "新学批次 \(cc.newLearn) 词" : nil,
+                    cc.review > 0 ? "艾宾浩斯复习 \(cc.review) 词" : nil,
+                ].compactMap { $0 }
+                Text(parts.isEmpty ? "同步自 28 天英文动态日历。" : "今日构成：\(parts.joined(separator: " · "))")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            } else {
+                Text("今日日历已清空；也可前往「28 天日历」制定新学计划，或去「全部词库」自由选词开默。")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+            }
             HStack(spacing: 8) {
                 Button("先去词库预习") {
                     controller.screen = .cards
@@ -664,7 +738,7 @@ struct NativeEnglishStudyOverlay: View {
 
                 if controller.counts.due > 0 {
                     Button("开始纸上默写") {
-                        Task { await controller.startDictation(title: "今日待默写") }
+                        Task { await controller.startDictation(title: todaySlots.first?.title ?? "今日待默写") }
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                 } else {
