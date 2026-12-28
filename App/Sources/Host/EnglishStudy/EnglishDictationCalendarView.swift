@@ -180,6 +180,7 @@ struct EnglishDictationCalendarView: View {
         let missedCount = day.counts.missedSlots ?? 0
         let trainCount = day.counts.trainingSessions ?? 0
         let hasMissed = missedCount > 0
+        let isSkipped = !day.isPast && day.isSkippedDay
 
         return Button {
             selectedDayKey = day.day
@@ -210,6 +211,10 @@ struct EnglishDictationCalendarView: View {
                             .font(XiaoyaType.rounded(XiaoyaType.floor))
                             .foregroundStyle(XiaoyaPalette.tertiaryInk)
                     }
+                } else if isSkipped {
+                    Text("休")
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.statusAmber)
                 } else if total > 0 {
                     Text("\(total)词")
                         .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
@@ -245,7 +250,9 @@ struct EnglishDictationCalendarView: View {
                     ? accent.opacity(0.14)
                     : hasMissed
                         ? XiaoyaPalette.statusCoral.opacity(0.08)
-                        : day.isToday ? accent.opacity(0.06) : XiaoyaPalette.warmPaper.opacity(0.6),
+                        : isSkipped
+                            ? XiaoyaPalette.statusAmber.opacity(0.08)
+                            : day.isToday ? accent.opacity(0.06) : XiaoyaPalette.warmPaper.opacity(0.6),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
             .overlay(
@@ -255,7 +262,9 @@ struct EnglishDictationCalendarView: View {
                             ? accent.opacity(0.55)
                             : hasMissed
                                 ? XiaoyaPalette.statusCoral.opacity(0.45)
-                                : (day.isToday ? accent.opacity(0.35) : XiaoyaPalette.hairline),
+                                : isSkipped
+                                    ? XiaoyaPalette.statusAmber.opacity(0.45)
+                                    : (day.isToday ? accent.opacity(0.35) : XiaoyaPalette.hairline),
                         lineWidth: isSelected ? 1.5 : 1
                     )
             )
@@ -618,6 +627,14 @@ struct EnglishDictationCalendarView: View {
                                 .padding(.vertical, 2)
                                 .background(accent.opacity(0.13), in: Capsule())
                         }
+                        if day.isSkippedDay {
+                            Text("已跳过")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                .foregroundStyle(XiaoyaPalette.statusAmber)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background(XiaoyaPalette.statusAmber.opacity(0.13), in: Capsule())
+                        }
                     }
                     Text("四会 \(day.counts.fourSkills) 词 · 三会 \(day.counts.threeSkills) 词 · 错词巩固 \(day.counts.wrong) 词")
                         .font(XiaoyaType.rounded(XiaoyaType.caption))
@@ -631,7 +648,17 @@ struct EnglishDictationCalendarView: View {
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
-                if !day.fourSkillsItems.isEmpty || !day.threeSkillsItems.isEmpty {
+                if day.isSkippedDay {
+                    Button("恢复当日（取消跳过）") {
+                        Task {
+                            await controller.mutateEnglishCalendar(
+                                EnglishCalendarMutateRequest(action: "unskip_day", day: day.day),
+                                successMessage: "已无损恢复 \(day.day) 原定排期"
+                            )
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                } else if !day.fourSkillsItems.isEmpty || !day.threeSkillsItems.isEmpty {
                     Button("顺延后续排期 +1 天") {
                         Task {
                             await controller.mutateEnglishCalendar(
@@ -642,12 +669,36 @@ struct EnglishDictationCalendarView: View {
                                     cascade: true,
                                     includeOverdue: day.isToday
                                 ),
-                                successMessage: "已将 \(day.day) 及后续排期顺延 1 天（不撞车）"
+                                successMessage: "已将 \(day.day) 设为跳过并顺延后续排期 +1 天（可一键恢复）"
                             )
                         }
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 }
+            }
+
+            if day.isSkippedDay {
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(XiaoyaPalette.statusAmber)
+                    Text("当日已设为跳过，原定新学与艾宾浩斯复习任务已平滑顺延至下一学习日（不撞车）。")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                        .foregroundStyle(XiaoyaPalette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("撤销跳过") {
+                        Task {
+                            await controller.mutateEnglishCalendar(
+                                EnglishCalendarMutateRequest(action: "unskip_day", day: day.day),
+                                successMessage: "已无损恢复 \(day.day) 原定排期"
+                            )
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: XiaoyaPalette.statusAmber, compact: true))
+                }
+                .padding(12)
+                .background(XiaoyaPalette.statusAmber.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
             if day.isToday, let act = day.actual {

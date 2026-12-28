@@ -477,6 +477,34 @@ struct PlatformEnglishStudyTests {
               "threeSkillsItems": [],
               "deferredWrong": [],
               "deferredReview": []
+            },
+            {
+              "day": "2026-12-28",
+              "weekday": 1,
+              "isPast": false,
+              "isToday": true,
+              "isFuture": false,
+              "isSkipped": true,
+              "slots": [],
+              "reviewPlans": [],
+              "actual": null,
+              "counts": {
+                "total": 0,
+                "fourSkills": 0,
+                "threeSkills": 0,
+                "pinned": 0,
+                "newLearn": 0,
+                "review": 0,
+                "wrong": 0,
+                "deferredWrong": 0,
+                "deferredReview": 0,
+                "missedSlots": 0,
+                "trainingSessions": 0
+              },
+              "fourSkillsItems": [],
+              "threeSkillsItems": [],
+              "deferredWrong": [],
+              "deferredReview": []
             }
           ],
           "wordSchedule": {
@@ -501,6 +529,11 @@ struct PlatformEnglishStudyTests {
         #expect(d27.actual?.items?.first?.word == "silk")
         #expect(d27.slots?.first?.isMissed == true)
         #expect(d27.counts.missedSlots == 1)
+        #expect(d27.isSkipped == nil)
+        #expect(d27.isSkippedDay == false)
+        let d28 = try #require(cal.days.last)
+        #expect(d28.isSkipped == true)
+        #expect(d28.isSkippedDay == true)
         #expect(cal.overview.missedSlots.first?.wordIds == ["engw_1", "engw_2"])
     }
 }

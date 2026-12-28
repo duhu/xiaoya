@@ -1302,6 +1302,7 @@ public struct EnglishCalendarDay: Codable, Equatable, Identifiable, Sendable {
     public let isPast: Bool
     public let isToday: Bool
     public let isFuture: Bool
+    public let isSkipped: Bool?
     public let slots: [EnglishCalendarSlotItem]?
     public let reviewPlans: [EnglishCalendarReviewPlanBrief]?
     public let actual: EnglishCalendarActualSummary?
@@ -1310,6 +1311,8 @@ public struct EnglishCalendarDay: Codable, Equatable, Identifiable, Sendable {
     public let threeSkillsItems: [EnglishCalendarWordItem]
     public let deferredWrong: [EnglishCalendarWordItem]
     public let deferredReview: [EnglishCalendarWordItem]
+
+    public var isSkippedDay: Bool { isSkipped == true }
 }
 
 public struct EnglishCalendarMissedSlot: Codable, Equatable, Identifiable, Sendable {
