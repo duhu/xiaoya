@@ -200,12 +200,14 @@ struct ChineseDictationCalendarView: View {
 
     private func compactCalendarDayCell(day: PlatformDictationCalendarDay) -> some View {
         let isSelected = (selectedDayData?.day == day.day)
+        let isSkipped = !day.isPast && day.isSkippedDay
         let errorTotal = day.counts.errorReview + day.counts.weeklyRollover
         let hasDeferred = day.counts.deferredErrors > 0 || day.counts.deferredLookups > 0
         let hasMissedLesson = day.lessons.contains(where: \.isMissed)
 
         let bg: Color = {
             if isSelected { return accent.opacity(0.11) }
+            if isSkipped { return warmAmber.opacity(0.08) }
             if day.isToday { return accent.opacity(0.05) }
             if day.isPast && hasMissedLesson { return coralRed.opacity(0.06) }
             if day.isWeeklyRolloverDay && !day.isPast { return paperBg }
@@ -215,6 +217,7 @@ struct ChineseDictationCalendarView: View {
 
         let border: Color = {
             if isSelected { return accent }
+            if isSkipped { return warmAmber.opacity(0.45) }
             if day.isPast && hasMissedLesson { return coralRed.opacity(0.45) }
             if day.isToday { return accent.opacity(0.45) }
             return ink.opacity(day.isPast ? 0.05 : 0.08)
@@ -255,6 +258,10 @@ struct ChineseDictationCalendarView: View {
                         } else {
                             Color.clear
                         }
+                    } else if isSkipped {
+                        Text("休")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(warmAmber)
                     } else if day.counts.total > 0 {
                         Text("\(day.counts.total)")
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
@@ -276,6 +283,10 @@ struct ChineseDictationCalendarView: View {
                         if hasMissedLesson {
                             Circle().fill(coralRed).frame(width: 5, height: 5)
                         }
+                    } else if isSkipped {
+                        Text("休")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(warmAmber)
                     } else if day.counts.total > 0 {
                         if day.counts.pinned > 0 {
                             Circle().fill(ink).frame(width: 5, height: 5)
@@ -575,6 +586,10 @@ struct ChineseDictationCalendarView: View {
                         inspectorTag("排期推演", tint: accent)
                     }
 
+                    if !day.isPast && day.isSkippedDay {
+                        inspectorTag("已跳过", tint: warmAmber)
+                    }
+
                     if day.isWeeklyRolloverDay && !day.isPast {
                         inspectorTag("每周回滚日", tint: coralRed)
                     }
@@ -615,13 +630,33 @@ struct ChineseDictationCalendarView: View {
 
             Spacer(minLength: 8)
 
-            if day.isToday && day.counts.total > 0 {
-                Button {
-                    controller.startDictation()
-                } label: {
-                    Label("开始默写", systemImage: "play.fill")
+            HStack(spacing: 8) {
+                if !day.isPast && day.isSkippedDay {
+                    Button {
+                        Task { await controller.unskipChineseCalendarDay(day: day.day) }
+                    } label: {
+                        Label("恢复当日（取消跳过）", systemImage: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: warmAmber, emphasized: true, compact: true))
+                    .disabled(controller.isLoadingCalendar)
+                } else if !day.isPast && day.counts.total > 0 {
+                    Button {
+                        Task { await controller.shiftChineseCalendarDay(fromDay: day.day, days: 1) }
+                    } label: {
+                        Label("顺延 +1 天", systemImage: "forward.end")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: muted, compact: true))
+                    .disabled(controller.isLoadingCalendar)
                 }
-                .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent, compact: true))
+
+                if day.isToday && day.counts.total > 0 {
+                    Button {
+                        controller.startDictation()
+                    } label: {
+                        Label("开始默写", systemImage: "play.fill")
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent, compact: true))
+                }
             }
         }
     }
@@ -893,6 +928,31 @@ struct ChineseDictationCalendarView: View {
 
     @ViewBuilder
     private func plannedDayInspectorSection(day: PlatformDictationCalendarDay) -> some View {
+        if day.isSkippedDay {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "moon.zzz.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(warmAmber)
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("当日已设为跳过顺延")
+                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(ink)
+                    Text("原定课次与到期错词已按统一内核 v3 自动无损顺延至下一有效日，绝不漏课跳课；点击右上角「恢复当日（取消跳过）」可原样复原。")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(warmAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(warmAmber.opacity(0.32), lineWidth: 1)
+            )
+        }
+
         if day.isToday, let act = day.actual {
             sessionRecapSection(act: act, titlePrefix: "今日已默课次")
         }
@@ -929,7 +989,7 @@ struct ChineseDictationCalendarView: View {
             deferredOverflowSection(errors: day.deferredErrors, lookups: day.deferredLookups)
         }
 
-        if day.counts.total == 0 {
+        if day.counts.total == 0 && !day.isSkippedDay {
             emptyInspectorState(
                 icon: day.isWeeklyRolloverDay ? "checkmark.seal" : "calendar.badge.checkmark",
                 title: day.isWeeklyRolloverDay ? "本周暂无待回滚错词" : "当天暂无默写安排",

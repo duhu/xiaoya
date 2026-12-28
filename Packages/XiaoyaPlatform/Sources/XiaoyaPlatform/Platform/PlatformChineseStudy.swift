@@ -299,6 +299,7 @@ public struct PlatformDictationCalendarDay: Codable, Equatable, Identifiable, Se
     public let isPast: Bool
     public let isToday: Bool
     public let isFuture: Bool
+    public let isSkipped: Bool?
     public let isWeeklyRolloverDay: Bool
     public let isProjected: Bool
     public let lessons: [PlatformDictationCalendarLessonRef]
@@ -307,6 +308,8 @@ public struct PlatformDictationCalendarDay: Codable, Equatable, Identifiable, Se
     public let buckets: PlatformDictationCalendarBuckets
     public let deferredErrors: [PlatformDictationCalendarEntry]
     public let deferredLookups: [PlatformDictationCalendarEntry]
+
+    public var isSkippedDay: Bool { isSkipped == true }
 }
 
 public struct PlatformDictationCalendarResponse: Codable, Equatable, Sendable {
@@ -1013,6 +1016,33 @@ extension PlatformPairingClient {
         var body: [String: String] = [:]
         if let day { body["day"] = day }
         req.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await performRawRequest(req)
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+    }
+
+    public func shiftChineseLessons(
+        fromDay: String,
+        days: Int = 1,
+        action: String? = nil
+    ) async throws {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "chinese-study/lessons/shift")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        struct ShiftBody: Encodable {
+            let fromDay: String
+            let days: Int
+            let action: String?
+        }
+        req.httpBody = try JSONEncoder().encode(
+            ShiftBody(fromDay: fromDay, days: days, action: action)
+        )
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
             let err = Self.decodeError(data)

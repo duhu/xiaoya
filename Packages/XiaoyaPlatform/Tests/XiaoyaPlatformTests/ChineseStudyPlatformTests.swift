@@ -332,5 +332,70 @@ struct ChineseStudyPlatformTests {
         #expect(sched.bucket == "missed_lesson")
         #expect(sched.isOverdue == true)
         #expect(sched.lessonLabel == "第11课")
+
+        // v3 isSkipped field decodes true and remains optional for older servers
+        let daySkippedJSON = """
+        {
+          "day":"2026-12-28","weekday":1,"isPast":false,"isToday":true,"isFuture":false,
+          "isSkipped":true,"isWeeklyRolloverDay":false,"isProjected":false,
+          "lessons":[],"actual":null,
+          "counts":{"total":0,"pinned":0,"lesson":0,"errorReview":0,"weeklyRollover":0,"lookupIntake":0,"deferredErrors":0,"deferredLookups":0},
+          "buckets":{"pinned":[],"lesson":[],"errorReview":[],"weeklyRollover":[],"lookupIntake":[]},
+          "deferredErrors":[],"deferredLookups":[]
+        }
+        """.data(using: .utf8)!
+        let skippedDay = try JSONDecoder().decode(PlatformDictationCalendarDay.self, from: daySkippedJSON)
+        #expect(skippedDay.isSkipped == true)
+        #expect(skippedDay.isSkippedDay == true)
+
+        let dayLegacyJSON = """
+        {
+          "day":"2026-12-29","weekday":2,"isPast":false,"isToday":false,"isFuture":true,
+          "isWeeklyRolloverDay":false,"isProjected":true,
+          "lessons":[],"actual":null,
+          "counts":{"total":0,"pinned":0,"lesson":0,"errorReview":0,"weeklyRollover":0,"lookupIntake":0,"deferredErrors":0,"deferredLookups":0},
+          "buckets":{"pinned":[],"lesson":[],"errorReview":[],"weeklyRollover":[],"lookupIntake":[]},
+          "deferredErrors":[],"deferredLookups":[]
+        }
+        """.data(using: .utf8)!
+        let legacyDay = try JSONDecoder().decode(PlatformDictationCalendarDay.self, from: dayLegacyJSON)
+        #expect(legacyDay.isSkipped == nil)
+        #expect(legacyDay.isSkippedDay == false)
+    }
+
+    @Test("Decodes captured live v44 wire payloads when XIAOYA_P3_WIRE_DIR is set")
+    func decodesLiveV44WirePayloadsIfProvided() throws {
+        guard let rawDir = ProcessInfo.processInfo.environment["XIAOYA_P3_WIRE_DIR"], !rawDir.isEmpty else {
+            return
+        }
+        let dir = URL(fileURLWithPath: rawDir)
+        let decoder = JSONDecoder()
+        func load(_ name: String) throws -> Data {
+            try Data(contentsOf: dir.appendingPathComponent(name))
+        }
+
+        let zhCal = try decoder.decode(PlatformDictationCalendarResponse.self, from: try load("zh_calendar_normal.json"))
+        #expect(zhCal.poolOverview.missedLessons.isEmpty)
+        let d28 = try #require(zhCal.days.first { $0.day == "2026-12-28" })
+        #expect(d28.lessons.map(\.id) == ["ls_g3s1_d07"])
+        #expect(d28.isSkippedDay == false)
+        let d27 = try #require(zhCal.days.first { $0.day == "2026-12-27" })
+        #expect((d27.actual?.lessons?.count ?? 0) >= 3)
+
+        let zhCalSk = try decoder.decode(PlatformDictationCalendarResponse.self, from: try load("zh_calendar_skipped.json"))
+        let d28Sk = try #require(zhCalSk.days.first { $0.day == "2026-12-28" })
+        #expect(d28Sk.isSkippedDay == true)
+        #expect(d28Sk.counts.total == 0)
+
+        let zhToday = try decoder.decode(PlatformChineseStudyTodayResponse.self, from: try load("zh_today_snapshot.json"))
+        #expect(zhToday.snapshot.day.rawValue == "2026-12-28")
+        #expect(zhToday.snapshot.words.count > 500)
+
+        let enCal = try decoder.decode(EnglishCalendarResponse.self, from: try load("en_calendar_v44.json"))
+        #expect(enCal.days.first?.counts.fourSkills == 24)
+        #expect(enCal.days.first?.counts.threeSkills == 5)
+
+        let enToday = try decoder.decode(EnglishTodaySnapshot.self, from: try load("en_today_v44.json"))
+        #expect(enToday.day == "2026-12-28")
     }
 }

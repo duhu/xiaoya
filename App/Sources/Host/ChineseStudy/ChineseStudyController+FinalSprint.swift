@@ -303,6 +303,42 @@ extension ChineseStudyController {
         }
     }
 
+    func shiftChineseCalendarDay(fromDay: String, days: Int = 1) async {
+        guard scope != nil else {
+            showBanner("请先连接家庭后台后再调整排期")
+            return
+        }
+        isLoadingCalendar = true
+        defer { isLoadingCalendar = false }
+        do {
+            try await pairing.shiftChineseLessons(fromDay: fromDay, days: days, action: nil)
+            await loadAndRefresh()
+            await loadDictationCalendar(startDay: calendarStartDay)
+            await homework?.refresh()
+            showBanner("已将 \(fromDay) 设为跳过顺延 +\(days) 天（随时可一键恢复）")
+        } catch {
+            showBanner("顺延排期失败：\(error.localizedDescription)")
+        }
+    }
+
+    func unskipChineseCalendarDay(day: String) async {
+        guard scope != nil else {
+            showBanner("请先连接家庭后台后再恢复排期")
+            return
+        }
+        isLoadingCalendar = true
+        defer { isLoadingCalendar = false }
+        do {
+            try await pairing.shiftChineseLessons(fromDay: day, days: 0, action: "unskip_day")
+            await loadAndRefresh()
+            await loadDictationCalendar(startDay: calendarStartDay)
+            await homework?.refresh()
+            showBanner("已无损恢复 \(day) 的默写排期")
+        } catch {
+            showBanner("恢复排期失败：\(error.localizedDescription)")
+        }
+    }
+
     func rescheduleMissedLesson(_ lessonId: String, toDay: String) async {
         guard scope != nil else {
             showBanner("请先连接家庭后台后再调整课表日期")
