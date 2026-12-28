@@ -307,7 +307,7 @@ struct EnglishDictationCalendarView: View {
                             Spacer()
                             if let wids = ms.wordIds, !wids.isEmpty {
                                 let isThreeOnly = (ms.fourSkillsCount ?? 1) == 0 && (ms.threeSkillsCount ?? 0) > 0
-                                Button("立即补默") {
+                                Button(isThreeOnly ? "补三会打卡" : "立即补默") {
                                     Task {
                                         await controller.startCatchUpSlot(
                                             wordIds: wids,
@@ -436,12 +436,13 @@ struct EnglishDictationCalendarView: View {
                                 .lineLimit(2)
                             Spacer()
                             if let wids = ms.wordIds, !wids.isEmpty {
-                                Button("立即补默") {
+                                let isThreeOnly = ms.fourSkillsCount == 0 && ms.threeSkillsCount > 0
+                                Button(isThreeOnly ? "补三会打卡" : "立即补默") {
                                     Task {
                                         await controller.startCatchUpSlot(
                                             wordIds: wids,
                                             title: ms.title,
-                                            isThreeSkillsOnly: ms.fourSkillsCount == 0 && ms.threeSkillsCount > 0
+                                            isThreeSkillsOnly: isThreeOnly
                                         )
                                     }
                                 }
@@ -639,7 +640,7 @@ struct EnglishDictationCalendarView: View {
                                     fromDay: day.day,
                                     deltaDays: 1,
                                     cascade: true,
-                                    includeOverdue: true
+                                    includeOverdue: day.isToday
                                 ),
                                 successMessage: "已将 \(day.day) 及后续排期顺延 1 天（不撞车）"
                             )

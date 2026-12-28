@@ -712,6 +712,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 EnglishCalendarMutateRequest(action: "pin_word", wordId: targetWordId, day: targetDay)
             )
             showBanner("已将「\(word.word)」加入 \(targetDay) 日历")
+            await refreshAll()
             await loadEnglishCalendar(startDay: calendarStartDay)
         } catch {
             showBanner("加入日历失败：\(error.localizedDescription)")
