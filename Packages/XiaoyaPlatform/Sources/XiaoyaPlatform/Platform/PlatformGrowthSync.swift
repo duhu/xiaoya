@@ -437,6 +437,24 @@ public struct PlatformLearningCards: Codable, Equatable, Sendable {
     public struct Rule: Codable, Equatable, Sendable {
         public let on, bonus: Bool
         public let goal, qty: Int
+        public let minScore: Int?
+        public let description: String?
+
+        public init(
+            on: Bool,
+            bonus: Bool,
+            goal: Int,
+            qty: Int,
+            minScore: Int? = nil,
+            description: String? = nil
+        ) {
+            self.on = on
+            self.bonus = bonus
+            self.goal = goal
+            self.qty = qty
+            self.minScore = minScore
+            self.description = description
+        }
     }
 
     public struct Card: Codable, Equatable, Sendable, Identifiable {
@@ -445,9 +463,11 @@ public struct PlatformLearningCards: Codable, Equatable, Sendable {
         public let round: Rule
         public let bonusUsed: Bool
         public let manualOnly: Bool?
+        public let minScore: Int?
         public var isManualOnly: Bool { manualOnly == true }
         public var isLit: Bool { earned > 0 }
         public var remaining: Int { max(0, round.goal - points) }
+        public var requiredExamScore: Int? { minScore ?? round.minScore }
     }
 
     public let wallet: Wallet
@@ -463,6 +483,57 @@ public struct PlatformLearningCards: Codable, Equatable, Sendable {
     }
 
     public func isActive(_ card: Card) -> Bool { rules[card.id]?.on ?? card.round.on }
+}
+
+public struct PlatformManualCardIssueRequest: Codable, Equatable, Sendable {
+    public let requestId: String
+    public let cardId: String
+    public let quantity: Int
+    public let day: String?
+    public let reason: String?
+    public let note: String?
+    public let examSubject: String?
+    public let examScore: Double?
+
+    public init(
+        requestId: String,
+        cardId: String,
+        quantity: Int,
+        day: String? = nil,
+        reason: String? = nil,
+        note: String? = nil,
+        examSubject: String? = nil,
+        examScore: Double? = nil
+    ) {
+        self.requestId = requestId
+        self.cardId = cardId
+        self.quantity = quantity
+        self.day = day
+        self.reason = reason
+        self.note = note
+        self.examSubject = examSubject
+        self.examScore = examScore
+    }
+}
+
+public struct PlatformManualCardIssueReceipt: Codable, Equatable, Sendable {
+    public let cardId: String
+    public let name: String
+    public let subject: String
+    public let quantity: Int
+    public let reason: String
+    public let note: String
+    public let examSubject: String?
+    public let examScore: Double?
+    public let firstLight: Bool
+    public let newEarned: Int
+    public let newAvailable: Int
+}
+
+public struct PlatformManualCardIssueResponse: Codable, Equatable, Sendable {
+    public let duplicate: Bool
+    public let issued: PlatformManualCardIssueReceipt
+    public let snapshot: PlatformGrowthSnapshot
 }
 
 public struct PlatformGrowthSnapshot: Codable, Equatable, Sendable {

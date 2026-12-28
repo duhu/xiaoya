@@ -211,4 +211,59 @@ struct LearningCardSnapshotTests {
         let old = Data(#"{"appliedEventIds":["study"],"skippedEventIds":[]}"#.utf8)
         #expect(try JSONDecoder().decode(PlatformGrowthSyncResponse.self, from: old).snapshot == nil)
     }
+
+    @Test("Exam master card rules and manual issuance receipts decode and round-trip")
+    func examMasterAndManualReceipt() throws {
+        let payload = """
+        {
+          "duplicate":false,
+          "issued":{
+            "cardId":"014","name":"状元锦鲤","subject":"考试达人",
+            "quantity":2,"reason":"数学考试 98 分","note":"单元测验满分冲刺",
+            "examSubject":"数学","examScore":98,"firstLight":true,
+            "newEarned":2,"newAvailable":11
+          },
+          "snapshot":{
+            "familyId":"demo",
+            "learningCards":{
+              "wallet":{"available":11,"locked":0,"spent":0,"earned":11,"manual":2,"opening":5,"auto":4},
+              "catalog":[
+                {"id":"014","name":"状元锦鲤","subject":"考试达人",
+                 "description":"每科考试达到 95 分及以上，达标可手动发卡",
+                 "points":0,"earned":2,"bonusUsed":false,"manualOnly":true,"minScore":95,
+                 "round":{"on":true,"goal":1,"qty":2,"bonus":false,"minScore":95,"description":""}}
+              ],
+              "rules":{"014":{"on":true,"goal":1,"qty":2,"bonus":false,"minScore":95,"description":""}},
+              "cardsOnly":false,"revision":4,"prices":{"scarf":2}
+            }
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(PlatformManualCardIssueResponse.self, from: Data(payload.utf8))
+        #expect(!decoded.duplicate)
+        #expect(decoded.issued.cardId == "014")
+        #expect(decoded.issued.name == "状元锦鲤")
+        #expect(decoded.issued.quantity == 2)
+        #expect(decoded.issued.examSubject == "数学")
+        #expect(decoded.issued.examScore == 98)
+        #expect(decoded.issued.firstLight)
+        let album = try #require(decoded.snapshot.learningCards)
+        let koi = try #require(album.catalog.first(where: { $0.id == "014" }))
+        #expect(koi.isManualOnly)
+        #expect(koi.requiredExamScore == 95)
+        #expect(album.isActive(koi))
+        #expect(koi.round.qty == 2)
+
+        let req = PlatformManualCardIssueRequest(
+            requestId: "req1234567890ab",
+            cardId: "014",
+            quantity: 3,
+            reason: nil,
+            note: "进步飞快",
+            examSubject: "语文",
+            examScore: 96.5
+        )
+        let encodedReq = try JSONEncoder().encode(req)
+        #expect(try JSONDecoder().decode(PlatformManualCardIssueRequest.self, from: encodedReq) == req)
+    }
 }

@@ -1918,6 +1918,69 @@ final class XiaoyaOSKernel: ObservableObject {
         }
     }
 
+    /// Foreground manual card issuance (after local Parent PIN verification).
+    /// Returns nil on success or a user-facing Chinese error message on failure.
+    func issueManualLearningCard(
+        requestId: String,
+        cardId: String,
+        quantity: Int,
+        reason: String?,
+        note: String?,
+        examSubject: String?,
+        examScore: Double?
+    ) async -> String? {
+        guard !growth.cardIssueInFlight else { return "正在发卡中，请稍候。" }
+        guard let sync = platformSync, let scope = growth.growthScope else {
+            return "请先连接家庭后台后再手动发卡。"
+        }
+        growth.cardIssueInFlight = true
+        defer { growth.cardIssueInFlight = false }
+        let payload = PlatformManualCardIssueRequest(
+            requestId: requestId,
+            cardId: cardId,
+            quantity: quantity,
+            day: nil,
+            reason: reason?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? reason : nil,
+            note: note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? note : nil,
+            examSubject: examSubject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? examSubject : nil,
+            examScore: examScore
+        )
+        do {
+            guard let response = try await sync.issueManualLearningCard(payload, scope: scope),
+                  growth.growthScope == scope else {
+                return "当前家庭账号状态已变更，请刷新卡册后重试。"
+            }
+            growthRefreshGeneration += 1
+            _ = growth.hydrateFromPlatform(response.snapshot, scope: scope)
+            growth.cardSyncUnavailable = false
+            dabing.applyLittleForestInteraction(outfitId: growth.snapshot.equippedOutfit)
+            let issued = response.issued
+            growth.activeCardIssueCelebration = CardIssueCelebrationEvent(
+                cardId: issued.cardId,
+                cardName: issued.name,
+                subject: issued.subject,
+                quantity: issued.quantity,
+                reason: issued.reason,
+                note: issued.note,
+                examSubject: issued.examSubject,
+                examScore: issued.examScore,
+                firstLight: issued.firstLight,
+                newEarned: issued.newEarned,
+                newAvailable: issued.newAvailable
+            )
+            return nil
+        } catch let error as PlatformPairingError {
+            switch error {
+            case .rejected(_, let message):
+                return XiaoyaTextSanitizer.clean(message)
+            default:
+                return XiaoyaTextSanitizer.clean(error.localizedDescription)
+            }
+        } catch {
+            return "发卡请求未完成，请检查网络后重试。"
+        }
+    }
+
     func reportFocusStateToPlatform() async {
         guard let sync = platformSync else { return }
         let isActive = focus.screen == .active

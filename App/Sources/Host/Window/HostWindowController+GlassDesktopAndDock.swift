@@ -97,6 +97,13 @@ extension HostWindowController {
             onOpenParent: { [weak self] in
                 self?.handleParentButton()
             },
+            onRequestParentPin: { [weak self] completion in
+                guard let self else {
+                    completion(false)
+                    return
+                }
+                self.requestParentPinUnlock(completion: completion)
+            },
             onInstallLauncherUpdate: { [weak self] in
                 self?.installAvailableLauncherUpdate()
             },

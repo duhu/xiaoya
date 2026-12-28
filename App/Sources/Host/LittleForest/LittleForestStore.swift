@@ -23,8 +23,10 @@ final class LittleForestStore: ObservableObject {
     @Published var toastMessage: String? = nil
 
     @Published var cardPurchaseInFlight = false
+    @Published var cardIssueInFlight = false
     @Published var cardSyncUnavailable = false
     @Published var activeGiftCelebration: GiftCelebrationEvent? = nil
+    @Published var activeCardIssueCelebration: CardIssueCelebrationEvent? = nil
     var growthScope: PlatformGrowthScope? {
         didSet {
             guard oldValue != growthScope || startupCardSnapshot != nil else { return }

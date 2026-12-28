@@ -628,6 +628,18 @@ public actor PlatformDesktopSync {
         return try await load(PlatformGrowthGiftRedeemResponse.self, request: request, status: 201, binding: binding)
     }
 
+    public func issueManualLearningCard(
+        _ payload: PlatformManualCardIssueRequest,
+        scope: PlatformGrowthScope
+    ) async throws -> PlatformManualCardIssueResponse? {
+        guard let binding = activeBinding, binding.growthScope == scope else { return nil }
+        var request = binding.request(path: "growth/cards/manual")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        return try await load(PlatformManualCardIssueResponse.self, request: request, status: 201, binding: binding)
+    }
+
     private func setPlatformConnected(_ connected: Bool) async {
         guard platformConnected != connected else { return }
         platformConnected = connected

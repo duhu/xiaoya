@@ -36,6 +36,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     let allowsHomeworkMotionPreview: Bool
     let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
+    let onRequestParentPin: (@escaping @MainActor (Bool) -> Void) -> Void
     let onInstallLauncherUpdate: () -> Void
     let onExitLearningMode: () -> Void
     let onOpenExamCrop: () -> Void
@@ -689,6 +690,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     store: littleForestStore,
                     windowManager: windowManager,
                     accent: effectiveAccent,
+                    onRequestParentPin: onRequestParentPin,
                     onOpenGiftShop: {
                         openGiftShop()
                     },
@@ -844,6 +846,21 @@ struct LiquidGlassDesktopPrototypeView: View {
                 )
                 .transition(.opacity)
                 .zIndex(71.5)
+            }
+
+            if let cardCelebration = littleForestStore.activeCardIssueCelebration {
+                CardIssueCelebrationOverlayView(
+                    event: cardCelebration,
+                    dabing: dabingPet,
+                    accent: effectiveAccent,
+                    onDismiss: {
+                        withAnimation(.easeOut(duration: 0.24)) {
+                            littleForestStore.activeCardIssueCelebration = nil
+                        }
+                    }
+                )
+                .transition(.opacity)
+                .zIndex(71.8)
             }
 
             if let celebration = homeworkPraise.activeCelebration {

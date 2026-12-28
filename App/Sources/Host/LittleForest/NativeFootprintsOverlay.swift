@@ -47,6 +47,7 @@ struct NativeFootprintsOverlay: View {
     @ObservedObject var store: LittleForestStore
     @ObservedObject var windowManager: XiaoyaWindowManager
     let accent: Color
+    var onRequestParentPin: ((@escaping @MainActor (Bool) -> Void) -> Void)? = nil
     var onOpenGiftShop: (() -> Void)? = nil
     var onOpenLittleForest: (() -> Void)? = nil
     var onOpenChineseStudy: (() -> Void)? = nil
@@ -184,7 +185,20 @@ struct NativeFootprintsOverlay: View {
                                         album: album,
                                         accent: brandAccent,
                                         isOffline: store.cardSyncUnavailable,
+                                        isIssuing: store.cardIssueInFlight,
                                         selection: $selectedCardID,
+                                        requestParentPin: onRequestParentPin,
+                                        issueManualCard: { requestId, cardId, qty, reason, note, examSubject, examScore in
+                                            await XiaoyaOSKernel.shared.issueManualLearningCard(
+                                                requestId: requestId,
+                                                cardId: cardId,
+                                                quantity: qty,
+                                                reason: reason,
+                                                note: note,
+                                                examSubject: examSubject,
+                                                examScore: examScore
+                                            )
+                                        },
                                         showGifts: { onOpenGiftShop?() },
                                         refresh: { await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform() }
                                     )
@@ -762,7 +776,7 @@ struct NativeFootprintsOverlay: View {
 
     private func collectionRules(_ album: PlatformLearningCards) -> some View {
         let active = album.catalog.filter { !$0.isManualOnly && album.isActive($0) }
-        let manual = album.catalog.filter(\.isManualOnly)
+        let manual = album.catalog.filter { $0.isManualOnly && album.isActive($0) }
         let subjects = active.filter { $0.id != "010" }.map { XiaoyaTextSanitizer.clean($0.subject) }
         let manualSubjects = manual.map { XiaoyaTextSanitizer.clean($0.subject) }
         return ruleTopic("rectangle.stack", "守护兽卡怎么攒？",
@@ -774,7 +788,7 @@ struct NativeFootprintsOverlay: View {
                 ruleLine("坚持卡", "做完一项练习或作业就记一天，不用连续。")
             }
             if !manualSubjects.isEmpty {
-                ruleLine("专项挑战", "\(manualSubjects.joined(separator: "、"))（达标由家长手动发 1 张）。")
+                ruleLine("专项挑战", "\(manualSubjects.joined(separator: "、"))（达标后家长验证，即可在「我的卡册」手动发卡）。")
             }
             ForEach(active.filter { $0.bonusCondition != nil }) { card in
                 if let condition = card.bonusCondition {

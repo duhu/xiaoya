@@ -321,6 +321,57 @@ struct GiftCelebrationEvent: Identifiable, Equatable, Sendable {
     }
 }
 
+struct CardIssueCelebrationEvent: Identifiable, Equatable, Sendable {
+    let id: String
+    let cardId: String
+    let cardName: String
+    let subject: String
+    let quantity: Int
+    let reason: String
+    let note: String
+    let examSubject: String?
+    let examScore: Double?
+    let firstLight: Bool
+    let newEarned: Int
+    let newAvailable: Int
+
+    init(
+        id: String = UUID().uuidString.lowercased(),
+        cardId: String,
+        cardName: String,
+        subject: String,
+        quantity: Int,
+        reason: String,
+        note: String = "",
+        examSubject: String? = nil,
+        examScore: Double? = nil,
+        firstLight: Bool,
+        newEarned: Int,
+        newAvailable: Int
+    ) {
+        self.id = id
+        self.cardId = cardId
+        self.cardName = cardName
+        self.subject = subject
+        self.quantity = quantity
+        self.reason = reason
+        self.note = note
+        self.examSubject = examSubject
+        self.examScore = examScore
+        self.firstLight = firstLight
+        self.newEarned = newEarned
+        self.newAvailable = newAvailable
+    }
+
+    var formattedExamScore: String? {
+        guard let examScore else { return nil }
+        if abs(examScore.rounded() - examScore) < 0.001 {
+            return String(Int(examScore.rounded()))
+        }
+        return String(format: "%.1f", examScore)
+    }
+}
+
 struct LittleForestSnapshot: Codable, Equatable, Sendable {
     var trees: [ForestTreeInstance]
     var fruits: [ForestFruitInstance]
