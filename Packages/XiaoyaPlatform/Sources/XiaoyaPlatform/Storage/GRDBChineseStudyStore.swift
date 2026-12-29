@@ -518,9 +518,10 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
     public let overallComment: String
     public let modelName: String?
     public let modelId: String?
+    public let photoIds: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case items, totalCount, wrongCount, correctCount, overallComment, modelName, modelId
+        case items, totalCount, wrongCount, correctCount, overallComment, modelName, modelId, photoIds
     }
 
     public init(
@@ -530,7 +531,8 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
         correctCount: Int,
         overallComment: String,
         modelName: String? = nil,
-        modelId: String? = nil
+        modelId: String? = nil,
+        photoIds: [String]? = nil
     ) {
         self.items = items
         self.totalCount = totalCount
@@ -539,6 +541,7 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
         self.overallComment = overallComment
         self.modelName = modelName
         self.modelId = modelId
+        self.photoIds = photoIds
     }
 
     public init(from decoder: Decoder) throws {
@@ -552,6 +555,7 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
         overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
         modelName = try c.decodeIfPresent(String.self, forKey: .modelName)
         modelId = try c.decodeIfPresent(String.self, forKey: .modelId)
+        photoIds = try c.decodeIfPresent([String].self, forKey: .photoIds)
     }
 }
 
@@ -920,6 +924,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
     public let isComeback: Bool?
     public let kind: String?
     public let track: String?
+    public let photoIds: [String]?
     public let aiGrading: ChineseStudyDictationAIGradeResponse?
 
     public init(
@@ -930,6 +935,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         isComeback: Bool? = nil,
         kind: String? = nil,
         track: String? = nil,
+        photoIds: [String]? = nil,
         aiGrading: ChineseStudyDictationAIGradeResponse? = nil
     ) {
         self.sessionId = sessionId
@@ -939,6 +945,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         self.isComeback = isComeback
         self.kind = kind
         self.track = track
+        self.photoIds = photoIds
         self.aiGrading = aiGrading
     }
 }

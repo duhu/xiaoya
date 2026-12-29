@@ -374,6 +374,7 @@ extension ChineseStudyController {
                     var overallComment = ""
                     var resolvedModelName: String? = nil
                     var resolvedModelId: String? = nil
+                    var collectedPhotoIds: [String] = []
 
                     for (pageIdx, pageData) in pagesData.enumerated() {
                         guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
@@ -450,6 +451,11 @@ extension ChineseStudyController {
                         if resolvedModelId == nil, let mId = pageResult.modelId, !mId.isEmpty {
                             resolvedModelId = mId
                         }
+                        if let pids = pageResult.photoIds {
+                            for pid in pids where !collectedPhotoIds.contains(pid) {
+                                collectedPhotoIds.append(pid)
+                            }
+                        }
                     }
 
                     let allKeys = targets + exercises.map(\.text)
@@ -487,7 +493,8 @@ extension ChineseStudyController {
                         correctCount: correctCount,
                         overallComment: summaryComment,
                         modelName: resolvedModelName,
-                        modelId: resolvedModelId
+                        modelId: resolvedModelId,
+                        photoIds: collectedPhotoIds.isEmpty ? nil : collectedPhotoIds
                     )
                 }
                 guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
@@ -1684,6 +1691,7 @@ extension ChineseStudyController {
                 isComeback: isComebackSession ? true : nil,
                 kind: submittedSessionKind,
                 track: submittedTrack,
+                photoIds: aiDictationGrade?.photoIds,
                 aiGrading: aiDictationGrade
             )
             let eventId = "dict-\(sessionId)"
