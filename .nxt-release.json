@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "project": "dev-xiaoya",
+  "displayName": "小芽学习桌面 (dev-xiaoya)",
+  "branch": "main",
+  "targets": [
+    {
+      "id": "release",
+      "label": "客户端 + 后端联合发布包",
+      "flag": "",
+      "match": [
+        "*"
+      ],
+      "version": {
+        "kind": "command",
+        "readCommand": [
+          "/usr/bin/env",
+          "python3",
+          "-c",
+          "import plistlib;print(plistlib.load(open('App/Resources/Info.plist','rb'))['CFBundleShortVersionString'])"
+        ],
+        "bumpCommand": [
+          "/usr/bin/env",
+          "python3",
+          "-c",
+          "import sys;sys.path.insert(0,'Ops');import release_flow as rf;v,b,_=rf.read_info_plist_version();ma,mi,pa=v.split('.');rf.bump_project_yml(f'{ma}.{mi}.{int(pa)+1}',b+1)"
+        ],
+        "files": [
+          "project.yml",
+          "App/Resources/Info.plist"
+        ]
+      }
+    }
+  ],
+  "modes": [
+    {
+      "id": "stage",
+      "label": "仅预发 staging（bam.server）",
+      "flag": "",
+      "default": true,
+      "priority": 1
+    },
+    {
+      "id": "stage-prod",
+      "label": "预发 staging + 晋升生产 prod（bam.home）",
+      "flag": "",
+      "priority": 2
+    }
+  ],
+  "release": {
+    "command": [
+      "/bin/bash",
+      "-c",
+      "set -euo pipefail\nnotes=\"${NXT_RELEASE_NOTES:-}\"\n[ -n \"$notes\" ] || notes=\"$(git log -1 --pretty=%s)\"\n./Ops/release-flow.sh build --release-notes \"$notes\"\nver=\"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Resources/Info.plist)\"\nbld=\"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' App/Resources/Info.plist)\"\nrid=\"v${ver}-b${bld}\"\n./Ops/release-flow.sh promote staging \"$rid\"\nif [ \"${NXT_RELEASE_MODE:-stage}\" = \"stage-prod\" ]; then\n  ./Ops/release-flow.sh promote prod \"$rid\"\nfi\n"
+    ],
+    "pushAfterRelease": true
+  },
+  "worktree": {
+    "enabled": false,
+    "cargoTargetIsolation": false,
+    "installSteps": []
+  },
+  "selfHost": {
+    "restartsDaemonOnTargets": [],
+    "restartsHubOnTargets": []
+  }
+}
