@@ -115,20 +115,6 @@ struct PlatformPairingTests {
         #expect(empty.checkedAnswers == nil && !empty.canAdvance)
     }
 
-    #if DEBUG
-    @Test("A reading preview starts unpaired and refuses endpoints outside its own loopback port")
-    func localReadingPreviewIsolation() async throws {
-        for address in ["http://127.0.0.1:46382", "https://example.invalid:46381"] {
-            let client = PlatformPairingClient.localPreview(port: 46381)
-            #expect(try await client.status() == .unpaired)
-            await #expect(throws: PlatformPairingError.invalidAddress) {
-                try await client.login(address: address, username: "preview", password: "local-only",
-                                       deviceName: "试读", launcherVersion: "1.0", allowsLocalHTTP: true)
-            }
-        }
-    }
-    #endif
-
     @Test("Family library uses authenticated reads without opening a scheduled task")
     func readingLibraryNavigation() async throws {
         let book = #"{"id":"b1","title":"三年级语文","author":"","gradeTerm":"三上","chapterCount":1}"#

@@ -20,7 +20,7 @@ final class DabingVoicePlatformTests: XCTestCase {
                 todayFocusRounds: 2,
                 todayEnergy: 45,
                 starBalance: 12,
-                installedApps: [PlatformDabingAppDescriptor(id: "demo-reader", name: "语文朗读")],
+                installedApps: [PlatformDabingAppDescriptor(id: XiaoyaBuiltInAppID.chineseStudy, name: "小芽语文")],
                 pendingHomeworks: [PlatformDabingHomeworkItem(id: "hw-1", subject: "数学", title: "口算 20 题")]
             )
         )

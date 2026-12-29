@@ -1711,7 +1711,6 @@ final class XiaoyaOSKernel: ObservableObject {
         }
     }
 
-    /// Standard OS entry point for external `.xiaoyaapp` plugins and desktop widgets to report learning growth.
     func startManualFocusVoiceReply(context: FocusVoiceReplyContext) {
         dabingVoice.startFollowUpListeningNow(
             windowSeconds: 10,

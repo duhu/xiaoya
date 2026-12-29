@@ -1081,6 +1081,16 @@ def prune_local(
     targets_to_remove: list[tuple[Path, str]] = []
 
     if build_dir.is_dir():
+        stale_xcode_dirs = {
+            "Debug",
+            "Release",
+            "EagerLinkingTBDs",
+            "ExplicitPrecompiledModules",
+            "GeneratedModuleMaps",
+            "SharedPrecompiledHeaders",
+            "SwiftExplicitPrecompiledModules",
+            "XCBuildData",
+        }
         for entry in sorted(build_dir.iterdir()):
             name = entry.name
             if name in ("airplay-runtime-native", "release-baselines", "releases"):
@@ -1089,8 +1099,24 @@ def prune_local(
                 if deep:
                     targets_to_remove.append((entry, "日常编译缓存（--deep）"))
                 continue
-            if name.startswith("DerivedData-") or name.startswith("tmp") or name == "release" or name.startswith("release-"):
+            if (
+                name.startswith("DerivedData-")
+                or name.startswith("tmp")
+                or name == "release"
+                or name.startswith("release-")
+                or name in stale_xcode_dirs
+                or name.endswith(".build")
+                or name == ".DS_Store"
+            ):
                 targets_to_remove.append((entry, "历史/临时构建产物"))
+
+    for extra_path, reason in (
+        (REPO_ROOT / "Tools" / "ExamCropPrototype" / "build", "ExamCropPrototype 旧构建产物"),
+        (REPO_ROOT / "XiaoyaLauncher.xcodeproj" / "-Xcc", "异常模块缓存目录"),
+        (releases_dir / ".DS_Store", "Finder 缓存文件"),
+    ):
+        if extra_path.exists():
+            targets_to_remove.append((extra_path, reason))
 
     if releases_dir.is_dir():
         bundles = sorted(

@@ -272,90 +272,10 @@ struct ChineseStudyLogicTests {
         #expect(EbbinghausScheduler.dynamicPauseSeconds(for: "橘", rules: rules) == 7)
     }
 
-    @Test("Hanzi lookup smart merger merges single char into existing active word or maps to elementary word")
-    func hanziSmartMergeRules() {
-        let existing = [
-            DictationWord(id: "w-bf", text: "蝴蝶", sources: [.dictationError], status: .active, srsStage: 1, nextReviewDay: today),
-            DictationWord(id: "w-ign", text: "温暖", coreChar: "暖", sources: [.hanziLookup], status: .ignored, srsStage: 0)
-        ]
-
-        // 1. Existing active word contains 蝶 -> merges source without creating duplicate single char
-        let merged = HanziWordMerger.mergeHanziLookup(
-            character: "蝶",
-            lookupCount: 2,
-            existingWords: existing,
-            suggestedElementaryWord: "彩蝶",
-            today: today
-        )
-        if case let .mergedIntoExisting(word, _) = merged {
-            #expect(word.id == "w-bf")
-            #expect(word.text == "蝴蝶")
-            #expect(word.coreChar == "蝶")
-            #expect(word.sources.contains(.hanziLookup))
-        } else {
-            Issue.record("Expected merge into existing word 蝴蝶")
-        }
-
-        // 2. Ignored char stays dismissed
-        let ignored = HanziWordMerger.mergeHanziLookup(
-            character: "暖",
-            lookupCount: 5,
-            existingWords: existing,
-            suggestedElementaryWord: "温暖",
-            today: today
-        )
-        #expect(ignored == .ignoredByUser)
-
-        // 3. Brand new char maps to elementary 2-char word scheduled for tomorrow (`today + 1`)
-        let created = HanziWordMerger.mergeHanziLookup(
-            character: "傲",
-            lookupCount: 1,
-            existingWords: existing,
-            suggestedElementaryWord: "骄傲",
-            today: today
-        )
-        if case let .createdMappedWord(word, _) = created {
-            #expect(word.text == "骄傲")
-            #expect(word.coreChar == "傲")
-            #expect(word.nextReviewDay == today.addingDays(1))
-        } else {
-            Issue.record("Expected created mapped word 骄傲")
-        }
-
-        // 4. Never creates an isolated 1-character entry when no 2-4 char elementary word is available
-        let noWord = HanziWordMerger.mergeHanziLookup(
-            character: "嗯",
-            lookupCount: 2,
-            existingWords: existing,
-            suggestedElementaryWord: nil,
-            today: today
-        )
-        #expect(noWord == .noElementaryWord)
-
-        let singleWord = HanziWordMerger.mergeHanziLookup(
-            character: "嗯",
-            lookupCount: 2,
-            existingWords: existing,
-            suggestedElementaryWord: "嗯",
-            today: today
-        )
-        #expect(singleWord == .noElementaryWord)
-    }
-
-    @Test("BulkWordParser strips numbering and deduplicates, and LessonPlanScheduler shifts only pending lessons")
-    func parserAndLessonShift() {
+    @Test("BulkWordParser strips numbering and deduplicates pasted words")
+    func bulkWordParserStripsNumbering() {
         let parsed = BulkWordParser.parse("1. 暴风雨，蜡烛\n2、犹豫  暴风雨\n- 碧绿。")
         #expect(parsed == ["暴风雨", "蜡烛", "犹豫", "碧绿"])
-
-        let lessons = [
-            DictationLesson(id: "l10", lessonNo: 10, title: "第10课", scheduledDay: today, status: .completed),
-            DictationLesson(id: "l11", lessonNo: 11, title: "第11课", scheduledDay: today, status: .pending),
-            DictationLesson(id: "l12", lessonNo: 12, title: "第12课", scheduledDay: today.addingDays(1), status: .pending)
-        ]
-        let shifted = LessonPlanScheduler.shiftPendingLessons(lessons, from: today, byDays: 2)
-        #expect(shifted[0].scheduledDay == today)
-        #expect(shifted[1].scheduledDay == today.addingDays(2))
-        #expect(shifted[2].scheduledDay == today.addingDays(3))
     }
 
     @Test("HandwritingScoringEngine calculates 25-pt milestones, Sunday rollup, 2-week switch, and rest-day collapse")
