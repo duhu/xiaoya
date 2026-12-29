@@ -375,6 +375,7 @@ final class ChineseStudyController: ObservableObject {
     @Published var aiStatusText: String = ""
     @Published var aiGradingVisual: ChineseAIGradingVisualState? = nil
     @Published var aiDictationGrade: ChineseStudyDictationAIGradeResponse? = nil
+    @Published var lastSubmittedDictationItems: [DictationSessionItem] = []
     @Published var lastDictationReward: ChineseStudyGrowthRewardReceipt? = nil
     @Published var lastHandwritingReward: ChineseStudyGrowthRewardReceipt? = nil
     @Published var extractedWordCandidates: [ChineseStudyExtractedWordCandidate] = []
@@ -538,6 +539,8 @@ final class ChineseStudyController: ObservableObject {
         activeSessionLessonIds = []
         activeSessionLessonTitles = []
         activeSessionIsCustomLessons = false
+        lastSubmittedDictationItems = []
+        lastDictationReward = nil
         activeTomorrowGoal = nil
         handwritingWeeklyComparison = nil
         activeFinalSprintDay = nil

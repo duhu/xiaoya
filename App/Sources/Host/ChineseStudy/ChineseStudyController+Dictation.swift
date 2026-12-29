@@ -108,6 +108,7 @@ extension ChineseStudyController {
         currentWordPresentedUptime = 0
         gradeMarks = [:]
         aiDictationGrade = nil
+        lastSubmittedDictationItems = []
         lastDictationReward = nil
         isComebackSession = isComeback
         activeSessionLessonIds = lessonIds
@@ -1568,19 +1569,16 @@ extension ChineseStudyController {
 
     func submitDictationGrading() {
         stopDictationPlayback()
-        guard allDictationWordsGraded else { return }
+        guard dictationPhase == .grade, allDictationWordsGraded else { return }
         let attempts = dictationQueue.map {
             DictationAttemptInput(text: $0.text, isWrong: gradeMarks[$0.text] == false, lessonId: $0.lessonId)
         } + dictationExercises.map {
             DictationAttemptInput(text: $0.text, isWrong: gradeMarks[$0.text] == false, exercise: $0)
         }
-        // Generate a fresh sessionId when re-running dictation ("再听一遍") so the backend records the new attempt.
-        let sessionId: String
-        if snapshot.todaySession.submitted {
-            sessionId = "sess-\(snapshot.day.rawValue)-\(UUID().uuidString.prefix(8).lowercased())"
-        } else {
-            sessionId = snapshot.todaySession.sessionId
-        }
+        // Always generate a unique sessionId per submission so manual_drill / final_sprint
+        // sessions (which do not flip `todaySession.submitted`) never occupy a shared
+        // `sess-YYYY-MM-DD` slot and collide with subsequent same-day dictation submissions.
+        let sessionId = "sess-\(snapshot.day.rawValue)-\(UUID().uuidString.prefix(8).lowercased())"
         let outcome = EbbinghausScheduler.applyDictationResults(
             words: snapshot.words + (snapshot.exerciseReviews ?? []),
             attempts: attempts,
@@ -1627,7 +1625,15 @@ extension ChineseStudyController {
 
         snapshot.words = outcome.updatedWords.filter { $0.exercise == nil }
         snapshot.exerciseReviews = outcome.updatedWords.filter { $0.exercise != nil }
-        if activeFinalSprintDay == nil {
+        lastSubmittedDictationItems = outcome.sessionItems
+
+        let submittedSessionKind = activeSessionIsCustomLessons ? "lesson" : "combined"
+        let submittedTrack: String = {
+            if activeFinalSprintDay != nil { return "final_sprint" }
+            if activeSessionIsCustomLessons { return "manual_drill" }
+            return "calendar"
+        }()
+        if submittedTrack == "calendar" {
             let mergedIds = Array(NSOrderedSet(array: snapshot.todaySession.lessonIds + sessionLessonIds).compactMap { $0 as? String })
             let mergedLabels = Array(NSOrderedSet(array: snapshot.todaySession.lessonLabels + sessionLessonLabels).compactMap { $0 as? String })
             snapshot.todaySession = ChineseStudyTodaySessionState(
@@ -1639,12 +1645,6 @@ extension ChineseStudyController {
                 items: outcome.sessionItems
             )
         }
-        let submittedSessionKind = activeSessionIsCustomLessons ? "lesson" : "combined"
-        let submittedTrack: String = {
-            if activeFinalSprintDay != nil { return "final_sprint" }
-            if activeSessionIsCustomLessons { return "manual_drill" }
-            return "calendar"
-        }()
         if activeSessionIsCustomLessons {
             selectedDictationLessonIds = []
         }
@@ -1700,14 +1700,17 @@ extension ChineseStudyController {
                 guard let self else { return }
                 do {
                     let receipt = try await self.pairing.submitChineseDictationSessionDirect(payload, idempotencyKey: eventId)
+                    guard self.scope == activeScope else { return }
                     self.lastDictationReward = receipt
                     await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
                     if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
+                        guard self.scope == activeScope else { return }
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
                     }
                     if let activeScope,
                        let remoteDetail = try? await self.pairing.fetchChineseStudyTodayDetail(day: self.snapshot.day, scope: activeScope)
                     {
+                        guard self.scope == activeScope else { return }
                         self.snapshot = Self.rolloverToTodayIfNeeded(remoteDetail.snapshot, today: self.snapshot.day)
                         self.activeTomorrowGoal = remoteDetail.activeTomorrowGoal
                         self.persistSnapshot()

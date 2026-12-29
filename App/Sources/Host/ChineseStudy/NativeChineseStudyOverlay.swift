@@ -3330,7 +3330,9 @@ struct NativeChineseStudyOverlay: View {
     }
 
     private var dictationSummaryStage: some View {
-        let items = controller.todaySubmittedDictationItems
+        let items = controller.lastSubmittedDictationItems.isEmpty
+            ? controller.todaySubmittedDictationItems
+            : controller.lastSubmittedDictationItems
         let errors = items.filter { $0.kidWrong || $0.parentOverrideWrong }
         let right = items.count - errors.count
         let perfect = errors.isEmpty && !items.isEmpty
@@ -3399,7 +3401,7 @@ struct NativeChineseStudyOverlay: View {
             }
             HStack(spacing: 10) {
                 if !errors.isEmpty {
-                    Button { controller.startRedictationFromTodayReport(wrongOnly: true) } label: {
+                    Button { controller.startRedictationFromLastSummary(wrongOnly: true) } label: {
                         Label("重做 \(errors.count) 道错题", systemImage: "arrow.counterclockwise")
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))

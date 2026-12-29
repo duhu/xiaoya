@@ -1006,7 +1006,20 @@ extension ChineseStudyController {
     }
 
     func startRedictationFromTodayReport(wrongOnly: Bool) {
-        let workout = DictationWorkout.replay(todaySubmittedDictationItems, wrongOnly: wrongOnly)
+        startRedictation(from: todaySubmittedDictationItems, wrongOnly: wrongOnly, isCustomLessons: false)
+    }
+
+    func startRedictationFromLastSummary(wrongOnly: Bool) {
+        let source = lastSubmittedDictationItems.isEmpty ? todaySubmittedDictationItems : lastSubmittedDictationItems
+        startRedictation(from: source, wrongOnly: wrongOnly, isCustomLessons: activeSessionIsCustomLessons)
+    }
+
+    private func startRedictation(
+        from items: [DictationSessionItem],
+        wrongOnly: Bool,
+        isCustomLessons: Bool
+    ) {
+        let workout = DictationWorkout.replay(items, wrongOnly: wrongOnly)
         guard workout.count > 0 else { return }
         showTodayDictationReport = false
         let comebackLessonIds: [String] = {
@@ -1015,7 +1028,13 @@ extension ChineseStudyController {
                 .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
                 .map(\.id)
         }()
-        prepareDictation(workout, isComeback: true, lessonIds: comebackLessonIds, lessonTitles: [], isCustomLessons: false)
+        prepareDictation(
+            workout,
+            isComeback: true,
+            lessonIds: comebackLessonIds,
+            lessonTitles: [],
+            isCustomLessons: isCustomLessons
+        )
     }
 
 }
