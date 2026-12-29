@@ -1,8 +1,6 @@
 import AppKit
 import Combine
 import SwiftUI
-import UniformTypeIdentifiers
-import WebKit
 import XiaoyaCore
 import XiaoyaPlatform
 
@@ -15,8 +13,7 @@ final class HostWindowController: NSWindowController {
         let startInRecoveryMode: Bool
         let needsInitialSetup: Bool
         let adminStore: AdminPolicyStore
-        let assetsLayout: BundledAssetsLayout
-        let loadedRegistry: LoadedRegistryBundle?
+        let policyResult: ResolvedPolicyResult?
     }
 
     var isKioskMode: Bool
@@ -27,17 +24,11 @@ final class HostWindowController: NSWindowController {
     let onAuthorizeTermination: () -> Void
     let onKioskModeChanged: (Bool) -> Void
     let coordinator = AppSessionCoordinator()
-    let activeAppTracker = ActiveAppTracker()
     let database: XiaoyaDatabase
     let persistentDatabaseError: String?
-    let progressStore: any ProgressStoreProtocol
-    let documentStore: any AppDocumentStoreProtocol
     let desktopStore: any DesktopStoreProtocol
     let fileDesktopStore: FileDesktopStore?
-    let syncCoordinator: OutboxSyncCoordinator
     let adminStore: AdminPolicyStore
-    let assetsLayout: BundledAssetsLayout
-    let installedAppManager = InstalledAppManager()
     let platformPairingClient: PlatformPairingClient
     let windowManager = XiaoyaWindowManager()
     lazy var homeworkController = NativeHomeworkController(pairing: platformPairingClient)
@@ -68,55 +59,29 @@ final class HostWindowController: NSWindowController {
     let pinVerifier: ParentPinVerifier
     let launchAgentManager = LaunchAgentServiceManager()
     let supervisorClient: any SupervisorClientProtocol
-    let backend: MockLearningBackend
-    var registry = AppRegistry()
-    var bundledAppIds: Set<String> = []
-    var installedAppIds: Set<String> = []
-    var discoveredApps: [DiscoveredAppEntry] = []
     var activeParentCenterVM: ParentCenterViewModel?
-    var effectivePolicy = LauncherPolicy(apps: [:])
+    var effectivePolicy = LauncherPolicy()
     var policySource: ResolvedPolicyResult.PolicySource = .bundledDefault
     var policyDiagnostic: String?
-    var bridgeService: LauncherBridgeService!
-    var router: BridgeRouter!
-    var schemeHandler: XiaoyaSchemeHandler!
-    var loopbackServer: LoopbackAppServer!
+    var desktopService: NativeDesktopService!
     var kioskController: KioskController!
     var lastParentNotice: String?
 
     let contentHost = NSView()
-    let webAppBridge = XiaoyaWebAppStageBridge()
-    let webContainerArea = NSView()
-    let desktopFocusOverlay = DesktopFocusOverlayView(frame: .zero)
+    let stageContainerView = NSView()
     let bootOverlay = NSTextField(labelWithString: "正在启动小芽学习桌面…")
 
     var glassDesktopViewModel: NativeDesktopViewModel?
     var glassPreviewHostingView: NSHostingView<LiquidGlassDesktopPrototypeView>?
-    var appContainer: MountedWebContainer?
-    var appContainerEpoch: UInt64?
-    var activeAppWindowSession: ActiveAppSession?
-    var isAppWindowMinimized: Bool = false
-    var embeddedContainers: [String: MountedWebContainer] = [:]
-    var embeddedHostViews: [String: EmbeddedWidgetHostView] = [:]
-    var embeddedEpochs: [String: UInt64] = [:]
-    var embeddedFrames: [String: EmbeddedWidgetFrame] = [:]
-    var embeddedAppIds: [String: String] = [:]
-    var latestDesktopFocusRevision: UInt64 = 0
-    var lastDesktopInteractionEpoch: UInt64?
-    var lastEmbeddedVisible: Bool = true
-    var expandedWidgetId: String?
-    var closingContainers: [UInt64: MountedWebContainer] = [:]
     var recoveryController: NativeRecoveryViewController?
     var activeSheetWindow: NSWindow?
-    var bootTimeoutTask: Task<Void, Never>?
     var syncLoopTask: Task<Void, Never>?
     var platformDesktopSync: PlatformDesktopSync?
     var platformSyncTask: Task<Void, Never>?
-    var platformAppSyncTask: Task<Void, Never>?
     var platformStudySyncTask: Task<Void, Never>?
     var platformWakeTask: Task<Void, Never>?
     var parentGrantExpiryTask: Task<Void, Never>?
-    var appInstallInProgress = false
+
     enum PopMousePTTTarget {
         case examCrop
         case hanzi
@@ -138,14 +103,8 @@ final class HostWindowController: NSWindowController {
 
     static func resolveLaunchConfiguration(arguments: [String]) -> LaunchConfiguration {
         let adminStore = resolveAdminPolicyStore(arguments: arguments)
-        let layout = resolveBundledAssetsLayout(arguments: arguments)
-        let appManager = InstalledAppManager()
-        appManager.cleanupStaleStaging()
-        let loaded = try? BundledRegistryLoader.load(
-            layout: layout,
-            adminStore: adminStore,
-            installedAppManager: appManager
-        )
+        let defaultPolicyURL = resolveDefaultPolicyURL()
+        let policyResult = try? adminStore.loadEffectivePolicy(fallbackBundledURL: defaultPolicyURL)
 
         let hasConfiguredPin = adminStore.loadParentAuthRecord() != nil
         let userKioskPref = adminStore.hasAdminPolicyFile ? nil : adminStore.loadUserLaunchPreferences()?.kioskEnabledByDefault
@@ -158,7 +117,7 @@ final class HostWindowController: NSWindowController {
         let needsInitialSetup = !arguments.contains("--kiosk") && !hasConfiguredPin
         let isKioskMode = needsInitialSetup
             ? false
-            : (arguments.contains("--kiosk") || (userKioskPref ?? loaded?.policy.kioskEnabledByDefault ?? true))
+            : (arguments.contains("--kiosk") || (userKioskPref ?? policyResult?.policy.kioskEnabledByDefault ?? true))
         let isDevFeaturesEnabled = false
         #endif
 
@@ -169,8 +128,7 @@ final class HostWindowController: NSWindowController {
             startInRecoveryMode: arguments.contains("--recovery"),
             needsInitialSetup: needsInitialSetup,
             adminStore: adminStore,
-            assetsLayout: layout,
-            loadedRegistry: loaded
+            policyResult: policyResult
         )
     }
 
@@ -187,7 +145,6 @@ final class HostWindowController: NSWindowController {
         self.onAuthorizeTermination = onAuthorizeTermination
         self.onKioskModeChanged = onKioskModeChanged
         self.adminStore = launchConfig.adminStore
-        self.assetsLayout = launchConfig.assetsLayout
         self.supervisorClient = SupervisorXPCClient()
 
         do {
@@ -203,8 +160,6 @@ final class HostWindowController: NSWindowController {
             studyDatabase: persistentDatabaseError == nil ? database : nil
         )
         self.updateController = LauncherUpdateController(pairingClient: self.platformPairingClient)
-        self.progressStore = GRDBProgressStore(database: self.database)
-        self.documentStore = GRDBAppDocumentStore(database: self.database)
         if let fileStore = try? FileDesktopStore() {
             self.fileDesktopStore = fileStore
             self.desktopStore = fileStore
@@ -213,8 +168,6 @@ final class HostWindowController: NSWindowController {
             self.desktopStore = InMemoryDesktopStore()
         }
         self.pinVerifier = ParentPinVerifier(database: self.database)
-        self.backend = MockLearningBackend(health: .online, tasks: [])
-        self.syncCoordinator = OutboxSyncCoordinator(store: self.progressStore, backend: self.backend)
 
         let styleMask: NSWindow.StyleMask = launchConfig.isKioskMode
             ? [.borderless]
@@ -230,7 +183,6 @@ final class HostWindowController: NSWindowController {
         if persistentDatabaseError == nil {
             XiaoyaOSKernel.shared.growth.attachGrowthStore(GRDBGrowthStore(database: database))
         }
-        window.onInteraction = { [weak self] event in self?.recordDesktopInteraction(event) }
 
         self.kioskController = KioskController(
             isKioskMode: launchConfig.isKioskMode,
@@ -257,7 +209,7 @@ final class HostWindowController: NSWindowController {
         )
 
         configureLayout()
-        bootstrapRuntime(layout: launchConfig.assetsLayout, preloaded: launchConfig.loadedRegistry)
+        bootstrapRuntime(policyResult: launchConfig.policyResult)
     }
 
     @available(*, unavailable)
@@ -271,7 +223,7 @@ final class HostWindowController: NSWindowController {
         kioskController.activate()
         startBackgroundSyncLoop()
         startPlatformDesktopSync()
-        startPlatformAppSync()
+        startPlatformStudySync()
         updateController.startBackgroundChecks()
         startQuickKeypad()
         if !startInRecoveryMode && persistentDatabaseError == nil {
@@ -373,6 +325,11 @@ final class HostWindowController: NSWindowController {
         return AdminPolicyStore()
     }
 
+    static func resolveDefaultPolicyURL() -> URL {
+        let resURL = Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        return resURL.appendingPathComponent("DefaultPolicy.json")
+    }
+
     func closeLearningTools() {
         windowManager.handleSystemEvent(.learningModeExited)
         nativeDock.stopTracking()
@@ -386,26 +343,5 @@ final class HostWindowController: NSWindowController {
         englishStudyController.cleanupOnClose()
         learningResourcesController.cleanupOnClose()
         XiaoyaOSKernel.shared.dabingVoice.cancelActiveInteraction()
-    }
-
-    static func resolveBundledAssetsLayout(arguments: [String]) -> BundledAssetsLayout {
-        #if DEBUG
-        if let idx = arguments.firstIndex(of: "--assets-root"),
-           idx + 1 < arguments.count {
-            let root = URL(fileURLWithPath: arguments[idx + 1], isDirectory: true)
-            return BundledAssetsLayout(
-                launcherRoot: root.appendingPathComponent("Launcher", isDirectory: true),
-                appsRoot: root.appendingPathComponent("Apps", isDirectory: true),
-                defaultPolicyURL: root.deletingLastPathComponent().appendingPathComponent("DefaultPolicy.json")
-            )
-        }
-        #endif
-        let resURL = Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        let bundled = resURL.appendingPathComponent("BundledWeb", isDirectory: true)
-        return BundledAssetsLayout(
-            launcherRoot: bundled.appendingPathComponent("Launcher", isDirectory: true),
-            appsRoot: bundled.appendingPathComponent("Apps", isDirectory: true),
-            defaultPolicyURL: resURL.appendingPathComponent("DefaultPolicy.json")
-        )
     }
 }

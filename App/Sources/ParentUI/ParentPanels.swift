@@ -227,35 +227,17 @@ struct ParentSystemDiagnostics: Equatable {
     let screenCount: Int
     let guiSessionId: String
     let policyDiagnostic: String?
-    let registrationDiagnostics: [String]
     let desktopDiagnostic: String?
-    let loopbackEndpoints: [(appId: String, port: UInt16)]
 
     var issueCount: Int {
-        registrationDiagnostics.count
-            + (policyDiagnostic == nil ? 0 : 1)
+        (policyDiagnostic == nil ? 0 : 1)
             + (desktopDiagnostic == nil ? 0 : 1)
-    }
-
-    static func == (lhs: ParentSystemDiagnostics, rhs: ParentSystemDiagnostics) -> Bool {
-        lhs.runModeText == rhs.runModeText &&
-        lhs.policySourceText == rhs.policySourceText &&
-        lhs.pinStatusText == rhs.pinStatusText &&
-        lhs.launchAgentStatusText == rhs.launchAgentStatusText &&
-        lhs.screenCount == rhs.screenCount &&
-        lhs.guiSessionId == rhs.guiSessionId &&
-        lhs.policyDiagnostic == rhs.policyDiagnostic &&
-        lhs.registrationDiagnostics == rhs.registrationDiagnostics &&
-        lhs.desktopDiagnostic == rhs.desktopDiagnostic &&
-        lhs.loopbackEndpoints.map(\.appId) == rhs.loopbackEndpoints.map(\.appId) &&
-        lhs.loopbackEndpoints.map(\.port) == rhs.loopbackEndpoints.map(\.port)
     }
 }
 
 @MainActor
 final class ParentCenterViewModel: ObservableObject {
     @Published var diagnostics: ParentSystemDiagnostics
-    @Published var syncedAppsCount: Int
     @Published var noticeBanner: String?
     @Published var noticeIsError: Bool = false
     @Published var pinSource: ParentAuthSource
@@ -272,8 +254,6 @@ final class ParentCenterViewModel: ObservableObject {
     let availableKeypadApps: [QuickKeypadAppOption]
     let isAdminPolicyLocked: Bool
 
-    let onInstallOrUpdateLocal: () -> Void
-    let onToggleOffline: () -> Void
     let onSimulateFailure: () -> Void
     let onRegisterLaunchAgent: () -> Void
     let onOpenLoginSettings: () -> Void
@@ -288,7 +268,6 @@ final class ParentCenterViewModel: ObservableObject {
     init(
         grant: ParentAuthGrant,
         accent: Color = Color(red: 0.078, green: 0.467, blue: 0.345),
-        syncedAppsCount: Int,
         diagnostics: ParentSystemDiagnostics,
         noticeText: String?,
         showDevControls: Bool,
@@ -301,8 +280,6 @@ final class ParentCenterViewModel: ObservableObject {
         pinSource: ParentAuthSource,
         isAdminPolicyLocked: Bool,
         kioskEnabledByDefault: Bool,
-        onInstallOrUpdateLocal: @escaping () -> Void,
-        onToggleOffline: @escaping () -> Void,
         onSimulateFailure: @escaping () -> Void,
         onRegisterLaunchAgent: @escaping () -> Void,
         onOpenLoginSettings: @escaping () -> Void,
@@ -316,7 +293,6 @@ final class ParentCenterViewModel: ObservableObject {
     ) {
         self.grant = grant
         self.accent = accent
-        self.syncedAppsCount = syncedAppsCount
         self.diagnostics = diagnostics
         self.noticeBanner = noticeText
         self.showDevControls = showDevControls
@@ -329,8 +305,6 @@ final class ParentCenterViewModel: ObservableObject {
         self.pinSource = pinSource
         self.isAdminPolicyLocked = isAdminPolicyLocked
         self.kioskEnabledByDefault = kioskEnabledByDefault
-        self.onInstallOrUpdateLocal = onInstallOrUpdateLocal
-        self.onToggleOffline = onToggleOffline
         self.onSimulateFailure = onSimulateFailure
         self.onRegisterLaunchAgent = onRegisterLaunchAgent
         self.onOpenLoginSettings = onOpenLoginSettings
@@ -344,12 +318,10 @@ final class ParentCenterViewModel: ObservableObject {
     }
 
     func update(
-        syncedAppsCount: Int,
         diagnostics: ParentSystemDiagnostics,
         notice: String? = nil,
         isError: Bool = false
     ) {
-        self.syncedAppsCount = syncedAppsCount
         self.diagnostics = diagnostics
         if let notice {
             self.noticeBanner = notice
@@ -570,7 +542,7 @@ private struct ParentCenterView: View {
                     Text("家长控制中心")
                         .font(XiaoyaType.rounded(18, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
-                    Text("已同步 \(vm.syncedAppsCount) 个应用 · v\(vm.updateController.currentVersion)")
+                    Text("小芽学习桌面 · v\(vm.updateController.currentVersion)")
                         .font(.system(size: 13))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                         .monospacedDigit()
@@ -659,7 +631,6 @@ private struct ParentCenterView: View {
 
     private var collapsibleDiagnosticsCard: some View {
         let allNotes = [vm.diagnostics.policyDiagnostic, vm.diagnostics.desktopDiagnostic].compactMap { $0 }
-            + vm.diagnostics.registrationDiagnostics
 
         return VStack(spacing: 0) {
             Button {
@@ -702,7 +673,7 @@ private struct ParentCenterView: View {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 14))
                                 .foregroundStyle(accent)
-                            Text("应用注册、策略与桌面布局均正常。")
+                            Text("策略与桌面布局均正常。")
                                 .font(.system(size: 14))
                                 .foregroundStyle(XiaoyaPalette.ink)
                             Spacer()
@@ -734,10 +705,6 @@ private struct ParentCenterView: View {
                     if vm.showDevControls {
                         XiaoyaHairlineDivider().padding(.leading, 16)
                         HStack(spacing: 8) {
-                            Button("本地导入 .xiaoyaapp", action: vm.onInstallOrUpdateLocal)
-                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                            Button("切换在线 / 离线", action: vm.onToggleOffline)
-                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                             Button("模拟故障恢复", action: vm.onSimulateFailure)
                                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                             Spacer()

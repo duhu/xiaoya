@@ -4,7 +4,6 @@ import Foundation
 
 public enum XiaoyaAppRuntimeKind: String, Codable, Equatable, Sendable {
     case nativeInStage
-    case webInStage
     case externalProcess
 }
 
@@ -154,10 +153,6 @@ public enum XiaoyaBuiltInAppID {
     public static let hanziHelper = "native.hanzi-helper"
     public static let englishWordHelper = "native.word-helper"
     public static let examCrop = "native.exam-crop"
-
-    public static func webApp(id: String) -> String {
-        id.hasPrefix("web.") ? id : "web.\(id)"
-    }
 }
 
 public enum XiaoyaBuiltInAppCatalog {
@@ -418,57 +413,6 @@ public enum XiaoyaBuiltInAppCatalog {
             )
         ),
     ]
-
-    public static func makeWebAppDescriptor(from manifest: LearningAppManifest) -> XiaoyaAppDescriptor {
-        let win = manifest.window
-        let defaultW: Double
-        let defaultH: Double
-        switch win?.defaultSize ?? .standard {
-        case .compact:
-            defaultW = Double(win?.defaultWidth ?? 680)
-            defaultH = Double(win?.defaultHeight ?? 520)
-        case .large, .maximized:
-            defaultW = Double(win?.defaultWidth ?? 1280)
-            defaultH = Double(win?.defaultHeight ?? 800)
-        case .standard:
-            defaultW = Double(win?.defaultWidth ?? 1120)
-            defaultH = Double(win?.defaultHeight ?? 720)
-        }
-
-        var claims: XiaoyaResourceClaims = []
-        if manifest.capabilities.contains(.mediaCameraCapture) || manifest.capabilities.contains(.nativeCameraVision) {
-            claims.insert(.camera)
-        }
-        if manifest.capabilities.contains(.mediaMicCapture) || manifest.capabilities.contains(.nativeSpeechInput) {
-            claims.insert(.microphone)
-        }
-        if manifest.capabilities.contains(.mediaAudioOutput) {
-            claims.insert(.audioPlayback)
-        }
-
-        return XiaoyaAppDescriptor(
-            id: XiaoyaBuiltInAppID.webApp(id: manifest.id),
-            title: manifest.name,
-            subtitle: nil,
-            symbol: "app",
-            runtimeKind: .webInStage,
-            role: .primaryStage,
-            entrySurface: .dockDynamic,
-            backgroundPolicy: .suspendWithTTL(seconds: 600),
-            resourceClaims: claims,
-            geometry: XiaoyaWindowGeometrySpec(
-                defaultWidth: defaultW,
-                defaultHeight: defaultH,
-                minWidth: Double(win?.minWidth ?? 520),
-                minHeight: Double(win?.minHeight ?? 420),
-                allowsResize: win?.resizable ?? true,
-                allowsFullscreen: true,
-                allowsMinimize: true,
-                prefersFullscreenInitially: win?.defaultSize == .maximized,
-                usesSidebarByDefault: false
-            )
-        )
-    }
 }
 
 // MARK: - Safe-Bounded Window Geometry Engine
@@ -683,10 +627,6 @@ public struct XiaoyaDesktopCoordination: Equatable, Sendable {
 
     public var blocksCelebration: Bool {
         hasAnyForegroundWindow
-    }
-
-    public var blocksEmbeddedWebWidgets: Bool {
-        hasForegroundPrimaryWindow
     }
 }
 

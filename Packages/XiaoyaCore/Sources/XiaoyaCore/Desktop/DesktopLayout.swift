@@ -304,7 +304,6 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
     public static let defaultColumns = 12
     public static let maxGridCells = 512
     public static let maxWidgets = 24
-    public static let maxLiveAppWidgets = 3
     public static let maxRowIndex = 6
 
     public let schemaVersion: Int
@@ -344,20 +343,6 @@ public struct DesktopLayout: Sendable, Codable, Equatable {
             obj["wallpaperBackdrop"] = wallpaperBackdrop.jsonValue
         }
         return .object(obj)
-    }
-
-    public func removingDuplicateLiveApps() -> DesktopLayout {
-        var seen: Set<String> = []
-        let unique = widgets.filter { widget in
-            guard widget.type == "live-app", let appId = widget.settings["appId"]?.stringValue,
-                  AppRegistry.isValidAppId(appId) else { return true }
-            return seen.insert(appId).inserted
-        }
-        guard unique.count != widgets.count else { return self }
-        return DesktopLayout(
-            schemaVersion: schemaVersion, columns: columns, rows: rows, wallpaper: wallpaper,
-            wallpaperBackdrop: wallpaperBackdrop, widgets: unique
-        )
     }
 
     public static func from(json: JSONValue) -> DesktopLayout? {
@@ -457,54 +442,6 @@ public enum DesktopCatalog {
                 DesktopWidgetSize(colSpan: 7, rowSpan: 4)
             ],
             allowMultiple: false
-        ),
-        WidgetCatalogEntry(
-            type: "app-shortcuts",
-            name: "学习工具",
-            description: "显示全部已启用应用，或放置单个应用快捷方式",
-            defaultSize: DesktopWidgetSize(colSpan: 5, rowSpan: 3),
-            minColSpan: 2,
-            maxColSpan: 10,
-            minRowSpan: 2,
-            maxRowSpan: 6,
-            allowedSizes: [
-                DesktopWidgetSize(colSpan: 3, rowSpan: 2),
-                DesktopWidgetSize(colSpan: 5, rowSpan: 3),
-                DesktopWidgetSize(colSpan: 6, rowSpan: 4)
-            ],
-            allowMultiple: true
-        ),
-        WidgetCatalogEntry(
-            type: "app-summary",
-            name: "应用摘要卡",
-            description: "展示应用发布的进度、状态或动态计时，点击打开应用",
-            defaultSize: DesktopWidgetSize(colSpan: 4, rowSpan: 2),
-            minColSpan: 3,
-            maxColSpan: 8,
-            minRowSpan: 2,
-            maxRowSpan: 4,
-            allowedSizes: [
-                DesktopWidgetSize(colSpan: 3, rowSpan: 2),
-                DesktopWidgetSize(colSpan: 4, rowSpan: 2),
-                DesktopWidgetSize(colSpan: 6, rowSpan: 2)
-            ],
-            allowMultiple: true
-        ),
-        WidgetCatalogEntry(
-            type: "live-app",
-            name: "桌面实时应用",
-            description: "直接在桌面上运行完整交互 Web App，支持长连接与一键全屏展开（最多 3 个）",
-            defaultSize: DesktopWidgetSize(colSpan: 5, rowSpan: 4),
-            minColSpan: 3,
-            maxColSpan: 10,
-            minRowSpan: 3,
-            maxRowSpan: 8,
-            allowedSizes: [
-                DesktopWidgetSize(colSpan: 4, rowSpan: 4),
-                DesktopWidgetSize(colSpan: 5, rowSpan: 4),
-                DesktopWidgetSize(colSpan: 6, rowSpan: 5)
-            ],
-            allowMultiple: true
         )
     ]
 
@@ -514,7 +451,7 @@ public enum DesktopCatalog {
 
     public static let allowedCustomWallpaperExtensions: Set<String> = ["jpg", "jpeg", "png", "webp"]
     public static let allowedWidgetSurfaces: Set<String> = ["glass", "paper", "clear"]
-    public static let retiredWidgetTypes: Set<String> = ["dial-countdown"]
+    public static let retiredWidgetTypes: Set<String> = ["dial-countdown", "live-app", "app-summary", "app-shortcuts"]
 
     public static let availableWidgets: [WidgetCatalogEntry] = [
         WidgetCatalogEntry(
@@ -584,7 +521,7 @@ public enum DesktopCatalog {
             allowMultiple: false
         ),
         WidgetCatalogEntry(
-            type: "today-tasks", name: "今日任务", description: "勾选完成学习任务或一键进入学习应用",
+            type: "today-tasks", name: "今日任务", description: "勾选完成学习任务",
             defaultSize: DesktopWidgetSize(colSpan: 20, rowSpan: 16),
             minColSpan: 14, maxColSpan: 40, minRowSpan: 10, maxRowSpan: 32,
             allowedSizes: [
@@ -593,34 +530,12 @@ public enum DesktopCatalog {
                 DesktopWidgetSize(colSpan: 28, rowSpan: 20)
             ],
             allowMultiple: false
-        ),
-        WidgetCatalogEntry(
-            type: "app-summary", name: "应用原生卡片", description: "由应用 JSON Schema 驱动的原生液态玻璃数据卡片",
-            defaultSize: DesktopWidgetSize(colSpan: 20, rowSpan: 14),
-            minColSpan: 14, maxColSpan: 40, minRowSpan: 10, maxRowSpan: 28,
-            allowedSizes: [
-                DesktopWidgetSize(colSpan: 16, rowSpan: 12),
-                DesktopWidgetSize(colSpan: 20, rowSpan: 14),
-                DesktopWidgetSize(colSpan: 26, rowSpan: 18)
-            ],
-            allowMultiple: true
-        ),
-        WidgetCatalogEntry(
-            type: "live-app", name: "桌面实时应用", description: "在桌面上直接运行应用",
-            defaultSize: DesktopWidgetSize(colSpan: 30, rowSpan: 22),
-            minColSpan: 18, maxColSpan: 96, minRowSpan: 14, maxRowSpan: 72,
-            allowedSizes: [
-                DesktopWidgetSize(colSpan: 22, rowSpan: 16),
-                DesktopWidgetSize(colSpan: 30, rowSpan: 22),
-                DesktopWidgetSize(colSpan: 42, rowSpan: 29)
-            ],
-            allowMultiple: true
         )
     ]
 
     fileprivate static let availableWidgetsByType = Dictionary(uniqueKeysWithValues: availableWidgets.map { ($0.type, $0) })
 
-    public static func defaultLayout(enabledAppIds _: [String]) -> DesktopLayout {
+    public static func defaultLayout() -> DesktopLayout {
         DesktopLayout(
             columns: 64, rows: 40, wallpaper: .preset(id: defaultPresetId),
             wallpaperBackdrop: WallpaperBackdrop(),
@@ -642,13 +557,11 @@ public enum DesktopLayoutValidationError: Error, Sendable, Equatable, LocalizedE
     case unsupportedSchemaVersion(Int)
     case invalidColumnCount(Int)
     case tooManyWidgets(Int)
-    case tooManyLiveApps(Int)
     case invalidWallpaper(String)
     case invalidWidgetId(String)
     case duplicateWidgetId(String)
     case invalidWidgetType(String)
     case duplicateSingletonWidget(String)
-    case duplicateLiveApp(String)
     case invalidWidgetBounds(String)
     case unsupportedWidgetSize(type: String, colSpan: Int, rowSpan: Int)
     case overlappingWidgets(String, String)
@@ -659,13 +572,11 @@ public enum DesktopLayoutValidationError: Error, Sendable, Equatable, LocalizedE
         case let .unsupportedSchemaVersion(v): return "Unsupported desktop schemaVersion \(v)"
         case let .invalidColumnCount(c): return "Desktop grid columns must be \(DesktopLayout.defaultColumns), got \(c)"
         case let .tooManyWidgets(n): return "Too many widgets (\(n) > \(DesktopLayout.maxWidgets))"
-        case let .tooManyLiveApps(n): return "Too many live desktop apps (\(n) > \(DesktopLayout.maxLiveAppWidgets))"
         case let .invalidWallpaper(reason): return "Invalid wallpaper: \(reason)"
         case let .invalidWidgetId(id): return "Invalid widget id '\(id)'"
         case let .duplicateWidgetId(id): return "Duplicate widget id '\(id)'"
         case let .invalidWidgetType(type): return "Invalid widget type '\(type)'"
         case let .duplicateSingletonWidget(type): return "Widget type '\(type)' only allows a single instance"
-        case let .duplicateLiveApp(appId): return "实时应用「\(appId)」只能放置一次"
         case let .invalidWidgetBounds(id): return "Widget '\(id)' is out of grid bounds"
         case let .unsupportedWidgetSize(type, w, h): return "Widget '\(type)' does not support size \(w)x\(h)"
         case let .overlappingWidgets(a, b): return "Widgets '\(a)' and '\(b)' overlap"
@@ -731,11 +642,6 @@ public enum DesktopLayoutValidator {
 
         var seenIds: Set<String> = []
         var singletonTypesSeen: Set<String> = []
-        var liveAppIds: Set<String> = []
-        let liveAppCount = layout.widgets.filter { $0.type == "live-app" }.count
-        guard liveAppCount <= DesktopLayout.maxLiveAppWidgets else {
-            throw DesktopLayoutValidationError.tooManyLiveApps(liveAppCount)
-        }
 
         for widget in layout.widgets {
             guard isValidWidgetIdentifier(widget.id) else {
@@ -772,10 +678,6 @@ public enum DesktopLayoutValidator {
                     )
                 }
                 try validateSettings(for: widget)
-                if widget.type == "live-app", let appId = widget.settings["appId"]?.stringValue,
-                   !liveAppIds.insert(appId).inserted {
-                    throw DesktopLayoutValidationError.duplicateLiveApp(appId)
-                }
             } else if DesktopCatalog.retiredWidgetTypes.contains(widget.type) {
                 // Allow previously persisted retired widgets to load cleanly and be stripped on normalization.
             } else {
@@ -803,25 +705,6 @@ public enum DesktopLayoutValidator {
                 throw DesktopLayoutValidationError.invalidWidgetSettings("surface must be glass, paper, or clear")
             }
         }
-        switch widget.type {
-        case "app-summary", "live-app":
-            guard let appId = widget.settings["appId"]?.stringValue, AppRegistry.isValidAppId(appId) else {
-                throw DesktopLayoutValidationError.invalidWidgetSettings("\(widget.type) requires valid appId")
-            }
-        case "app-shortcuts":
-            if let mode = widget.settings["mode"]?.stringValue {
-                guard mode == "all" || mode == "single" else {
-                    throw DesktopLayoutValidationError.invalidWidgetSettings("app-shortcuts mode must be all or single")
-                }
-                if mode == "single" {
-                    guard let appId = widget.settings["appId"]?.stringValue, AppRegistry.isValidAppId(appId) else {
-                        throw DesktopLayoutValidationError.invalidWidgetSettings("single app-shortcuts requires valid appId")
-                    }
-                }
-            }
-        default:
-            break
-        }
     }
 
     private static func rectanglesOverlap(_ a: DesktopWidgetInstance, _ b: DesktopWidgetInstance) -> Bool {
@@ -848,7 +731,7 @@ public struct DesktopLoadResult: Sendable, Equatable {
 }
 
 public protocol DesktopStoreProtocol: Sendable {
-    func loadDesktop(enabledAppIds: [String]) async -> DesktopLoadResult
+    func loadDesktop() async -> DesktopLoadResult
     func saveDesktop(_ layout: DesktopLayout) async throws -> DesktopLayout
     func discardStagedWallpapers(assetIds: [String]?) async -> Int
     func lastRecoveryDiagnostic() async -> String?
@@ -868,7 +751,7 @@ public actor InMemoryDesktopStore: DesktopStoreProtocol {
         stagedWallpapers.insert(assetId)
     }
 
-    public func loadDesktop(enabledAppIds: [String]) async -> DesktopLoadResult {
+    public func loadDesktop() async -> DesktopLoadResult {
         if let storedLayout {
             return DesktopLoadResult(
                 layout: storedLayout,
@@ -876,7 +759,7 @@ public actor InMemoryDesktopStore: DesktopStoreProtocol {
                 recoveryDiagnostic: recoveryNotice
             )
         }
-        return DesktopLoadResult(layout: DesktopCatalog.defaultLayout(enabledAppIds: enabledAppIds))
+        return DesktopLoadResult(layout: DesktopCatalog.defaultLayout())
     }
 
     public func saveDesktop(_ layout: DesktopLayout) async throws -> DesktopLayout {
@@ -889,12 +772,11 @@ public actor InMemoryDesktopStore: DesktopStoreProtocol {
             stagedWallpapers.remove(assetId)
             committedWallpapers = [assetId]
             let cleanExt = ext.lowercased()
-            let url = "\(XiaoyaCoreInfo.launcherScheme)://\(XiaoyaCoreInfo.launcherHost)/__wallpapers/\(assetId).\(cleanExt)"
             normalized = DesktopLayout(
                 schemaVersion: layout.schemaVersion,
                 columns: layout.columns,
                 rows: layout.rows,
-                wallpaper: .custom(assetId: assetId, ext: cleanExt, url: url),
+                wallpaper: .custom(assetId: assetId, ext: cleanExt, url: nil),
                 wallpaperBackdrop: layout.wallpaperBackdrop,
                 widgets: layout.widgets
             )

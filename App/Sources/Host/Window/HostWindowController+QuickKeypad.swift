@@ -278,14 +278,14 @@ extension HostWindowController {
     }
 
     func availableKeypadAppOptions() -> [QuickKeypadAppOption] {
-        var options: [QuickKeypadAppOption] = []
-        var seen = Set<String>()
-        for app in registry.enabledApps {
-            let id = app.manifest.id
-            if seen.insert(id).inserted {
-                options.append(QuickKeypadAppOption(appId: id, title: app.manifest.name))
-            }
-        }
+        var options: [QuickKeypadAppOption] = [
+            QuickKeypadAppOption(appId: XiaoyaBuiltInAppID.chineseStudy, title: "小芽语文"),
+            QuickKeypadAppOption(appId: XiaoyaBuiltInAppID.mathStudy, title: "小芽数学"),
+            QuickKeypadAppOption(appId: XiaoyaBuiltInAppID.englishStudy, title: "小芽英语"),
+            QuickKeypadAppOption(appId: XiaoyaBuiltInAppID.learningResources, title: "学习资料"),
+            QuickKeypadAppOption(appId: XiaoyaBuiltInAppID.examCrop, title: "作业批改台"),
+        ]
+        var seen = Set(options.map(\.appId))
         for native in nativeDock.shortcuts {
             let id = "native:\(native.id.uuidString)"
             if seen.insert(id).inserted {
@@ -461,7 +461,7 @@ extension HostWindowController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 do {
-                    _ = try await self.bridgeService.performNativeDockCommand(.open(nativeUUID))
+                    _ = try await self.desktopService.performNativeDockCommand(.open(nativeUUID))
                 } catch {
                     self.glassDesktopViewModel?.showNotice(error.localizedDescription, isError: true)
                 }
@@ -469,18 +469,14 @@ extension HostWindowController {
             return
         }
         bringXiaoyaFrontForKeypad()
-        guard let app = registry.app(id: appId) else {
+        if appId == XiaoyaBuiltInAppID.examCrop {
+            openInProcessExamCrop(castImage: nil)
+            return
+        }
+        guard windowManager.descriptor(for: appId) != nil else {
             glassDesktopViewModel?.showNotice("未找到对应学习应用", isError: true)
             return
         }
-        if activeAppWindowSession?.appId == appId && isAppWindowMinimized {
-            restoreMinimizedAppWindow()
-            return
-        }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let res = await self.coordinator.handle(.openAppRequested(app: app, taskId: nil))
-            self.apply(effects: res)
-        }
+        windowManager.launch(appId: appId)
     }
 }

@@ -232,27 +232,4 @@ final class XiaoyaWindowKernelTests: XCTestCase {
         XCTAssertLessThanOrEqual(expanded.maxX, stage.maxX - XiaoyaWindowGeometryEngine.defaultMarginInsideStage)
         XCTAssertLessThanOrEqual(expanded.maxY, stage.maxY - XiaoyaWindowGeometryEngine.defaultMarginInsideStage)
     }
-
-    func testWebAppDescriptorMapping() {
-        let manifest = LearningAppManifest(
-            id: "demo-reader",
-            name: "示范阅读器",
-            version: "1.0.0",
-            type: .web,
-            category: .textbook,
-            icon: "icon.png",
-            entry: .bundled(path: "index.html"),
-            capabilities: [.mediaCameraCapture, .mediaAudioOutput],
-            offline: .bundled,
-            window: AppWindowSpec(defaultSize: .compact, minWidth: 560, minHeight: 440, resizable: false)
-        )
-        let desc = XiaoyaBuiltInAppCatalog.makeWebAppDescriptor(from: manifest)
-        XCTAssertEqual(desc.id, "web.demo-reader")
-        XCTAssertEqual(desc.runtimeKind, .webInStage)
-        XCTAssertEqual(desc.entrySurface, .dockDynamic)
-        XCTAssertTrue(desc.resourceClaims.contains(.camera))
-        XCTAssertTrue(desc.resourceClaims.contains(.audioPlayback))
-        XCTAssertFalse(desc.geometry.allowsResize)
-        XCTAssertEqual(desc.geometry.minWidth, 560)
-    }
 }

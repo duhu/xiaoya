@@ -105,8 +105,6 @@ public actor PlatformDesktopSync {
     private var remoteCommandAwaitingAck: String?
     private var configuration: ManagedDesktopConfiguration?
     private var editingBase: String?
-    private var enabledApps: Set<String> = []
-    private var liveApps: Set<String> = []
     private var launcherVersion = "1.0"
     private var feedbackInFlight = false
     private let sessions: PlatformRequestSessions
@@ -388,11 +386,6 @@ public actor PlatformDesktopSync {
         queued = snapshot
     }
 
-    public func updateAppPolicy(_ registry: AppRegistry) {
-        enabledApps = Set(registry.enabledApps.map(\.manifest.id))
-        liveApps = Set(registry.enabledApps.filter(\.supportsDesktopWidget).map(\.manifest.id))
-    }
-
     func presentation() -> PlatformDesktopPresentation {
         let managed = activeBinding != nil || configuration != nil
         return PlatformDesktopPresentation(
@@ -474,7 +467,6 @@ public actor PlatformDesktopSync {
         let next: ManagedDesktopConfiguration
         do {
             next = try ManagedDesktopConfiguration.decode(snapshot: queued)
-            try next.validateApps(enabled: enabledApps, live: liveApps)
         } catch let rejection as ManagedDesktopConfiguration.Rejection {
             try await record(revision: revision, result: .failed, digest: queued.configDigest, reason: rejection.rawValue)
             return

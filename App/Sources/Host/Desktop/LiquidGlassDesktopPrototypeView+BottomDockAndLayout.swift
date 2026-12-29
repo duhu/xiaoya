@@ -21,12 +21,7 @@ extension LiquidGlassDesktopPrototypeView {
     @ViewBuilder
     var bottomDock: some View {
         let canChangeDock = viewModel.canEdit && viewModel.isEditing
-        let visibleDockApps = viewModel.dockApps.filter { app in
-            if app.id == "homework-2" && canUseNativeHomework { return false }
-            if app.id == "chinese-dictation" && canUseNativeChineseStudy { return false }
-            return true
-        }
-        let hasExtraZone = !visibleDockApps.isEmpty || !nativeDock.shortcuts.isEmpty || canChangeDock
+        let hasExtraZone = !nativeDock.shortcuts.isEmpty || canChangeDock
         let minimizedAmber = Color(red: 0.98, green: 0.73, blue: 0.22)
 
         let dockContent = HStack(spacing: 10) {
@@ -125,35 +120,9 @@ extension LiquidGlassDesktopPrototypeView {
                 XiaoyaDockAppIcon(kind: .toolGradingDesk)
             }
 
-            // MARK: Zone 3 — 扩展插件与本机应用
+            // MARK: Zone 3 — 本机应用快捷方式
             if hasExtraZone {
                 XiaoyaDockSectionDivider()
-            }
-
-            ForEach(visibleDockApps) { app in
-                let isMountedOnDesktop = viewModel.hasLiveApp(appId: app.id)
-                let unifiedWebId = XiaoyaBuiltInAppID.webApp(id: app.id)
-                let isWebWindowActive = windowManager.coordination.activePrimaryAppId == unifiedWebId
-                let isWebWindowMinimized = windowManager.coordination.minimizedAppIds.contains(unifiedWebId)
-                let isRunningWindow = isWebWindowActive || isWebWindowMinimized
-                let isMinimizedWindow = isWebWindowMinimized
-                let title = isMinimizedWindow ? "\(app.manifest.name)（已收起，点此恢复）" : app.manifest.name
-                let dotColor = isMinimizedWindow ? minimizedAmber
-                    : ((isRunningWindow || isMountedOnDesktop) ? effectiveAccent : .clear)
-
-                dockTile(id: app.id, title: title, dotColor: dotColor, isRunning: isRunningWindow) {
-                    if app.id == "homework-2" && canUseNativeHomework {
-                        openHomeworkComposer()
-                    } else {
-                        onOpenApp(app.id, nil)
-                    }
-                } icon: {
-                    if let iconURL = app.iconFileURL, let img = viewModel.cachedImage(at: iconURL) {
-                        Image(nsImage: img).resizable().scaledToFit().frame(width: 36, height: 36)
-                    } else {
-                        Image(systemName: "app.fill").font(.system(size: 26))
-                    }
-                }
             }
 
             ForEach(nativeDock.shortcuts) { shortcut in
@@ -470,89 +439,6 @@ extension LiquidGlassDesktopPrototypeView {
         viewModel.showNotice("桌面剩余空间不足，请先腾出空位", isError: true)
     }
 
-    func addSummaryCardWidget(app: DiscoveredAppEntry) {
-        guard !viewModel.hasSummaryCard(appId: app.id),
-              let entry = NativeDesktopViewModel.catalogEntry(for: "app-summary") else { return }
-        let sizesToTry = [
-            entry.defaultSize,
-            DesktopWidgetSize(colSpan: entry.minColSpan, rowSpan: entry.minRowSpan),
-        ]
-        let currentWidgets = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
-        for size in sizesToTry {
-            if let slot = NativeDesktopViewModel.findOpenSlot(
-                colSpan: size.colSpan,
-                rowSpan: size.rowSpan,
-                gridCols: gridCols,
-                gridRows: gridRows,
-                existing: currentWidgets
-            ) {
-                let instance = DesktopWidgetInstance(
-                    id: "widget-card-\(UUID().uuidString.prefix(8).lowercased())",
-                    type: "app-summary",
-                    col: slot.col,
-                    row: slot.row,
-                    colSpan: size.colSpan,
-                    rowSpan: size.rowSpan,
-                    settings: ["appId": .string(app.id), "surface": .string("glass")]
-                )
-                let updated = viewModel.normalizedForSave(
-                    widgets: currentWidgets + [instance],
-                    gridCols: gridCols,
-                    gridRows: gridRows
-                )
-                closeTopMenus()
-                persistLayout(updated)
-                return
-            }
-        }
-        viewModel.showNotice("桌面剩余空间不足以放入「\(app.manifest.name)」原生卡片", isError: true)
-    }
-
-    func addLiveAppWidget(app: DiscoveredAppEntry) {
-        guard !viewModel.hasLiveApp(appId: app.id),
-              viewModel.currentLiveAppCount < DesktopLayout.maxLiveAppWidgets,
-              let entry = NativeDesktopViewModel.catalogEntry(for: "live-app") else { return }
-
-        let defaultW = min(entry.maxColSpan, max(entry.minColSpan, app.manifest.desktopWidget?.defaultColSpan ?? entry.defaultSize.colSpan))
-        let defaultH = min(entry.maxRowSpan, max(entry.minRowSpan, app.manifest.desktopWidget?.defaultRowSpan ?? entry.defaultSize.rowSpan))
-        let minW = min(entry.maxColSpan, max(entry.minColSpan, app.manifest.desktopWidget?.minColSpan ?? entry.minColSpan))
-        let minH = min(entry.maxRowSpan, max(entry.minRowSpan, app.manifest.desktopWidget?.minRowSpan ?? entry.minRowSpan))
-
-        let sizesToTry = [
-            DesktopWidgetSize(colSpan: defaultW, rowSpan: defaultH),
-            DesktopWidgetSize(colSpan: minW, rowSpan: minH),
-        ]
-        let currentWidgets = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
-        for size in sizesToTry {
-            if let slot = NativeDesktopViewModel.findOpenSlot(
-                colSpan: size.colSpan,
-                rowSpan: size.rowSpan,
-                gridCols: gridCols,
-                gridRows: gridRows,
-                existing: currentWidgets
-            ) {
-                let instance = DesktopWidgetInstance(
-                    id: "widget-live-\(UUID().uuidString.prefix(8).lowercased())",
-                    type: "live-app",
-                    col: slot.col,
-                    row: slot.row,
-                    colSpan: size.colSpan,
-                    rowSpan: size.rowSpan,
-                    settings: ["appId": .string(app.id), "surface": .string("glass")]
-                )
-                let updated = viewModel.normalizedForSave(
-                    widgets: currentWidgets + [instance],
-                    gridCols: gridCols,
-                    gridRows: gridRows
-                )
-                closeTopMenus()
-                persistLayout(updated)
-                return
-            }
-        }
-        viewModel.showNotice("桌面剩余空间不足以放入「\(app.manifest.name)」", isError: true)
-    }
-
     func persistLayout(_ candidate: DesktopLayout, silent: Bool = false) {
         do {
             try DesktopLayoutValidator.validate(candidate)
@@ -565,42 +451,9 @@ extension LiquidGlassDesktopPrototypeView {
         }
     }
 
-    func updateStageGeometry(frameInRoot: CGRect, offsetX: CGFloat, offsetY: CGFloat, cols: Int, rows: Int) {
-        let gridOriginRect = CGRect(
-            x: frameInRoot.minX + offsetX,
-            y: frameInRoot.minY + offsetY,
-            width: CGFloat(cols) * cellSize,
-            height: CGFloat(rows) * cellSize
-        )
+    func updateStageGrid(cols: Int, rows: Int) {
         if gridCols != cols { gridCols = cols }
         if gridRows != rows { gridRows = rows }
-        if stageFrameInRoot != gridOriginRect {
-            stageFrameInRoot = gridOriginRect
-        }
-    }
-
-    func syncEmbeddedSlotsIfNeeded(force: Bool = false) {
-        guard stageFrameInRoot.width > 0, stageFrameInRoot.height > 0 else { return }
-        let visible = !viewModel.isEditing && !isImmersiveFocusVisible && !windowManager.coordination.blocksEmbeddedWebWidgets
-        let projected = viewModel.projectedWidgets(cols: gridCols, rows: gridRows)
-        let slots: [NativeEmbeddedSlotRequest] = projected.compactMap { widget in
-            guard widget.type == "live-app",
-                  let appId = widget.settings["appId"]?.stringValue else { return nil }
-            let frame = EmbeddedWidgetFrame(
-                x: Double(stageFrameInRoot.minX + CGFloat(widget.col) * cellSize),
-                y: Double(stageFrameInRoot.minY + CGFloat(widget.row) * cellSize),
-                width: Double(CGFloat(widget.colSpan) * cellSize),
-                height: Double(CGFloat(widget.rowSpan) * cellSize),
-                cornerRadius: 24
-            )
-            return NativeEmbeddedSlotRequest(widgetId: widget.id, appId: appId, frame: frame)
-        }
-        if !force && lastSyncedVisible == visible && lastSyncedSlots == slots {
-            return
-        }
-        lastSyncedVisible = visible
-        lastSyncedSlots = slots
-        onSyncEmbeddedWidgets(visible, slots)
     }
 }
 

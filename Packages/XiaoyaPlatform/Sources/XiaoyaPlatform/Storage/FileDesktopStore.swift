@@ -56,16 +56,16 @@ public actor FileDesktopStore: DesktopStoreProtocol {
         Self.removeDirectoryContents(at: staged)
     }
 
-    public func loadDesktop(enabledAppIds: [String]) async -> DesktopLoadResult {
+    public func loadDesktop() async -> DesktopLoadResult {
         let fm = FileManager.default
         guard fm.fileExists(atPath: layoutFileURL.path) else {
-            return DesktopLoadResult(layout: DesktopCatalog.defaultLayout(enabledAppIds: enabledAppIds))
+            return DesktopLoadResult(layout: DesktopCatalog.defaultLayout())
         }
 
         let rawData: Data
         do {
             rawData = try Data(contentsOf: layoutFileURL)
-            let decoded = try JSONDecoder().decode(DesktopLayout.self, from: rawData).removingDuplicateLiveApps()
+            let decoded = try JSONDecoder().decode(DesktopLayout.self, from: rawData)
             // The launcher reflows older layouts before submitting a new save.
             try DesktopLayoutValidator.validate(decoded, allowLegacyRows: true)
             return normalizeLoadedWallpaper(decoded)
@@ -74,7 +74,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
             let notice = "检测到损坏的桌面配置，已恢复默认桌面（诊断备份：\(backupName ?? "无法写入备份")；原因：\(error.localizedDescription)）"
             recoveryDiagnosticMessage = notice
             return DesktopLoadResult(
-                layout: DesktopCatalog.defaultLayout(enabledAppIds: enabledAppIds),
+                layout: DesktopCatalog.defaultLayout(),
                 recoveredFromCorruption: true,
                 recoveryDiagnostic: notice
             )
@@ -109,12 +109,11 @@ public actor FileDesktopStore: DesktopStoreProtocol {
             }
 
             referencedFileName = fileName
-            let url = "\(XiaoyaCoreInfo.launcherScheme)://\(XiaoyaCoreInfo.launcherHost)/__wallpapers/\(fileName)"
             normalizedLayout = DesktopLayout(
                 schemaVersion: layout.schemaVersion,
                 columns: layout.columns,
                 rows: layout.rows,
-                wallpaper: .custom(assetId: assetId, ext: ext, url: url),
+                wallpaper: .custom(assetId: assetId, ext: ext, url: nil),
                 wallpaperBackdrop: layout.wallpaperBackdrop,
                 widgets: layout.widgets
             )
@@ -171,8 +170,7 @@ public actor FileDesktopStore: DesktopStoreProtocol {
         }
         try fm.copyItem(at: sourceURL, to: destination)
 
-        let url = "\(XiaoyaCoreInfo.launcherScheme)://\(XiaoyaCoreInfo.launcherHost)/__wallpapers/staged/\(fileName)"
-        return PickedWallpaperAsset(id: assetId, ext: canonicalExt, url: url, width: width, height: height)
+        return PickedWallpaperAsset(id: assetId, ext: canonicalExt, url: destination.absoluteString, width: width, height: height)
     }
 
     public func discardStagedWallpapers(assetIds: [String]?) async -> Int {
@@ -210,12 +208,11 @@ public actor FileDesktopStore: DesktopStoreProtocol {
             let fileName = "\(assetId).\(ext)"
             let committedURL = wallpapersDirectory.appendingPathComponent(fileName)
             if FileManager.default.isReadableFile(atPath: committedURL.path) {
-                let url = "\(XiaoyaCoreInfo.launcherScheme)://\(XiaoyaCoreInfo.launcherHost)/__wallpapers/\(fileName)"
                 let hydrated = DesktopLayout(
                     schemaVersion: layout.schemaVersion,
                     columns: layout.columns,
                     rows: layout.rows,
-                    wallpaper: .custom(assetId: assetId, ext: ext, url: url),
+                    wallpaper: .custom(assetId: assetId, ext: ext, url: nil),
                     wallpaperBackdrop: layout.wallpaperBackdrop,
                     widgets: layout.widgets
                 )

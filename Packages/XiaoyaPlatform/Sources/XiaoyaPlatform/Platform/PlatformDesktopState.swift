@@ -20,31 +20,17 @@ struct ManagedDesktopConfiguration: Codable, Sendable {
               envelope["schemaVersion"]?.intValue == 1 else {
             throw Rejection.unsupportedSchema
         }
-        guard var configuration = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
+        guard let configuration = try? JSONDecoder().decode(Self.self, from: Data(json.utf8)),
               configuration.dock.isValid else {
             throw Rejection.invalidLayout
         }
         guard case .preset = configuration.layout.wallpaper else { throw Rejection.assetMissing }
-        configuration.layout = configuration.layout.removingDuplicateLiveApps()
         do {
             try DesktopLayoutValidator.validate(configuration.layout)
         } catch {
             throw Rejection.invalidLayout
         }
         return configuration
-    }
-
-    func validateApps(enabled: Set<String>, live: Set<String>) throws {
-        for widget in layout.widgets {
-            guard let appId = widget.settings["appId"]?.stringValue else { continue }
-            if widget.type == "live-app" && !live.contains(appId) {
-                throw Rejection.localPolicyDenied
-            }
-            if (widget.type == "app-summary" || (widget.type == "app-shortcuts" && widget.settings["mode"] == .string("single"))),
-               !enabled.contains(appId) {
-                throw Rejection.localPolicyDenied
-            }
-        }
     }
 }
 

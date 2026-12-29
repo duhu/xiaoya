@@ -1,14 +1,12 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
-import WebKit
 import XiaoyaCore
 import XiaoyaPlatform
 
 extension HostWindowController {
     func loadGlassDesktopLayout() async {
         guard let vm = glassDesktopViewModel else { return }
-        let payload = await bridgeService.desktopPayload()
+        let payload = await desktopService.desktopPayload()
         vm.applyLoadedPayload(payload)
     }
 
@@ -19,13 +17,12 @@ extension HostWindowController {
         case .open(let id):
             guard isHomeSurfaceVisible else { throw DesktopPreferenceError.invalid }
             try await nativeDock.open(id) { [weak self] in self?.returnFromNativeDockApp() }
-            if isForegroundAppWindowVisible { handleMinimizeAppWindow() }
         case .add:
             try checkNativeDockEditContext()
             guard let window else { throw DesktopPreferenceError.invalid }
             let urls = await nativeDock.chooseApplications(in: window)
             guard !urls.isEmpty else { return nativeDock.payload() }
-            guard await bridgeService.allowsDesktopEditing() else { throw DesktopPreferenceError.editingDisabled }
+            guard await desktopService.allowsDesktopEditing() else { throw DesktopPreferenceError.editingDisabled }
             try checkNativeDockEditContext()
             return nativeDock.payload(notice: try nativeDock.add(urls))
         case .remove(let id):
@@ -54,7 +51,6 @@ extension HostWindowController {
         guard !NSApp.isActive else { return }
         NSApp.activate()
         if !NSApp.isActive {
-            // Launch Services can activate the existing desktop while the third-party app is still running.
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.allowsRunningApplicationSubstitution = false
             NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration, completionHandler: nil)
@@ -73,7 +69,6 @@ extension HostWindowController {
         return LiquidGlassDesktopPrototypeView(
             viewModel: viewModel,
             windowManager: windowManager,
-            webAppBridge: webAppBridge,
             nativeDock: nativeDock,
             updateController: updateController,
             homework: homeworkController,
@@ -83,17 +78,6 @@ extension HostWindowController {
             examCropController: examCropController,
             revealExamExportsInFinder: !isKioskMode,
             allowsHomeworkMotionPreview: isDevFeaturesEnabled && !isKioskMode,
-            onOpenApp: { [weak self] appId, taskId in
-                guard let self, let app = self.registry.app(id: appId) else { return }
-                if self.activeAppWindowSession?.appId == appId && self.isAppWindowMinimized && taskId == nil {
-                    self.restoreMinimizedAppWindow()
-                    return
-                }
-                Task { @MainActor in
-                    let res = await self.coordinator.handle(.openAppRequested(app: app, taskId: taskId))
-                    self.apply(effects: res)
-                }
-            },
             onOpenParent: { [weak self] in
                 self?.handleParentButton()
             },
@@ -122,7 +106,7 @@ extension HostWindowController {
                 Task { @MainActor in
                     guard let self else { return }
                     do {
-                        let result = try await self.bridgeService.performNativeDockCommand(command)
+                        let result = try await self.desktopService.performNativeDockCommand(command)
                         if let notice = result.objectValue?["notice"]?.stringValue { viewModel?.showNotice(notice) }
                     } catch {
                         viewModel?.showNotice(error.localizedDescription, isError: true)
@@ -136,7 +120,7 @@ extension HostWindowController {
                     do {
                         let dock: DesktopDockConfig? = vm.isManaged ? vm.dockConfig : nil
                         let etag: String? = vm.isManaged ? vm.baseETag : nil
-                        let result = try await self.bridgeService.saveDesktop(layout: layout, dock: dock, baseETag: etag)
+                        let result = try await self.desktopService.saveDesktop(layout: layout, dock: dock, baseETag: etag)
                         if let savedJSON = result.objectValue?["layout"],
                            let savedLayout = DesktopLayout.from(json: savedJSON) {
                             let normalized = NativeDesktopViewModel.ensureGridLayout(savedLayout)
@@ -162,7 +146,7 @@ extension HostWindowController {
                 Task { @MainActor [weak self] in
                     guard let self, let vm = self.glassDesktopViewModel, vm.isManaged else { return }
                     do {
-                        try await self.bridgeService.setDesktopEditing(editing, baseETag: vm.baseETag)
+                        try await self.desktopService.setDesktopEditing(editing, baseETag: vm.baseETag)
                     } catch {
                         vm.isEditing = false
                         vm.showNotice(error.localizedDescription, isError: true)
@@ -187,30 +171,6 @@ extension HostWindowController {
                 } catch {
                     self.glassDesktopViewModel?.showNotice("壁纸选择失败：\(error.localizedDescription)", isError: true)
                     return nil
-                }
-            },
-            onToggleTask: { [weak self] taskId, completed in
-                guard let self else { return }
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    do {
-                        _ = try await self.bridgeService.toggleTask(taskId: taskId, completed: completed)
-                        self.dispatchStatusChangedToHome()
-                    } catch {
-                        self.glassDesktopViewModel?.showNotice("更新任务失败：\(error.localizedDescription)", isError: true)
-                    }
-                }
-            },
-            onSyncEmbeddedWidgets: { [weak self] visible, requests in
-                guard let self else { return }
-                let slots: [EmbeddedWidgetSlotSpec] = requests.compactMap { req in
-                    guard let app = self.registry.app(id: req.appId) else { return nil }
-                    return EmbeddedWidgetSlotSpec(widgetId: req.widgetId, app: app, frame: req.frame)
-                }
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    let res = await self.coordinator.handle(.syncEmbeddedWidgets(visible: visible, slots: slots))
-                    self.apply(effects: res)
                 }
             }
         )

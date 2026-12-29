@@ -189,8 +189,7 @@ final class PlatformPaperReadingTests: XCTestCase {
         cfg.connectionProxyDictionary = [:]
         let session = URLSession(configuration: cfg)
         let client = PlatformPairingClient(
-            persistence: DeviceCredentialFile(directory: tempDir),
-            studyCacheDirectory: tempDir
+            persistence: DeviceCredentialFile(directory: tempDir)
         ) { req in
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse else {

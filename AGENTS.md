@@ -4,7 +4,7 @@
 ```sh
 node Ops/lint-repo.mjs
 swift test
-npm --prefix Web run check && npm --prefix Web run build && node Ops/validate-app.mjs --all --built
+swift test --package-path Tools/ExamCropPrototype
 ```
 
 ## External Safety Gates

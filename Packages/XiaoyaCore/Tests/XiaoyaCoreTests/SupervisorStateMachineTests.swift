@@ -2,77 +2,8 @@ import Foundation
 import Testing
 @testable import XiaoyaCore
 
-@Suite("Offline Outbox & Supervisor StateMachine")
-struct SyncAndSupervisorTests {
-    @Test("Outbox enforces per-aggregate ordering, isolates permanent 4xx, and dedups on backend")
-    func outboxOrderingAndIdempotency() async throws {
-        let clock = MutableTestClock()
-        let store = InMemoryProgressStore(clock: clock)
-        let backend = MockLearningBackend(health: .online)
-
-        let first = await store.saveProgressAtomically(
-            appId: "demo-hello",
-            taskId: "t1",
-            appVersion: "1.0.0",
-            checkpoint: ["page": .number(1)]
-        )
-        let second = await store.saveProgressAtomically(
-            appId: "demo-hello",
-            taskId: "t1",
-            appVersion: "1.0.0",
-            checkpoint: ["page": .number(2)]
-        )
-
-        // Only earliest pending event per aggregate is released
-        let batch1 = await store.nextReadyEventsPerAggregate()
-        #expect(batch1.map(\.eventId) == [first.event.eventId])
-
-        // Backend idempotency: submitting same eventId twice only records once
-        let ack1 = try await backend.submitOutboxEvent(first.event)
-        let ack1Dup = try await backend.submitOutboxEvent(first.event)
-        #expect(ack1.accepted == true)
-        #expect(ack1Dup.conflictResolution == "duplicate_ignored")
-        #expect(await backend.receivedEvents.count == 1)
-
-        // Permanent error quarantines event 1 so event 2 is unblocked
-        await store.markPermanentFailure(eventId: first.event.eventId, error: "400 bad schema")
-        let batch2 = await store.nextReadyEventsPerAggregate()
-        #expect(batch2.map(\.eventId) == [second.event.eventId])
-
-        _ = try await backend.submitOutboxEvent(second.event)
-        await store.markAcked(eventId: second.event.eventId)
-        #expect(await store.pendingOutboxCount() == 0)
-        #expect(await store.checkpoint(appId: "demo-hello", taskId: "t1")?.syncState == .synced)
-    }
-
-    @Test("Outbox waits offline and replays progress and completion in FIFO order after auth returns")
-    func outboxReplaysInOrder() async throws {
-        let clock = MutableTestClock()
-        let store = InMemoryProgressStore(clock: clock)
-        let backend = MockLearningBackend(health: .offline)
-        let sync = OutboxSyncCoordinator(store: store, backend: backend)
-        let progress = await store.saveProgressAtomically(
-            appId: "demo-hello", taskId: "t1", appVersion: "1.0.0", checkpoint: ["page": .number(2)]
-        )
-        let completion = await store.recordTaskCompletedAtomically(
-            appId: "demo-hello", taskId: "t1", appVersion: "1.0.0", summary: ["done": .bool(true)], durationSec: 15
-        )
-        #expect(await store.checkpoint(appId: "demo-hello", taskId: "t1") == progress.checkpoint)
-        #expect(await sync.drainReadyEvents().ackedEventIds.isEmpty)
-        #expect(await store.pendingOutboxCount() == 2)
-        clock.advance(by: 6)
-        await backend.setHealth(.authRequired)
-        #expect(await sync.drainReadyEvents().pausedForAuth)
-        #expect(await backend.receivedEvents.isEmpty)
-        #expect(await store.pendingOutboxCount() == 2)
-        await backend.setHealth(.online)
-        let replay = await sync.drainReadyEvents()
-        #expect(!replay.pausedForAuth)
-        #expect(replay.ackedEventIds == [progress.event.eventId, completion.eventId])
-        #expect(await backend.receivedEvents.map(\.eventId) == [progress.event.eventId, completion.eventId])
-        #expect(await store.pendingOutboxCount() == 0)
-    }
-
+@Suite("Supervisor StateMachine")
+struct SupervisorStateMachineTests {
     @Test("Failed maintenance writes preserve state and only the matching operation can be confirmed")
     func maintenanceConfirmationRequiresPersistence() throws {
         enum DiskError: Error { case writeFailed }
@@ -117,12 +48,10 @@ struct SyncAndSupervisorTests {
         let clock = MutableTestClock()
         var sup = SupervisorStateMachine(clock: clock)
 
-        // Fresh login launches app
         let startEffects = sup.handle(.supervisorStarted(currentGuiSessionId: 500, persistedMaintenance: nil))
         #expect(startEffects == [.launchMainApp(recoveryMode: false)])
         #expect(sup.state == .learning)
 
-        // Parent enters maintenance -> persisted; subsequent app exit does NOT relaunch
         let maintEffects = sup.handle(.enterMaintenanceRequested(
             operationId: "op-1",
             reason: "parent_exit",
@@ -135,14 +64,12 @@ struct SyncAndSupervisorTests {
         #expect(sup.state == .maintenance)
         #expect(sup.handle(.launcherProcessExited(unexpected: false)).isEmpty)
 
-        // Duplicate enterMaintenance with same operationId is idempotent
         #expect(sup.handle(.enterMaintenanceRequested(
             operationId: "op-1",
             reason: "parent_exit",
             currentGuiSessionId: 500
         )).isEmpty)
 
-        // Supervisor restart in SAME GUI session (500) preserves maintenance
         var supSameSession = SupervisorStateMachine(clock: clock)
         let sameEffects = supSameSession.handle(.supervisorStarted(
             currentGuiSessionId: 500,
@@ -151,7 +78,6 @@ struct SyncAndSupervisorTests {
         #expect(sameEffects.isEmpty)
         #expect(supSameSession.state == .maintenance)
 
-        // Supervisor restart in NEW GUI session (501 after logout/login) invalidates maintenance and launches app
         var supNewSession = SupervisorStateMachine(clock: clock)
         let newEffects = supNewSession.handle(.supervisorStarted(
             currentGuiSessionId: 501,
@@ -178,13 +104,11 @@ struct SyncAndSupervisorTests {
         #expect(sup.handle(.launcherBootTimedOut(launchToken: "t1")) == [.scheduleRetryTimer(delaySeconds: 2.0)])
         #expect(sup.handle(.launcherProcessExited(unexpected: true)) == [.scheduleRetryTimer(delaySeconds: 4.0)])
 
-        // 4th failure exceeds backoff ceiling -> enters recovery and stops aggressive loop
         let finalEffects = sup.handle(.launcherProcessExited(unexpected: true))
         #expect(sup.state == .recovery)
         #expect(finalEffects.first == .launchMainApp(recoveryMode: true))
         #expect(sup.handle(.launcherProcessExited(unexpected: true)).isEmpty)
 
-        // Parent explicitly resuming learning clears failure count
         let resume = sup.handle(.resumeLearningRequested(operationId: "resume-1"))
         #expect(sup.state == .learning)
         #expect(sup.failureCount == 0)

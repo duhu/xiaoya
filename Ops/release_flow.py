@@ -525,13 +525,9 @@ printf 'CURRENT=%s\nHEALTH=%s\nLAUNCHER=%s\n' "$cur" "$health" "$latest_rel"
 
 def run_prebuild_gates() -> None:
     print("==> [Gate] 运行提交与发版前全量门禁")
-    run_cmd(["swift", "test", "--package-path", "Packages/XiaoyaCore"], cwd=REPO_ROOT)
-    run_cmd(["swift", "test", "--package-path", "Packages/XiaoyaPlatform"], cwd=REPO_ROOT)
+    run_cmd(["node", "Ops/lint-repo.mjs"], cwd=REPO_ROOT)
+    run_cmd(["swift", "test"], cwd=REPO_ROOT)
     run_cmd(["swift", "test", "--package-path", "Tools/ExamCropPrototype"], cwd=REPO_ROOT)
-    run_cmd(["npm", "--prefix", "Web", "run", "check"], cwd=REPO_ROOT)
-    run_cmd(["node", "Ops/validate-app.mjs", "--all"], cwd=REPO_ROOT)
-    run_cmd(["npm", "--prefix", "Web", "run", "build"], cwd=REPO_ROOT)
-    run_cmd(["node", "Ops/validate-app.mjs", "--built"], cwd=REPO_ROOT)
 
 
 def cmd_build(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) -> None:
@@ -587,8 +583,6 @@ def cmd_build(cfg: dict[str, Any], _cfg_path: Path, args: argparse.Namespace) ->
         if code_sign_team_id:
             package_cmd.extend(["--team-id", code_sign_team_id])
         print(f"==> 使用稳定代码签名证书：{code_sign_identity}" + (f" (Team {code_sign_team_id})" if code_sign_team_id else ""))
-    if args.skip_web_build or not args.skip_gates:
-        package_cmd.append("--skip-web-build")
 
     airplay_included = False
     if not args.no_airplay:

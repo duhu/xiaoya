@@ -24,7 +24,6 @@ struct ActiveWidgetDrag {
 struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var viewModel: NativeDesktopViewModel
     @ObservedObject var windowManager: XiaoyaWindowManager
-    @ObservedObject var webAppBridge: XiaoyaWebAppStageBridge
     @ObservedObject var nativeDock: NativeDockApplications
     @ObservedObject var updateController: LauncherUpdateController
     @ObservedObject var homework: NativeHomeworkController
@@ -34,7 +33,6 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var examCropController: ExamCropWindowController
     let revealExamExportsInFinder: Bool
     let allowsHomeworkMotionPreview: Bool
-    let onOpenApp: (String, String?) -> Void
     let onOpenParent: () -> Void
     let onRequestParentPin: (@escaping @MainActor (Bool) -> Void) -> Void
     let onInstallLauncherUpdate: () -> Void
@@ -45,8 +43,6 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onSaveLayout: (DesktopLayout, Bool) -> Void
     let onSetEditing: (Bool) -> Void
     let onPickWallpaper: () async -> URL?
-    let onToggleTask: (String, Bool) -> Void
-    let onSyncEmbeddedWidgets: (Bool, [NativeEmbeddedSlotRequest]) -> Void
 
     @ObservedObject var osKernel = XiaoyaOSKernel.shared
     @ObservedObject var focusService: FocusSessionService = XiaoyaOSKernel.shared.focus
@@ -100,10 +96,6 @@ struct LiquidGlassDesktopPrototypeView: View {
     var isExamCropAlive: Bool {
         windowManager.session(for: XiaoyaBuiltInAppID.examCrop) != nil
     }
-    var showManagedWebApp: Bool {
-        guard let webId = webAppBridge.unifiedAppId else { return false }
-        return windowManager.coordination.activePrimaryAppId == webId
-    }
     var showHanziHelper: Bool {
         windowManager.coordination.activeUtilityAppId == XiaoyaBuiltInAppID.hanziHelper
     }
@@ -155,9 +147,6 @@ struct LiquidGlassDesktopPrototypeView: View {
     @State var activeDrag: ActiveWidgetDrag?
     @State var gridCols: Int = 64
     @State var gridRows: Int = 40
-    @State var stageFrameInRoot: CGRect = .zero
-    @State var lastSyncedVisible: Bool?
-    @State var lastSyncedSlots: [NativeEmbeddedSlotRequest] = []
 
     let cellSize = NativeDesktopViewModel.cellSize
 
@@ -228,11 +217,10 @@ struct LiquidGlassDesktopPrototypeView: View {
 
     var canUseNativeHomework: Bool {
         homework.isAvailable && canShowHomeworkOnDesktop
-            && !viewModel.apps.contains { $0.id == "homework-2" && !$0.isEnabled }
     }
 
     var canUseNativeChineseStudy: Bool {
-        !viewModel.apps.contains { $0.id == "chinese-dictation" && !$0.isEnabled }
+        true
     }
 
     func openChineseStudy() {
@@ -656,16 +644,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(showExamCrop ? 67 : 1)
             }
 
-            if showManagedWebApp {
-                XiaoyaManagedWebAppOverlay(
-                    bridge: webAppBridge,
-                    windowManager: windowManager,
-                    accent: effectiveAccent
-                )
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                .zIndex(67)
-            }
-
             if showCastReceiver {
                 NativeCastReceiverView(
                     manager: CastSessionManager.shared,
@@ -938,18 +916,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                 await homeworkPraise.flushPendingCelebrationIfNeeded(isOverlayBlockingDesktop: false)
             }
         }
-        .onChange(of: viewModel.layout.widgets) { _, _ in
-            syncEmbeddedSlotsIfNeeded()
-        }
-        .onChange(of: viewModel.isEditing) { _, _ in
-            syncEmbeddedSlotsIfNeeded()
-        }
-        .onChange(of: hasVisibleHomeworkTower) { _, _ in
-            syncEmbeddedSlotsIfNeeded(force: true)
-        }
-        .onChange(of: viewModel.themePrefs.glassTone) { _, _ in
-            syncEmbeddedSlotsIfNeeded(force: true)
-        }
         .onChange(of: showLittleForest) { wasOpen, isOpen in
             if wasOpen && !isOpen {
                 dabingPet.beginExitLittleForest()
@@ -964,12 +930,6 @@ struct LiquidGlassDesktopPrototypeView: View {
             } else if !presented && showPraiseArchive {
                 windowManager.close(appId: XiaoyaBuiltInAppID.praiseArchive)
             }
-        }
-        .onChange(of: isImmersiveFocusVisible) { _, _ in
-            syncEmbeddedSlotsIfNeeded()
-        }
-        .onChange(of: windowManager.coordination.blocksEmbeddedWebWidgets) { _, _ in
-            syncEmbeddedSlotsIfNeeded()
         }
         .onChange(of: showHanziHelper) { _, isOpen in
             if isOpen {
@@ -1026,12 +986,6 @@ struct LiquidGlassDesktopPrototypeView: View {
                 guard !Task.isCancelled else { break }
                 checkAutoStandbyClockIfNeeded()
             }
-        }
-        .onChange(of: stageFrameInRoot) { _, _ in
-            syncEmbeddedSlotsIfNeeded()
-        }
-        .onChange(of: viewModel.syncGeneration) { _, _ in
-            syncEmbeddedSlotsIfNeeded(force: true)
         }
         .onChange(of: viewModel.overlayCommand) { _, event in
             guard let command = event?.command else { return }

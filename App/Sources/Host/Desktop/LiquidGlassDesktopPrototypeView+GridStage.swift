@@ -7,7 +7,6 @@ import XiaoyaPlatform
 extension LiquidGlassDesktopPrototypeView {
     var gridStage: some View {
         GeometryReader { proxy in
-            let frameInRoot = proxy.frame(in: .named("desktopRoot"))
             let cols = max(24, min(DesktopLayout.maxGridCells, Int(floor(proxy.size.width / cellSize))))
             let rows = max(16, min(DesktopLayout.maxGridCells, Int(floor(proxy.size.height / cellSize))))
             let canvasWidth = CGFloat(cols) * cellSize
@@ -67,13 +66,10 @@ extension LiquidGlassDesktopPrototypeView {
             .coordinateSpace(name: "gridCanvas")
             .offset(x: offsetX, y: offsetY)
             .onAppear {
-                updateStageGeometry(frameInRoot: frameInRoot, offsetX: offsetX, offsetY: offsetY, cols: cols, rows: rows)
+                updateStageGrid(cols: cols, rows: rows)
             }
             .onChange(of: proxy.size) { _, _ in
-                updateStageGeometry(frameInRoot: frameInRoot, offsetX: offsetX, offsetY: offsetY, cols: cols, rows: rows)
-            }
-            .onChange(of: frameInRoot) { _, newFrame in
-                updateStageGeometry(frameInRoot: newFrame, offsetX: offsetX, offsetY: offsetY, cols: cols, rows: rows)
+                updateStageGrid(cols: cols, rows: rows)
             }
         }
     }
@@ -426,20 +422,7 @@ extension LiquidGlassDesktopPrototypeView {
             )
         case "today-tasks":
             NativeGlassTodayTasksWidget(
-                tasks: viewModel.tasks,
                 accent: effectiveAccent,
-                onToggleTask: { taskId, completed in
-                    onToggleTask(taskId, completed)
-                    if completed, let task = viewModel.tasks.first(where: { $0.id == taskId }) {
-                        DabingPetEventBus.shared.emit(PetCompanionEvent(
-                            sourceAppId: "native.today-tasks",
-                            event: .taskCompleted,
-                            message: "完成「\(task.title)」啦！大饼给你比个心～",
-                            rewardXp: 4,
-                            priority: .normal
-                        ))
-                    }
-                },
                 onLocalTaskCompleted: { title in
                     DabingPetEventBus.shared.emit(PetCompanionEvent(
                         sourceAppId: "native.today-tasks",
@@ -465,37 +448,7 @@ extension LiquidGlassDesktopPrototypeView {
                     } else {
                         viewModel.showNotice("请先在「编辑桌面 → 添加组件」放入专注时钟")
                     }
-                },
-                onOpenApp: { appId, taskId in
-                    dabingPet.showMenuPopover = false
-                    onOpenApp(appId, taskId)
                 }
-            )
-        case "app-summary":
-            let appId = widget.settings["appId"]?.stringValue ?? ""
-            let cardDoc = viewModel.declarativeCard(forAppId: appId)
-            NativeDeclarativeCardView(
-                document: cardDoc,
-                accent: effectiveAccent,
-                primaryInk: effectivePrimaryInk,
-                secondaryInk: effectiveSecondaryInk,
-                onAction: { actionId in
-                    if actionId == "open-app" {
-                        dabingPet.showMenuPopover = false
-                        onOpenApp(appId, nil)
-                    } else {
-                        viewModel.showNotice("已触发原生卡片动作：\(actionId)")
-                    }
-                }
-            )
-        case "live-app":
-            let appId = widget.settings["appId"]?.stringValue ?? ""
-            let app = viewModel.apps.first { $0.id == appId }
-            NativeGlassLiveAppPlaceholder(
-                appName: app?.manifest.name ?? appId,
-                iconURL: app?.iconFileURL,
-                isEditing: viewModel.isEditing,
-                accent: effectiveAccent
             )
         default:
             XiaoyaWidgetCardShell(surface: .glass) {
@@ -560,7 +513,7 @@ extension LiquidGlassDesktopPrototypeView {
     func resizeGesture(for widget: DesktopWidgetInstance, allWidgets: [DesktopWidgetInstance], cols: Int, rows: Int) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named("gridCanvas"))
             .onChanged { value in
-                let bounds = NativeDesktopViewModel.sizeBounds(for: widget, apps: viewModel.apps)
+                let bounds = NativeDesktopViewModel.sizeBounds(for: widget)
                 let deltaCols = Int(round(value.translation.width / cellSize))
                 let deltaRows = Int(round(value.translation.height / cellSize))
                 let maxAllowedCol = max(bounds.minCol, min(bounds.maxCol, cols - widget.col))
@@ -622,55 +575,6 @@ extension LiquidGlassDesktopPrototypeView {
                     disabledBadge: "已添加"
                 ) {
                     addBuiltInWidget(type: item.type)
-                }
-            }
-
-            if !viewModel.enabledApps.isEmpty {
-                XiaoyaHairlineDivider()
-                Text("原生应用卡片")
-                    .font(XiaoyaType.rounded(14, weight: .semibold))
-                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-
-                ForEach(viewModel.enabledApps.prefix(4)) { app in
-                    let alreadyAdded = viewModel.hasSummaryCard(appId: app.id)
-                    addWidgetRow(
-                        title: "\(app.manifest.name) · 原生卡",
-                        subtitle: "Liquid Glass 声明式学习状态卡",
-                        symbol: "rectangle.text.magnifyingglass",
-                        iconURL: app.iconFileURL,
-                        disabled: alreadyAdded,
-                        disabledBadge: "已添加"
-                    ) {
-                        addSummaryCardWidget(app: app)
-                    }
-                }
-            }
-
-            if !viewModel.liveAppCandidates.isEmpty {
-                XiaoyaHairlineDivider()
-                HStack {
-                    Text("桌面实时应用")
-                        .font(XiaoyaType.rounded(14, weight: .semibold))
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-                    Spacer()
-                    Text("\(viewModel.currentLiveAppCount)/\(DesktopLayout.maxLiveAppWidgets)")
-                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(XiaoyaPalette.secondaryInk)
-                }
-
-                ForEach(viewModel.liveAppCandidates) { app in
-                    let alreadyAdded = viewModel.hasLiveApp(appId: app.id)
-                    let limitReached = viewModel.currentLiveAppCount >= DesktopLayout.maxLiveAppWidgets
-                    addWidgetRow(
-                        title: app.manifest.name,
-                        subtitle: "桌面实时运行卡片",
-                        symbol: "app.badge.checkmark.fill",
-                        iconURL: app.iconFileURL,
-                        disabled: alreadyAdded || limitReached,
-                        disabledBadge: alreadyAdded ? "已添加" : "已达上限"
-                    ) {
-                        addLiveAppWidget(app: app)
-                    }
                 }
             }
         }

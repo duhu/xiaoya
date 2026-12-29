@@ -14,7 +14,6 @@ set -eu
 #   --update-public-key "<Base64>" 写入 Info.plist 的 XiaoyaUpdatePublicKey（Ed25519 原始 32 字节公钥）
 #   --sign-key "<private.pem>"     使用 Ed25519 私钥签名 launcher-release.json（同时自动推导公钥写入 App）
 #   --release-notes "<text>"       写入 launcher-release.json 的更新说明
-#   --skip-web-build               跳过前端重建（仅在刚构建同步过 Web 时使用）
 #   --out "<dir>"                  自定义输出目录（默认 build/release）
 #   --airplay-runtime <dir>        随包加入新版零 GStreamer Universal AirPlay 运行库（含 Helpers/XiaoyaAirPlayHelper）
 
@@ -24,7 +23,6 @@ TEAM_ID=""
 UPDATE_PUBLIC_KEY=""
 SIGN_KEY_PATH=""
 RELEASE_NOTES=""
-SKIP_WEB_BUILD=0
 OUT_DIR="$ROOT/build/release"
 DERIVED_DATA="$ROOT/build/DerivedData-Release"
 AIRPLAY_RUNTIME=""
@@ -52,7 +50,6 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --skip-web-build)
-      SKIP_WEB_BUILD=1
       shift 1
       ;;
     --out)
@@ -101,16 +98,12 @@ else
   AIRPLAY_INSTALL_NOTE=""
 fi
 
-echo "==> [1/5] 校验仓库红线门禁与独立 Web 示例应用合规"
+echo "==> [1/5] 校验仓库红线门禁"
 node "$ROOT/Ops/lint-repo.mjs"
-if [ "$SKIP_WEB_BUILD" -eq 0 ]; then
-  npm --prefix "$ROOT/Web" run build
-fi
 if [ -d "$ROOT/App/Resources/BundledWeb" ]; then
   echo "错误：检测到已废弃的残留目录 App/Resources/BundledWeb，请先清理后再打包。" >&2
   exit 1
 fi
-node "$ROOT/Ops/validate-app.mjs" --built
 
 echo "==> [2/5] 构建 Release Universal (arm64 + x86_64) XiaoyaLauncher.app"
 ALLOW_ADHOC="0"

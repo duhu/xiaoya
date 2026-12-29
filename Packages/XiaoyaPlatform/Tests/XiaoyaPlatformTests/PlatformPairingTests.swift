@@ -361,51 +361,6 @@ struct PlatformPairingTests {
         }
     }
 
-    @Test("Study outbox survives a new host instance and only syncs the active family")
-    func durableStudyOutbox() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: "xiaoya-study-test-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let identity: [String: String] = [
-            "deviceId": "dev_sample", "deviceName": "测试桌面",
-            "pairedAt": "2026-12-05T00:00:00Z", "studyScope": "test-family"
-        ]
-        let entry: JSONValue = .object(["id": .string("qa-task"), "title": .string("读书"),
-                                       "subject": .string("阅读"), "done": .bool(false)])
-        let url = "http://127.0.0.1:8087"
-        let persistence = MemoryPairingStore()
-        let first = PlatformPairingClient(persistence: persistence, studyCacheDirectory: directory) { request in
-            guard request.url?.path.hasSuffix("/login") == true, let endpoint = request.url else {
-                throw URLError(.notConnectedToInternet)
-            }
-            let response = try #require(HTTPURLResponse(url: endpoint, statusCode: 201, httpVersion: nil, headerFields: nil))
-            return (try JSONEncoder().encode(identity), response)
-        }
-        _ = try await first.login(address: url, username: "parent", password: "test-only",
-                                  deviceName: "测试桌面", launcherVersion: "1.0.1")
-        let rejected = try await first.updateStudyProgress(appId: "homework-2", operation: .save, scope: "other-family", entries: [entry])
-        #expect(rejected.objectValue?["saved"] == .bool(false))
-        let saved = try await first.updateStudyProgress(appId: "homework-2", operation: .save, scope: "test-family", entries: [entry])
-        #expect(saved.objectValue?["pending"] == .number(1))
-
-        let relaunched = PlatformPairingClient(persistence: persistence, studyCacheDirectory: directory) { request in
-            let data = try #require(request.httpBody)
-            let supplied = try JSONDecoder().decode([String: JSONValue].self, from: data)
-            #expect(supplied["entries"] == .array([entry]))
-            let endpoint = try #require(request.url)
-            let response = try #require(HTTPURLResponse(url: endpoint, statusCode: 200, httpVersion: nil, headerFields: nil))
-            let body = try JSONEncoder().encode(["entries": JSONValue.array([entry])])
-            return (body, response)
-        }
-        let local = try await relaunched.updateStudyProgress(appId: "homework-2", operation: .read, scope: nil, entries: [])
-        #expect(local.objectValue?["entries"] == .array([entry]))
-        #expect(local.objectValue?["pending"] == .number(1))
-        let uploaded = try await relaunched.updateStudyProgress(appId: "homework-2", operation: .sync,
-                                                              scope: "test-family", entries: [])
-        #expect(uploaded.objectValue?["synced"] == .bool(true))
-        #expect(uploaded.objectValue?["pending"] == .number(0))
-    }
-
     @Test("Confirmation cannot enable HTTP for non-private hosts or noncanonical IPv4 addresses", arguments: [
         "http://example.invalid", "http://bam.home", "http://8.8.8.8", "http://172.32.0.1", "http://100.63.255.255", "http://100.128.0.1",
         "http://192.168.031.248", "http://192.168.31.256", "http://3232243704", "http://[::ffff:192.168.31.248]"

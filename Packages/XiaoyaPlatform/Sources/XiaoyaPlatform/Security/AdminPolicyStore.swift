@@ -156,8 +156,7 @@ public struct AdminPolicyStore: Sendable {
         let lockedPolicy = LauncherPolicy(
             schemaVersion: XiaoyaCoreInfo.contractVersion,
             kioskEnabledByDefault: true,
-            parentGrantTtlSeconds: LauncherPolicy.defaultGrantTtlSeconds,
-            apps: [:]
+            parentGrantTtlSeconds: LauncherPolicy.defaultGrantTtlSeconds
         )
         return ResolvedPolicyResult(
             policy: lockedPolicy,

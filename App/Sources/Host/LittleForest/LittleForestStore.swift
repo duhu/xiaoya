@@ -433,28 +433,6 @@ final class LittleForestStore: ObservableObject {
         ], eventId: eventId)
     }
 
-    func consumeLocalStudyRewards() {
-        guard let growthStore, growthScope == nil else { return }
-        do {
-            while let reward = try growthStore.nextLocalStudyReward() {
-                applyGrowthReward(
-                    minutes: Int(reward.payload["minutes"] ?? "") ?? 0,
-                    energy: Int(reward.payload["energy"] ?? "") ?? 0,
-                    stars: Int(reward.payload["stars"] ?? "") ?? 0
-                )
-                let data = try JSONEncoder().encode(snapshot)
-                guard try growthStore.applyLocalStudyReward(reward.id, snapshot: data) else {
-                    if let committedSnapshot { snapshot = committedSnapshot }
-                    return
-                }
-                committedSnapshot = snapshot
-            }
-        } catch {
-            if let committedSnapshot { snapshot = committedSnapshot }
-            showToast("稍后会继续确认本机学习奖励。")
-        }
-    }
-
     private func applyGrowthReward(minutes: Int, energy: Int, stars: Int) {
         snapshot.hasStudyActivity = true
         if minutes > 0 {

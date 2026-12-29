@@ -46,9 +46,19 @@ public struct DesktopDockConfig: Codable, Sendable, Equatable {
         return config.isValid ? config : nil
     }
 
+    public static func isValidAppId(_ id: String) -> Bool {
+        guard (2...63).contains(id.count) else { return false }
+        guard let first = id.first, first.isASCII && (first.isLowercase || first.isNumber) else {
+            return false
+        }
+        return id.allSatisfy { ch in
+            ch.isASCII && (ch.isLowercase || ch.isNumber || ch == "-")
+        }
+    }
+
     public var isValid: Bool {
         guard let ids = pinnedAppIds else { return true }
-        return Set(ids).count == ids.count && ids.allSatisfy(AppRegistry.isValidAppId)
+        return Set(ids).count == ids.count && ids.allSatisfy(Self.isValidAppId)
     }
 
     public var jsonValue: JSONValue {
@@ -70,14 +80,6 @@ public enum DesktopPreferenceError: LocalizedError, Equatable {
         case .editingDisabled: "家长已关闭桌面编辑，草稿已保留。"
         case .conflict: "桌面收到新配置，草稿已保留。"
         case .invalid: "这一份桌面偏好无法同步，请检查布局与程序坞。"
-        }
-    }
-
-    var bridgeCode: BridgeErrorCode {
-        switch self {
-        case .editingDisabled: .forbidden
-        case .conflict: .conflict
-        case .invalid: .badRequest
         }
     }
 }

@@ -33,7 +33,6 @@ public enum XiaoyaAppEnvironment {
     }
 
     static var pairingDirectory: URL { userDataDirectory.appending(path: "FamilyDevice", directoryHint: .isDirectory) }
-    static var studyCacheDirectory: URL { userDataDirectory.appending(path: "StudyProgress", directoryHint: .isDirectory) }
 
     public static var cachesDirectory: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first

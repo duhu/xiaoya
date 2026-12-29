@@ -90,27 +90,6 @@ public struct GRDBGrowthStore: Sendable {
         }
     }
 
-    public func nextLocalStudyReward() throws -> QueuedGrowthEvent? {
-        try database.writer.read { db in
-            let payload = try Data.fetchOne(
-                db, sql: "SELECT payload FROM native_study_local_rewards WHERE consumed = 0 ORDER BY rowid LIMIT 1"
-            )
-            return try payload.map { try JSONDecoder().decode(QueuedGrowthEvent.self, from: $0) }
-        }
-    }
-
-    public func applyLocalStudyReward(_ id: String, snapshot: Data) throws -> Bool {
-        try database.writer.write { db in
-            try db.execute(
-                sql: "UPDATE native_study_local_rewards SET consumed = 1 WHERE event_id = ? AND consumed = 0",
-                arguments: [id]
-            )
-            guard db.changesCount == 1 else { return false }
-            try Self.writeSnapshot(snapshot, db: db)
-            return true
-        }
-    }
-
     private static func writeSnapshot(_ snapshot: Data, db: Database) throws {
         try db.execute(
             sql: "INSERT INTO native_growth_state VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET snapshot = excluded.snapshot",

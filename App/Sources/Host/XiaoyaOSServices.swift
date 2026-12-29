@@ -1754,39 +1754,6 @@ final class XiaoyaOSKernel: ObservableObject {
         }
     }
 
-    func handleExternalGrowthEvent(
-        sourceAppId: String,
-        kind: String,
-        minutes: Int = 0,
-        energy: Int = 0,
-        stars: Int = 0,
-        note: String? = nil,
-        completionId: String? = nil
-    ) {
-        let eventId = completionId.map { id in
-            let digest = SHA256.hash(data: Data("\(sourceAppId):\(id)".utf8))
-            return "study-" + digest.map { String(format: "%02x", $0) }.joined()
-        }
-        guard growth.applyExternalGrowthEvent(
-            sourceAppId: sourceAppId,
-            kind: kind,
-            minutes: minutes,
-            energy: energy,
-            stars: stars,
-            note: note,
-            eventId: eventId
-        ) else { return }
-        let msg = note ?? "完成学习任务啦！小树能量悄悄长大了一点～"
-        DabingPetEventBus.shared.emit(PetCompanionEvent(
-            sourceAppId: sourceAppId,
-            event: kind == "milestone" ? .milestoneAchieved : .taskCompleted,
-            message: msg,
-            rewardXp: min(6, max(2, stars * 2 + energy / 3)),
-            priority: .normal
-        ))
-        Task { await flushPendingGrowthEvents() }
-    }
-
     func attachPlatformSync(_ sync: PlatformDesktopSync) {
         self.platformSync = sync
         focus.companion.attach(sync)
@@ -1818,8 +1785,6 @@ final class XiaoyaOSKernel: ObservableObject {
                 await hydrateGrowthFromPlatform()
                 await reportFocusStateToPlatform()
             }
-        } else {
-            growth.consumeLocalStudyRewards()
         }
     }
 

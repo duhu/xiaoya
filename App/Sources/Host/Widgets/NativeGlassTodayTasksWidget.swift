@@ -46,18 +46,13 @@ struct NativeGlassTodayTasksWidget: View {
         let title: String
         let subject: String
         let completed: Bool
-        let appId: String?
-        let isLocal: Bool
     }
 
-    let tasks: [NativeTaskItem]
     let accent: Color
     private var buttonContrast: XiaoyaAccentContrast { XiaoyaAccentContrast(accent) }
-    let onToggleTask: (String, Bool) -> Void
     let onLocalTaskCompleted: ((String) -> Void)?
     let onAllTasksCompleted: (() -> Void)?
     let onStartFocusForTask: ((String) -> Void)?
-    let onOpenApp: (String, String?) -> Void
 
     @State private var localTasks: [LocalQuickTask] = DailyLocalTasksStore.load()
     @State private var selectedSubject: String = "全部"
@@ -69,32 +64,22 @@ struct NativeGlassTodayTasksWidget: View {
     private let quickSubjects = ["自建", "语文", "数学", "英语", "阅读"]
 
     init(
-        tasks: [NativeTaskItem],
         accent: Color,
-        onToggleTask: @escaping (String, Bool) -> Void,
         onLocalTaskCompleted: ((String) -> Void)? = nil,
         onAllTasksCompleted: (() -> Void)? = nil,
-        onStartFocusForTask: ((String) -> Void)? = nil,
-        onOpenApp: @escaping (String, String?) -> Void
+        onStartFocusForTask: ((String) -> Void)? = nil
     ) {
-        self.tasks = tasks
         self.accent = accent
-        self.onToggleTask = onToggleTask
         self.onLocalTaskCompleted = onLocalTaskCompleted
         self.onAllTasksCompleted = onAllTasksCompleted
         self.onStartFocusForTask = onStartFocusForTask
-        self.onOpenApp = onOpenApp
     }
 
     private var mergedTasks: [DisplayTask] {
-        let remote = tasks.map {
-            DisplayTask(id: $0.id, title: $0.title, subject: $0.subject, completed: $0.completed, appId: $0.appId, isLocal: false)
-        }
         let local = localTasks.map {
-            DisplayTask(id: $0.id, title: $0.title, subject: $0.subject, completed: $0.completed, appId: nil, isLocal: true)
+            DisplayTask(id: $0.id, title: $0.title, subject: $0.subject, completed: $0.completed)
         }
-        let all = remote + local
-        return all.filter { !$0.completed } + all.filter { $0.completed }
+        return local.filter { !$0.completed } + local.filter { $0.completed }
     }
 
     private var availableSubjects: [String] {
@@ -352,53 +337,23 @@ struct NativeGlassTodayTasksWidget: View {
 
             Spacer(minLength: 4)
 
-            if !task.completed {
-                if let appId = task.appId {
-                    if let onStartFocusForTask {
-                        Button {
-                            onStartFocusForTask(task.title)
-                        } label: {
-                            Image(systemName: "timer")
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(width: 24, height: 24)
-                                .background(accent.opacity(0.14), in: Circle())
-                                .foregroundStyle(isDarkGlass ? accent : buttonContrast.onMaterial)
-                        }
-                        .buttonStyle(.plain)
-                        .xiaoyaPointerHover()
-                        .help("用桌面番茄钟专注这项任务")
-                    }
-
-                    Button {
-                        onOpenApp(appId, task.id)
-                    } label: {
-                        Text("去学习")
-                            .font(.system(size: 14, weight: .semibold))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(accent.opacity(0.18), in: Capsule())
-                            .foregroundStyle(isDarkGlass ? accent : buttonContrast.onMaterial)
-                    }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
-                } else if let onStartFocusForTask {
-                    Button {
-                        onStartFocusForTask(task.title)
-                    } label: {
-                        Label("去专注", systemImage: "play.fill")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .padding(.horizontal, 8.5)
-                            .padding(.vertical, 4)
-                            .background(accent.opacity(0.16), in: Capsule())
-                            .foregroundStyle(isDarkGlass ? accent : buttonContrast.onMaterial)
-                    }
-                    .buttonStyle(.plain)
-                    .xiaoyaPointerHover()
-                    .help("用桌面番茄钟开始这项任务")
+            if !task.completed, let onStartFocusForTask {
+                Button {
+                    onStartFocusForTask(task.title)
+                } label: {
+                    Label("去专注", systemImage: "play.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.16), in: Capsule())
+                        .foregroundStyle(isDarkGlass ? accent : buttonContrast.onMaterial)
                 }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+                .help("用桌面番茄钟开始这项任务")
             }
 
-            if task.isLocal && isHovered {
+            if isHovered {
                 Button {
                     deleteLocalTask(id: task.id)
                 } label: {
@@ -428,22 +383,15 @@ struct NativeGlassTodayTasksWidget: View {
         let nextCompleted = !task.completed
         let remainingBefore = mergedTasks.filter { !$0.completed }.count
 
-        if task.isLocal {
-            if let idx = localTasks.firstIndex(where: { $0.id == task.id }) {
-                localTasks[idx].completed = nextCompleted
-                DailyLocalTasksStore.save(localTasks)
-            }
-            if nextCompleted {
-                if remainingBefore == 1 {
-                    onAllTasksCompleted?()
-                } else {
-                    onLocalTaskCompleted?(task.title)
-                }
-            }
-        } else {
-            onToggleTask(task.id, nextCompleted)
-            if nextCompleted && remainingBefore == 1 {
+        if let idx = localTasks.firstIndex(where: { $0.id == task.id }) {
+            localTasks[idx].completed = nextCompleted
+            DailyLocalTasksStore.save(localTasks)
+        }
+        if nextCompleted {
+            if remainingBefore == 1 {
                 onAllTasksCompleted?()
+            } else {
+                onLocalTaskCompleted?(task.title)
             }
         }
     }

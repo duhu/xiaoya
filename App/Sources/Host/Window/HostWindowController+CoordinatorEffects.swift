@@ -1,7 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
-import WebKit
 import XiaoyaCore
 import XiaoyaPlatform
 
@@ -11,36 +9,30 @@ extension HostWindowController {
             switch effect {
             case .mountNativeBootScreen:
                 removeRecoveryScreen()
-                teardownWebAppStage(clearSession: true)
                 bootOverlay.isHidden = false
                 bootOverlay.stringValue = "正在启动小芽学习桌面…"
 
-            case let .loadHomeWebView(epoch, _):
+            case let .mountNativeHome(epoch):
                 if glassPreviewHostingView != nil { Task { await platformDesktopSync?.homeClosed() } }
                 glassPreviewHostingView?.removeFromSuperview()
                 glassPreviewHostingView = nil
-                teardownWebAppStage(clearSession: true)
                 let vm = glassDesktopViewModel ?? NativeDesktopViewModel(
-                    apps: discoveredApps,
                     wallpapersDirectory: fileDesktopStore?.wallpapersDirectory,
                     stagedWallpapersDirectory: fileDesktopStore?.stagedWallpapersDirectory
                 )
-                vm.apps = discoveredApps
                 glassDesktopViewModel = vm
                 let hosting = NSHostingView(rootView: makeGlassPreviewRootView(viewModel: vm))
                 glassPreviewHostingView = hosting
-                mountFill(hosting, inside: webContainerArea, positioned: .below)
+                mountFill(hosting, inside: stageContainerView, positioned: .below)
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     await self.loadGlassDesktopLayout()
                     self.dispatchStatusChangedToHome()
                     let res = await self.coordinator.handle(.homeReady(epoch: epoch))
                     self.apply(effects: res)
-                    self.glassDesktopViewModel?.requestEmbeddedSync()
                 }
 
             case .notifySupervisorReady:
-                bootTimeoutTask?.cancel()
                 bootOverlay.isHidden = true
                 removeRecoveryScreen()
                 setHomeSurfaceHidden(false)
@@ -59,310 +51,6 @@ extension HostWindowController {
             case let .refreshHomeStatus(epoch):
                 dispatchStatusChangedToHome(epoch: epoch)
                 dispatchPlatformDesktopChanged()
-
-            case let .mountAppWebView(session, entryURL):
-                appContainer?.teardown()
-                appContainer = nil
-                appContainerEpoch = session.epoch
-                activeAppTracker.setActiveAppId(session.appId)
-                setAllEmbeddedContainersVisible(false)
-                let registered = registry.app(id: session.appId)
-                let resolvedTarget: (policy: NavigationPolicyConfig, loadURL: URL, authCookie: HTTPCookie?) = {
-                    switch session.containerKind {
-                    case .controlledApp:
-                        return resolveControlledAppTarget(
-                            appId: session.appId,
-                            entryURL: entryURL,
-                            capabilities: registered?.effectiveCapabilities ?? []
-                        )
-                    case .thirdPartyWeb:
-                        return (
-                            policy: .thirdPartyWeb(
-                                allowedOrigins: registered?.allowedOrigins ?? [],
-                                allowPathPrefixes: registered?.allowPathPrefixes
-                            ),
-                            loadURL: entryURL,
-                            authCookie: nil
-                        )
-                    case .launcherHome:
-                        return (policy: .launcherHome(), loadURL: entryURL, authCookie: nil)
-                    }
-                }()
-
-                let container = WebContainerFactory.makeContainer(
-                    policy: resolvedTarget.policy,
-                    epoch: session.epoch,
-                    schemeHandler: schemeHandler,
-                    router: router,
-                    isDevMode: isDevFeaturesEnabled,
-                    onEffects: { [weak self] eff in self?.apply(effects: eff) },
-                    onProcessTerminated: { [weak self] kind, ep in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            let res = await self.coordinator.handle(.webContentTerminated(kind: kind, epoch: ep))
-                            self.apply(effects: res)
-                        }
-                    },
-                    onNavigationFailed: { [weak self] _, ep, reason in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            let res = await self.coordinator.handle(.appLoadFailed(epoch: ep, reason: reason))
-                            self.apply(effects: res)
-                        }
-                    },
-                    onThirdPartyFinished: { [weak self] ep in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            let res = await self.coordinator.handle(.appReady(epoch: ep))
-                            self.apply(effects: res)
-                        }
-                    }
-                )
-                appContainer = container
-                activeAppWindowSession = session
-                isAppWindowMinimized = false
-                let unifiedId = XiaoyaBuiltInAppID.webApp(id: session.appId)
-                if windowManager.descriptor(for: unifiedId) == nil, let manifest = registered?.manifest {
-                    windowManager.register(XiaoyaBuiltInAppCatalog.makeWebAppDescriptor(from: manifest))
-                }
-                webAppBridge.mount(
-                    rawAppId: session.appId,
-                    title: registered?.manifest.name ?? session.appId,
-                    view: container.webView,
-                    isExpandedWidget: false
-                )
-                windowManager.attachDelegate(webAppBridge, forAppId: unifiedId)
-                windowManager.launch(appId: unifiedId)
-                loadWebView(container.webView, url: resolvedTarget.loadURL, authCookie: resolvedTarget.authCookie)
-
-            case let .mountEmbeddedAppWebView(widgetId, session, entryURL, frame, visible):
-                if let old = embeddedContainers.removeValue(forKey: widgetId) {
-                    old.teardown()
-                }
-                if let oldHost = embeddedHostViews.removeValue(forKey: widgetId) {
-                    oldHost.removeFromSuperview()
-                }
-                lastEmbeddedVisible = visible
-                embeddedEpochs[widgetId] = session.epoch
-                embeddedFrames[widgetId] = frame
-                embeddedAppIds[widgetId] = session.appId
-                activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
-
-                let embeddedCaps = registry.app(id: session.appId)?.effectiveCapabilities ?? []
-                let embeddedTarget = resolveControlledAppTarget(
-                    appId: session.appId,
-                    entryURL: entryURL,
-                    capabilities: embeddedCaps
-                )
-                let container = WebContainerFactory.makeContainer(
-                    policy: embeddedTarget.policy,
-                    epoch: session.epoch,
-                    schemeHandler: schemeHandler,
-                    router: router,
-                    isDevMode: isDevFeaturesEnabled,
-                    initialDisplayMode: .widget,
-                    initialCornerRadius: frame.cornerRadius,
-                    onEffects: { [weak self] eff in self?.apply(effects: eff) },
-                    onProcessTerminated: { [weak self] kind, ep in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            let res = await self.coordinator.handle(.webContentTerminated(kind: kind, epoch: ep))
-                            self.apply(effects: res)
-                        }
-                    },
-                    onNavigationFailed: { [weak self] _, ep, _ in
-                        Task { @MainActor in
-                            guard let self else { return }
-                            let res = await self.coordinator.handle(.webContentTerminated(kind: .controlledApp, epoch: ep))
-                            self.apply(effects: res)
-                        }
-                    }
-                )
-                embeddedContainers[widgetId] = container
-                let expandBtn = makeEmbeddedExpandButton(widgetId: widgetId)
-                let hostView = EmbeddedWidgetHostView(webView: container.webView, expandButton: expandBtn)
-                embeddedHostViews[widgetId] = hostView
-                webContainerArea.addSubview(hostView, positioned: .below, relativeTo: desktopFocusOverlay)
-                applyEmbeddedFrame(widgetId: widgetId, visible: visible)
-                loadWebView(container.webView, url: embeddedTarget.loadURL, authCookie: embeddedTarget.authCookie)
-
-            case let .updateEmbeddedAppWebViewFrame(widgetId, frame, visible):
-                lastEmbeddedVisible = visible
-                embeddedFrames[widgetId] = frame
-                applyEmbeddedFrame(widgetId: widgetId, visible: visible)
-
-            case let .updateDesktopFocus(target, revision):
-                applyDesktopFocus(target: target, revision: revision)
-
-            case let .promoteEmbeddedWidgetToFullscreen(widgetId, session):
-                guard let container = embeddedContainers[widgetId],
-                      let hostView = embeddedHostViews[widgetId] else { break }
-                expandedWidgetId = widgetId
-                activeAppWindowSession = session
-                isAppWindowMinimized = false
-                for (otherId, otherHost) in embeddedHostViews where otherId != widgetId {
-                    otherHost.isHidden = true
-                    otherHost.setHoverRevealEnabled(false)
-                }
-                let registered = registry.app(id: session.appId)
-                let unifiedId = XiaoyaBuiltInAppID.webApp(id: session.appId)
-                if windowManager.descriptor(for: unifiedId) == nil, let manifest = registered?.manifest {
-                    windowManager.register(XiaoyaBuiltInAppCatalog.makeWebAppDescriptor(from: manifest))
-                }
-                hostView.setHoverRevealEnabled(false)
-                hostView.setGlassBackdropEnabled(false, cornerRadius: 0)
-                hostView.isHidden = false
-                webAppBridge.mount(
-                    rawAppId: session.appId,
-                    title: registered?.manifest.name ?? session.appId,
-                    view: hostView,
-                    isExpandedWidget: true
-                )
-                windowManager.attachDelegate(webAppBridge, forAppId: unifiedId)
-                windowManager.launch(appId: unifiedId)
-                container.webView.evaluateJavaScript(
-                    HostDisplayModeScript.updateScriptSource(mode: .fullscreen, cornerRadius: 0),
-                    completionHandler: nil
-                )
-
-            case let .demoteFullscreenAppToEmbeddedWidget(widgetId, _):
-                expandedWidgetId = nil
-                teardownWebAppStage(clearSession: true)
-                setHomeSurfaceHidden(false)
-                if let hostView = embeddedHostViews[widgetId], let frame = embeddedFrames[widgetId] {
-                    let targetRect = nsRect(for: frame)
-                    let radius = CGFloat(frame.cornerRadius)
-                    hostView.removeFromSuperview()
-                    webContainerArea.addSubview(hostView, positioned: .below, relativeTo: desktopFocusOverlay)
-                    hostView.autoresizingMask = []
-                    hostView.setGlassBackdropEnabled(true, cornerRadius: radius)
-                    hostView.isHidden = !lastEmbeddedVisible
-                    hostView.setHoverRevealEnabled(lastEmbeddedVisible)
-                    NSAnimationContext.runAnimationGroup { ctx in
-                        ctx.duration = 0.22
-                        ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                        hostView.animator().frame = targetRect
-                        hostView.layer?.cornerRadius = radius
-                    }
-                }
-                for otherId in embeddedContainers.keys where otherId != widgetId {
-                    applyEmbeddedFrame(widgetId: otherId, visible: lastEmbeddedVisible)
-                }
-                glassDesktopViewModel?.requestEmbeddedSync()
-                if let container = embeddedContainers[widgetId] {
-                    let radius = embeddedFrames[widgetId]?.cornerRadius ?? 24
-                    container.webView.evaluateJavaScript(
-                        HostDisplayModeScript.updateScriptSource(mode: .widget, cornerRadius: radius),
-                        completionHandler: nil
-                    )
-                }
-
-            case let .sendLifecycleEventToApp(epoch, event):
-                let targetWebView: WKWebView? = {
-                    if appContainerEpoch == epoch {
-                        return appContainer?.webView
-                    }
-                    if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }) {
-                        return embeddedContainers[widgetId]?.webView
-                    }
-                    return closingContainers[epoch]?.webView
-                }()
-                if let webView = targetWebView {
-                    let payload: [String: Any]
-                    switch event {
-                    case let .resume(appSessionId):
-                        payload = [
-                            "type": "lifecycle.resume",
-                            "appSessionId": appSessionId.uuidString
-                        ]
-                    case let .suspend(appSessionId, reason):
-                        payload = [
-                            "type": "lifecycle.suspend",
-                            "appSessionId": appSessionId.uuidString,
-                            "reason": reason
-                        ]
-                    case let .willClose(appSessionId, deadlineMs):
-                        payload = [
-                            "type": "lifecycle.willClose",
-                            "appSessionId": appSessionId.uuidString,
-                            "deadlineMs": deadlineMs
-                        ]
-                    }
-                    BridgeGateway.dispatchHostEvent(to: webView, payload: payload)
-                }
-
-            case let .retireAppWebViewAfterGrace(epoch, graceMilliseconds):
-                // Immediate 0ms visual switch back to Launcher Home while allowing bounded background flush.
-                if appContainerEpoch == epoch, let retiring = appContainer {
-                    retiring.webView.isHidden = true
-                    closingContainers[epoch] = retiring
-                    appContainer = nil
-                    appContainerEpoch = nil
-                    activeAppTracker.setActiveAppId(nil)
-                    teardownWebAppStage(clearSession: true)
-                    setHomeSurfaceHidden(false)
-                    setAllEmbeddedContainersVisible(lastEmbeddedVisible)
-                    glassDesktopViewModel?.requestEmbeddedSync()
-                } else if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }),
-                          let retiring = embeddedContainers.removeValue(forKey: widgetId) {
-                    embeddedEpochs.removeValue(forKey: widgetId)
-                    embeddedFrames.removeValue(forKey: widgetId)
-                    embeddedAppIds.removeValue(forKey: widgetId)
-                    activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
-                    retiring.webView.isHidden = true
-                    closingContainers[epoch] = retiring
-                }
-
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(graceMilliseconds))
-                    guard let self else { return }
-                    let graceEffects = await self.coordinator.handle(.appCloseGraceExpired(epoch: epoch))
-                    self.apply(effects: graceEffects)
-                    if let expired = self.closingContainers.removeValue(forKey: epoch) {
-                        expired.teardown()
-                        self.dispatchStatusChangedToHome()
-                    }
-                }
-
-            case let .destroyAppWebView(epoch):
-                if appContainerEpoch == epoch {
-                    appContainer?.teardown()
-                    appContainer = nil
-                    appContainerEpoch = nil
-                    activeAppTracker.setActiveAppId(nil)
-                    teardownWebAppStage(clearSession: true)
-                    setHomeSurfaceHidden(false)
-                    setAllEmbeddedContainersVisible(lastEmbeddedVisible)
-                    glassDesktopViewModel?.requestEmbeddedSync()
-                }
-                if let (widgetId, _) = embeddedEpochs.first(where: { $0.value == epoch }) {
-                    embeddedEpochs.removeValue(forKey: widgetId)
-                    embeddedFrames.removeValue(forKey: widgetId)
-                    embeddedAppIds.removeValue(forKey: widgetId)
-                    activeAppTracker.setEmbeddedAppIds(Set(embeddedAppIds.values))
-                    if let container = embeddedContainers.removeValue(forKey: widgetId) {
-                        container.teardown()
-                    }
-                    if let hostView = embeddedHostViews.removeValue(forKey: widgetId) {
-                        hostView.removeFromSuperview()
-                    }
-                    if expandedWidgetId == widgetId {
-                        expandedWidgetId = nil
-                        teardownWebAppStage(clearSession: true)
-                        setHomeSurfaceHidden(false)
-                        setAllEmbeddedContainersVisible(lastEmbeddedVisible)
-                        glassDesktopViewModel?.requestEmbeddedSync()
-                    }
-                }
-                if let closing = closingContainers.removeValue(forKey: epoch) {
-                    closing.teardown()
-                }
-
-            case let .pruneSessionBridgeState(epoch):
-                let bridgeRouter = self.router
-                Task {
-                    await bridgeRouter?.pruneClosedSession(epoch: epoch)
-                }
 
             case .showParentAuthSheet:
                 if requiresAdminParentPin {
@@ -397,7 +85,6 @@ extension HostWindowController {
                 lastParentNotice = nil
                 if let existingVM = activeParentCenterVM, activeSheetWindow != nil {
                     existingVM.update(
-                        syncedAppsCount: discoveredApps.count,
                         diagnostics: buildSystemDiagnostics(),
                         notice: notice
                     )
@@ -408,7 +95,6 @@ extension HostWindowController {
                 let vm = ParentCenterViewModel(
                     grant: grant,
                     accent: currentDesktopAccent,
-                    syncedAppsCount: discoveredApps.count,
                     diagnostics: buildSystemDiagnostics(),
                     noticeText: notice,
                     showDevControls: isDevFeaturesEnabled,
@@ -423,39 +109,19 @@ extension HostWindowController {
                     kioskEnabledByDefault: adminStore.hasAdminPolicyFile
                         ? effectivePolicy.kioskEnabledByDefault
                         : (adminStore.loadUserLaunchPreferences()?.kioskEnabledByDefault ?? isKioskMode),
-                    onInstallOrUpdateLocal: { [weak self] in
-                        self?.handleInstallOrUpdateLocalApp(grant: grant)
-                    },
-                    onToggleOffline: { [weak self] in
-                        guard let self else { return }
-                        Task { @MainActor in
-                            let current = await self.backend.checkHealth()
-                            let nextHealth: BackendHealth = (current == .online) ? .offline : .online
-                            await self.backend.setHealth(nextHealth)
-                            if nextHealth == .online {
-                                _ = await self.syncCoordinator.drainReadyEvents()
-                            }
-                            self.dispatchStatusChangedToHome()
-                            self.activeParentCenterVM?.update(
-                                syncedAppsCount: self.discoveredApps.count,
-                                diagnostics: self.buildSystemDiagnostics(),
-                                notice: nextHealth == .online ? "已切换为模拟在线状态" : "已切换为模拟离线状态"
-                            )
-                        }
-                    },
                     onSimulateFailure: { [weak self] in
                         guard let self else { return }
                         self.dismissActiveSheet()
                         Task { @MainActor in
                             _ = await self.coordinator.handle(.parentResumeLearningRequested)
-                            if let ep = await self.coordinator.currentHomeEpoch() {
-                                let r1 = await self.coordinator.handle(.webContentTerminated(kind: .launcherHome, epoch: ep))
-                                self.apply(effects: r1)
-                                if let ep2 = await self.coordinator.currentHomeEpoch() {
-                                    let r2 = await self.coordinator.handle(.webContentTerminated(kind: .launcherHome, epoch: ep2))
-                                    self.apply(effects: r2)
-                                }
-                            }
+                            let failure = RecoveryFailure(
+                                code: "DEV_SIMULATED_RECOVERY",
+                                summary: "开发模式触发的原生恢复演练页面。",
+                                occurredAt: Date(),
+                                canRetry: true
+                            )
+                            let res = await self.coordinator.handle(.enterRecoveryMode(failure: failure))
+                            self.apply(effects: res)
                         }
                     },
                     onRegisterLaunchAgent: { [weak self] in
@@ -464,7 +130,6 @@ extension HostWindowController {
                             try self.launchAgentManager.register()
                             let status = self.launchAgentManager.status()
                             self.activeParentCenterVM?.update(
-                                syncedAppsCount: self.discoveredApps.count,
                                 diagnostics: self.buildSystemDiagnostics(),
                                 notice: "已请求注册登录守护，当前状态：\(ParentLocalizedStatus.launchAgentLabel(status.rawValue))"
                             )
@@ -475,7 +140,6 @@ extension HostWindowController {
                             }
                         } catch {
                             self.activeParentCenterVM?.update(
-                                syncedAppsCount: self.discoveredApps.count,
                                 diagnostics: self.buildSystemDiagnostics(),
                                 notice: "注册失败：\(error.localizedDescription)",
                                 isError: true
@@ -489,7 +153,6 @@ extension HostWindowController {
                         guard let self else { return }
                         try self.saveUserPin(newPin)
                         self.activeParentCenterVM?.update(
-                            syncedAppsCount: self.discoveredApps.count,
                             diagnostics: self.buildSystemDiagnostics()
                         )
                     },
@@ -575,29 +238,17 @@ extension HostWindowController {
             case .restoreSystemUIAndTerminate:
                 syncLoopTask?.cancel()
                 platformSyncTask?.cancel()
-                platformAppSyncTask?.cancel()
                 platformStudySyncTask?.cancel()
                 platformWakeTask?.cancel()
-                teardownAllEmbeddedContainers()
-                teardownAllClosingContainers()
-                loopbackServer?.stopAll()
                 kioskController.deactivateAndRestore()
                 onAuthorizeTermination()
                 NSApp.terminate(nil)
 
             case let .showNativeRecoveryScreen(failure):
-                bootTimeoutTask?.cancel()
                 bootOverlay.isHidden = true
                 glassPreviewHostingView?.removeFromSuperview()
                 glassPreviewHostingView = nil
                 Task { await platformDesktopSync?.homeClosed() }
-                appContainer?.teardown()
-                appContainer = nil
-                appContainerEpoch = nil
-                teardownAllEmbeddedContainers()
-                teardownAllClosingContainers()
-                activeAppTracker.setActiveAppId(nil)
-                teardownWebAppStage(clearSession: true)
                 mountRecoveryScreen(failure: failure)
 
             case let .reportDiagnostic(code, message):
@@ -616,20 +267,6 @@ extension HostWindowController {
                         }
                     }
                 }
-
-            case let .petEvent(petEvent):
-                DabingPetEventBus.shared.emit(petEvent)
-
-            case let .growthEvent(growthEvent):
-                XiaoyaOSKernel.shared.handleExternalGrowthEvent(
-                    sourceAppId: growthEvent.sourceAppId,
-                    kind: growthEvent.kind,
-                    minutes: growthEvent.minutes,
-                    energy: growthEvent.energy,
-                    stars: growthEvent.stars,
-                    note: growthEvent.note,
-                    completionId: growthEvent.completionId
-                )
             }
         }
     }

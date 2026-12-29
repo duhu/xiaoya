@@ -307,16 +307,15 @@ if (existsSync(projectYmlPath) && existsSync(infoPlistPath)) {
   }
 }
 
-// E7b: When XiaoyaLauncher.xcodeproj/project.pbxproj exists locally, verify tracked App/Sources/**/*.swift basenames are registered
+// E7b: When XiaoyaLauncher.xcodeproj/project.pbxproj exists locally, verify App/Sources/**/*.swift basenames are registered
 const pbxprojPath = join(repoRoot, "XiaoyaLauncher.xcodeproj", "project.pbxproj");
 if (existsSync(pbxprojPath)) {
   const pbx = readFileSync(pbxprojPath, "utf8");
-  for (const rel of trackedFiles) {
-    if (rel.startsWith("App/Sources/") && rel.endsWith(".swift")) {
-      const base = rel.split("/").pop();
-      if (base && !pbx.includes(base)) {
-        addViolation("E7-pbxproj-sync", rel, 0, `Swift file ${base} is missing from XiaoyaLauncher.xcodeproj/project.pbxproj; run xcodegen generate`);
-      }
+  for (const full of walkSwift(join(repoRoot, "App", "Sources"))) {
+    const rel = relative(repoRoot, full).replaceAll("\\", "/");
+    const base = rel.split("/").pop();
+    if (base && !pbx.includes(base)) {
+      addViolation("E7-pbxproj-sync", rel, 0, `Swift file ${base} is missing from XiaoyaLauncher.xcodeproj/project.pbxproj; run xcodegen generate`);
     }
   }
 }
@@ -367,7 +366,6 @@ for (const rel of [
 const DOC_REF_RE = /docs\/[^\s`'")\]）]+?\.md/g;
 const docRefTargets = [
   "AGENTS.md",
-  "Ops/app-dev-kit/README.md",
   ...walkSwift(join(repoRoot, "Packages", "XiaoyaUI", "Sources")).map((f) => relative(repoRoot, f).replaceAll("\\", "/")),
 ];
 for (const rel of docRefTargets) {
