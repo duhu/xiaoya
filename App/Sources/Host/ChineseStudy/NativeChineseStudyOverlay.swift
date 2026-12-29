@@ -2499,8 +2499,8 @@ struct NativeChineseStudyOverlay: View {
                 HStack {
                     HStack(spacing: 10) {
                         keyCapHint("空格", label: isManual ? "下一个" : "播放/暂停")
-                        if currentSection != .pinyin {
-                            keyCapHint("R", label: currentSection == .words ? "重读" : "重播句子")
+                        if currentSection == .words {
+                            keyCapHint("R", label: "重读")
                         }
                         keyCapHint("V", label: "偷看")
                     }
@@ -2759,18 +2759,14 @@ struct NativeChineseStudyOverlay: View {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Image(
-                        systemName: controller.isDictationSpeaking
-                            ? "speaker.wave.2.fill"
-                            : (controller.pauseCountdownSeconds > 0 ? "timer" : "quote.bubble.fill")
+                        systemName: controller.pauseCountdownSeconds > 0 ? "timer" : "quote.bubble.fill"
                     )
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(warmAmber)
                     Text(
-                        controller.isDictationSpeaking
-                            ? "正在朗读语境句…"
-                            : (controller.pauseCountdownSeconds > 0
-                                ? "\(controller.pauseCountdownSeconds) 秒后下一个"
-                                : (isSentenceMode ? "听句子，给加点多音字注音" : "写出全部读音并各组 1~2 词"))
+                        controller.pauseCountdownSeconds > 0
+                            ? "\(controller.pauseCountdownSeconds) 秒后下一个"
+                            : (isSentenceMode ? "读句子，给加点多音字注音（静音作答）" : "写出全部读音并各组 1~2 词")
                     )
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(ink.opacity(0.82))
@@ -2880,14 +2876,10 @@ struct NativeChineseStudyOverlay: View {
 
             workoutTransportBar(
                 isManual: isManual,
-                centerTitle: isSentenceMode
-                    ? (isManual ? "重播句子" : (controller.isAutoPlaying ? "暂停连播" : "开始连播"))
-                    : (controller.isAutoPlaying ? "暂停计时" : "开始 10s 计时"),
-                centerIcon: isSentenceMode
-                    ? (isManual ? "speaker.wave.2.fill" : (controller.isAutoPlaying ? "pause.fill" : "play.fill"))
-                    : (controller.isAutoPlaying ? "pause.fill" : "play.fill"),
+                centerTitle: controller.isAutoPlaying ? "暂停计时" : "开始 10s 计时",
+                centerIcon: controller.isAutoPlaying ? "pause.fill" : "play.fill",
                 tint: warmAmber,
-                showCenterAction: isSentenceMode || !isManual,
+                showCenterAction: !isManual,
                 nextButtonTitle: nextButtonTitle
             )
         }

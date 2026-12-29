@@ -1608,16 +1608,22 @@ final class EnglishTrainingController: ObservableObject {
     }
 
     private func submitBackendSession(durationSec: Int) {
-        guard let sid = backendSessionId, !submittedItems.isEmpty else { return }
+        guard !submittedItems.isEmpty else { return }
         let itemsToSend = submittedItems
         let shouldRefreshHomework = backendPlanContext != nil
+        let createTask = backendCreateTask
+        let capturedMaxStreak = maxStreak
         Task { @MainActor [weak self] in
             guard let self else { return }
+            if self.backendSessionId == nil, let createTask {
+                await createTask.value
+            }
+            guard let sid = self.backendSessionId else { return }
             if let res = try? await self.pairing.submitEnglishSession(
                 sessionId: sid,
                 items: itemsToSend,
                 durationSec: durationSec,
-                maxStreak: self.maxStreak
+                maxStreak: capturedMaxStreak
             ) {
                 self.lastReward = res.reward
                 await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()

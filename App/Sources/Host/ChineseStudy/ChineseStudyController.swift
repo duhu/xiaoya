@@ -1459,11 +1459,14 @@ final class ChineseStudyController: ObservableObject {
                 guard let self else { return }
                 do {
                     let receipt = try await self.pairing.submitChineseHandwritingCheckDirect(payload, idempotencyKey: eventId)
+                    guard self.scope == activeScope else { return }
                     self.lastHandwritingReward = receipt
                     await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
                     if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
+                        guard self.scope == activeScope else { return }
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
                     }
+                    await self.homework?.refresh()
                 } catch {
                     self.enqueueOutbox(eventId: eventId, kind: .submitHandwritingCheck, encodable: payload)
                 }

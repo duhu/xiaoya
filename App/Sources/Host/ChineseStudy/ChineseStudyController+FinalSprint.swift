@@ -1006,6 +1006,8 @@ extension ChineseStudyController {
     }
 
     func startRedictationFromTodayReport(wrongOnly: Bool) {
+        activeFinalSprintDay = nil
+        activeFinalSprintSubKind = nil
         startRedictation(from: todaySubmittedDictationItems, wrongOnly: wrongOnly, isCustomLessons: false)
     }
 

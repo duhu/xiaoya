@@ -1240,73 +1240,17 @@ extension ChineseStudyController {
         switch dictationSection {
         case .words:
             speakCurrentWord(autoAdvanceAfter: autoAdvanceAfter)
-        case .pinyin:
-            // Never pronounce Part 2's character/word aloud so the kid genuinely recalls its pinyin!
+        case .pinyin, .polyphone:
+            // Never pronounce Part 2 (pinyin) or Part 3 (polyphone) aloud during dictation
+            // so the child genuinely recalls pronunciations from context without audio spoilers!
             speakTask?.cancel()
             autoPlayTimerTask?.cancel()
+            XiaoyaVoicePlayer.shared.stop()
             isDictationSpeaking = false
             dictationReadPass = 0
             pauseCountdownSeconds = 0
             if autoAdvanceAfter && isAutoPlaying && snapshot.rules.dictationAdvanceMode == .auto {
                 startWorkoutCountdown(seconds: 10)
-            }
-        case .polyphone:
-            if polyphonePromptStyle == .sentence {
-                speakCurrentPolyphoneSentence(autoAdvanceAfter: autoAdvanceAfter)
-            } else {
-                speakTask?.cancel()
-                autoPlayTimerTask?.cancel()
-                isDictationSpeaking = false
-                dictationReadPass = 0
-                pauseCountdownSeconds = 0
-                if autoAdvanceAfter && isAutoPlaying && snapshot.rules.dictationAdvanceMode == .auto {
-                    startWorkoutCountdown(seconds: 10)
-                }
-            }
-        }
-    }
-
-    func speakCurrentPolyphoneSentence(autoAdvanceAfter: Bool) {
-        guard let item = currentPolyphoneItem else { return }
-        let sentence = item.sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sentence.isEmpty else { return }
-
-        speechGeneration += 1
-        let gen = speechGeneration
-        speakTask?.cancel()
-        autoPlayTimerTask?.cancel()
-        pauseCountdownSeconds = 0
-        isDictationSpeaking = true
-        dictationReadPass = 1
-
-        speakTask = Task { @MainActor [weak self] in
-            guard let self, self.speechGeneration == gen else { return }
-            defer {
-                if self.speechGeneration == gen {
-                    self.isDictationSpeaking = false
-                    self.dictationReadPass = 0
-                }
-            }
-            let audio = await self.resolveDictationAudio(for: sentence, generation: gen)
-            guard !Task.isCancelled, self.speechGeneration == gen else { return }
-            if audio == nil && XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
-                self.showBanner("云端报读暂时超时，本次已临时切换本机读词")
-            }
-            let completed = await self.playSingleDictationPass(word: sentence, preparedAudio: audio, generation: gen)
-            guard !Task.isCancelled, self.speechGeneration == gen else { return }
-
-            self.isDictationSpeaking = false
-            self.dictationReadPass = 0
-
-            guard completed else {
-                if self.isAutoPlaying {
-                    self.isAutoPlaying = false
-                }
-                return
-            }
-
-            if autoAdvanceAfter && self.isAutoPlaying && self.snapshot.rules.dictationAdvanceMode == .auto {
-                self.startWorkoutCountdown(seconds: 10)
             }
         }
     }
@@ -1719,6 +1663,9 @@ extension ChineseStudyController {
                     await self.loadDictationCalendar()
                 } catch {
                     self.enqueueOutbox(eventId: eventId, kind: .submitDictationSession, encodable: payload)
+                    if self.scope == activeScope {
+                        self.showBanner("网络暂不通，本次默写已暂存本机，联网后自动同步")
+                    }
                 }
             }
         }

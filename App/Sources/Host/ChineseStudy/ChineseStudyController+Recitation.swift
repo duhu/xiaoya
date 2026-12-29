@@ -478,6 +478,7 @@ extension ChineseStudyController {
         let allCorrect = (missedTotal == 0)
         let today = snapshot.day
 
+        var remoteSubmitFailed = false
         if scope != nil && !item.id.hasPrefix("seed-rc-") {
             do {
                 let req = ChineseRecitationSessionRequest(
@@ -522,7 +523,7 @@ extension ChineseStudyController {
                 }
                 return
             } catch {
-                // Fall through to local offline update so kid progress is never lost
+                remoteSubmitFailed = true
             }
         }
 
@@ -571,7 +572,9 @@ extension ChineseStudyController {
                 eventId: "chinese-recitation-\(today.rawValue)-\(item.id)"
             )
         }
-        let msg = "\(noteText)，小芽能量 +\(energy)"
+        let msg = remoteSubmitFailed
+            ? "网络同步失败，本次《\(item.title)》记录仅暂存在本机，请检查网络后重新提交"
+            : "\(noteText)，小芽能量 +\(energy)"
         lastRecitationSummary = ChineseRecitationResultSummary(
             title: item.title,
             mode: recitationMode,

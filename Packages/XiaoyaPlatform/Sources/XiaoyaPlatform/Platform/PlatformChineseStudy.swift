@@ -602,7 +602,7 @@ extension PlatformPairingClient {
                         // Resource-level 404 (e.g. HANDWRITING_CHECK_NOT_FOUND for stale/seed ID) cannot succeed on retry;
                         // acknowledge it so it never deadlocks the FIFO outbox.
                         try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
-                    } else if response.statusCode == 400 || response.statusCode == 409 || response.statusCode == 422 {
+                    } else if response.statusCode == 400 || response.statusCode == 409 || response.statusCode == 413 || response.statusCode == 422 {
                         // Permanent client/validation rejection — drop from outbox so subsequent real sessions continue syncing.
                         try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
                     } else {
