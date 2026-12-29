@@ -80,6 +80,26 @@ final class DabingVoiceLogicTests: XCTestCase {
             .petStyle(scarfId: nil, accessory: "glasses")
         )
         XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "换新春福红围巾", focusActive: false)?.action,
+            .petStyle(scarfId: "crimson_gold", accessory: nil)
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "换跨年星蓝围巾", focusActive: false)?.action,
+            .petStyle(scarfId: "starry_midnight", accessory: nil)
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "戴小灯笼", focusActive: false)?.action,
+            .petStyle(scarfId: nil, accessory: "lanternPin")
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "戴跨年星箍", focusActive: false)?.action,
+            .petStyle(scarfId: nil, accessory: "starHeadband")
+        )
+        XCTAssertEqual(
+            DabingVoiceFastPathMatcher.match(transcript: "戴小红梅", focusActive: false)?.action,
+            .petStyle(scarfId: nil, accessory: "plumBlossom")
+        )
+        XCTAssertEqual(
             DabingVoiceFastPathMatcher.match(transcript: "打开小树森林", focusActive: false)?.action,
             .toggleForest(open: true)
         )

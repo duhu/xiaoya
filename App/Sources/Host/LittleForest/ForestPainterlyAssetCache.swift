@@ -410,16 +410,16 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
         )
         let nearStrip = bakeNearHillAndWoodsStrip(width: 1800, height: 220, palette: palette)
 
-        // Single seamless panoramic meadow texture spanning x = -600 .. 3720 (4320x750, identical RAM to 6 tiles, zero seams)
+        // Single seamless panoramic meadow texture spanning x = -600 .. 4680 (5280x750 across all 5 zones, zero seams)
         let panoTile = MeadowTile(
             worldX: -600,
             worldY: 390,
-            worldWidth: 4320,
+            worldWidth: 5280,
             worldHeight: 750,
             image: bakeMeadowTile(
                 worldX: -600,
                 worldY: 390,
-                worldWidth: 4320,
+                worldWidth: 5280,
                 worldHeight: 750,
                 tileIndex: 0,
                 palette: palette
@@ -736,6 +736,7 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
             (470, 645, 390, 195, sunBase),
             (1790, 610, 480, 235, orchardWarm),
             (2760, 635, 460, 225, sunBase),
+            (3600, 620, 440, 220, orchardWarm),
         ]
         for (cx, cy, rx, ry, col) in clearings {
             if Double(cx + rx) > minX - 10 && Double(cx - rx) < maxX + 10 {
@@ -911,6 +912,8 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
         if hypot((x - 345.0) / 105.0, (y - 525.0) / 60.0) < 1.0 { return true }
         // Picnic mat
         if hypot((x - 1045.0) / 72.0, (y - 848.0) / 36.0) < 1.0 { return true }
+        // Zone 5 pavilion plinth & stone patio
+        if hypot((x - 3580.0) / 145.0, (y - 575.0) / 76.0) < 1.0 { return true }
         return false
     }
 

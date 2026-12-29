@@ -8,6 +8,7 @@ enum ForestYardZone: String, CaseIterable, Identifiable, Sendable {
     case plaza
     case slope
     case meadow
+    case pavilion
 
     var id: String { rawValue }
     var title: String {
@@ -16,6 +17,7 @@ enum ForestYardZone: String, CaseIterable, Identifiable, Sendable {
         case .plaza: return "盆栽广场"
         case .slope: return "阳光果坡"
         case .meadow: return "晴空花原"
+        case .pavilion: return "梅亭星畔"
         }
     }
 
@@ -25,6 +27,7 @@ enum ForestYardZone: String, CaseIterable, Identifiable, Sendable {
         case .plaza: return "leaf"
         case .slope: return "sun.max"
         case .meadow: return "camera.macro"
+        case .pavilion: return "sparkles"
         }
     }
 }
@@ -85,9 +88,10 @@ enum ForestYardGeometry {
         ForestYardZoneSpec(zone: .plaza, minX: 820, maxX: 1425, cameraCenterX: 1120, roamStatusText: "绕着盆栽广场散步"),
         ForestYardZoneSpec(zone: .slope, minX: 1425, maxX: 2200, cameraCenterX: 1760, roamStatusText: "跑去阳光果坡探险"),
         ForestYardZoneSpec(zone: .meadow, minX: 2200, maxX: 3120, cameraCenterX: 2670, roamStatusText: "在晴空花原追风赏花"),
+        ForestYardZoneSpec(zone: .pavilion, minX: 3120, maxX: 4080, cameraCenterX: 3600, roamStatusText: "在梅亭星畔赏梅听风铃"),
     ]
 
-    static var worldW: Double { zones.last?.maxX ?? 3120 }
+    static var worldW: Double { zones.last?.maxX ?? 4080 }
     static let worldH: Double = 960
     static let groundMinY: Double = 445
     static let groundMaxY: Double = 885
@@ -95,8 +99,8 @@ enum ForestYardGeometry {
     static var groundMaxX: Double { worldW - 110 }
     static var dropMaxX: Double { worldW - 140 }
 
-    /// Staggered 15-slot orchard layout:
-    /// slots 0..8 preserve exact legacy coordinates; slots 9..14 expand gracefully into Zone 4 (晴空花原).
+    /// Staggered 18-slot orchard layout:
+    /// slots 0..14 preserve exact legacy coordinates; slots 15..17 expand into Zone 5 (梅亭星畔).
     static let treeSlots: [(x: Double, y: Double, potted: Bool, scale: Double)] = [
         (1120, 655, true, 0.64),   // 0: 盆栽广场中心（花盆主树）
         (1555, 480, false, 0.64),  // 1: 阳光果坡左上
@@ -113,6 +117,9 @@ enum ForestYardGeometry {
         (2585, 675, false, 0.66),  // 12: 晴空花原中景主位
         (2890, 685, false, 0.66),  // 13: 晴空花原右侧主位
         (2715, 830, false, 0.64),  // 14: 晴空花原前排野花位
+        (3275, 515, false, 0.64),  // 15: 梅亭星畔左坡位
+        (3930, 545, false, 0.64),  // 16: 梅亭星畔右竹坡位
+        (3875, 795, false, 0.64),  // 17: 梅亭星畔前排赏花位
     ]
 
     static func zone(forWorldX x: Double) -> ForestYardZone {
@@ -139,6 +146,10 @@ enum ForestYardGeometry {
     static let cushionSpot = CGPoint(x: 525, y: 615)
     static let doghouseDoor = CGPoint(x: 345, y: 572)
     static let snowmanSpot = CGPoint(x: 790, y: 655)
+    static let festiveStageSpot = CGPoint(x: 790, y: 655)
+    static let pavilionSpot = CGPoint(x: 3580, y: 550)
+    static let windChimeRackSpot = CGPoint(x: 3365, y: 695)
+    static let fireworkStandSpot = CGPoint(x: 3735, y: 718)
 
     static func treeSlotPosition(_ slot: Int) -> (x: Double, y: Double, potted: Bool, scale: Double) {
         treeSlots[abs(slot) % treeSlots.count]
@@ -199,6 +210,32 @@ struct YardFlyingFruit: Identifiable {
     let maxLife: Double = 0.72
 }
 
+struct YardFirework: Identifiable {
+    let id = UUID()
+    let x: Double
+    let y: Double
+    let peakHeight: Double
+    let delay: Double
+    let riseDuration: Double
+    let burstDuration: Double
+    let paletteIndex: Int
+    let seed: Int
+    var age: Double = 0
+
+    var totalLife: Double { delay + riseDuration + burstDuration }
+}
+
+struct YardSkyLantern: Identifiable {
+    let id = UUID()
+    var x: Double
+    let y: Double
+    var z: Double
+    let driftPhase: Double
+    let scale: Double
+    var age: Double = 0
+    let maxLife: Double = 11.5
+}
+
 struct YardBall {
     var active = false
     var x: Double = 720
@@ -256,6 +293,8 @@ final class LittleForestYardSim: ObservableObject {
     var happyTimer: Double = 0
     var eatTimer: Double = 0
     var snowmanWobbleTimer: Double = 0
+    var chimeSwingTimer: Double = 0
+    var festivePropBounceTimer: Double = 0
 
     var camTargetX: Double? = nil
     var camTargetY: Double? = nil
@@ -265,6 +304,8 @@ final class LittleForestYardSim: ObservableObject {
     var ripples: [YardRipple] = []
     var growthRings: [YardGrowthRing] = []
     var flyingFruits: [YardFlyingFruit] = []
+    var fireworks: [YardFirework] = []
+    var skyLanterns: [YardSkyLantern] = []
     var windmillAngle: Double = 0
 
     private var lastTick = Date()
@@ -448,6 +489,65 @@ final class LittleForestYardSim: ObservableObject {
         spawnParticles(x: Double(spot.x), y: Double(spot.y), z: 68, kind: .star, count: 4, color: Color(red: 1.0, green: 0.86, blue: 0.36))
     }
 
+    func triggerWindChime() {
+        chimeSwingTimer = 2.2
+        happyTimer = max(happyTimer, 1.4)
+        let spot = ForestYardGeometry.windChimeRackSpot
+        spawnParticles(x: Double(spot.x), y: Double(spot.y), z: 74, kind: .star, count: 8, color: Color(red: 1.0, green: 0.88, blue: 0.42))
+        spawnParticles(x: Double(spot.x), y: Double(spot.y), z: 62, kind: .petal, count: 7, color: Color(red: 0.96, green: 0.56, blue: 0.68))
+        statusText = "听见梅亭风铃叮咚作响"
+    }
+
+    func launchFireworkVolley(fromWorldX x: Double, y: Double, count: Int = 3, releaseLantern: Bool = true) {
+        festivePropBounceTimer = 1.2
+        happyTimer = max(happyTimer, 2.2)
+        if dogZ <= 1 && dogState != .sit && dogState != .homeSleep {
+            dogVZ = 165
+        }
+        let burstCount = min(4, max(1, count))
+        for i in 0..<burstCount {
+            let spreadX = (Double(i) - Double(burstCount - 1) * 0.5) * 86.0 + Double.random(in: -22...22)
+            fireworks.append(
+                YardFirework(
+                    x: x + spreadX,
+                    y: y,
+                    peakHeight: Double.random(in: 240...335),
+                    delay: Double(i) * 0.24,
+                    riseDuration: Double.random(in: 0.58...0.74),
+                    burstDuration: 1.75,
+                    paletteIndex: Int.random(in: 0..<5),
+                    seed: Int.random(in: 17...997)
+                )
+            )
+        }
+        if releaseLantern {
+            skyLanterns.append(
+                YardSkyLantern(
+                    x: x + Double.random(in: -28...28),
+                    y: y,
+                    z: 42,
+                    driftPhase: Double.random(in: 0...(2 * .pi)),
+                    scale: Double.random(in: 0.92...1.12)
+                )
+            )
+            if skyLanterns.count > 12 {
+                skyLanterns.removeFirst(skyLanterns.count - 12)
+            }
+        }
+        spawnParticles(x: x, y: y, z: 36, kind: .star, count: 10, color: Color(red: 1.0, green: 0.86, blue: 0.34))
+        statusText = "仰头看星愿烟花绽放"
+    }
+
+    func triggerSpringDrumBeat() {
+        festivePropBounceTimer = 1.35
+        happyTimer = max(happyTimer, 1.8)
+        let spot = ForestYardGeometry.festiveStageSpot
+        spawnParticles(x: Double(spot.x), y: Double(spot.y), z: 58, kind: .star, count: 10, color: Color(red: 1.0, green: 0.84, blue: 0.28))
+        spawnParticles(x: Double(spot.x), y: Double(spot.y), z: 48, kind: .petal, count: 8, color: Color(red: 0.94, green: 0.30, blue: 0.34))
+        launchFireworkVolley(fromWorldX: Double(spot.x), y: Double(spot.y), count: 2, releaseLantern: true)
+        statusText = "敲响新春福鼓，喜气洋洋"
+    }
+
     func reactSnack(_ sp: ForestTreeSpecies) {
         happyTimer = 2.4
         followPet = true
@@ -466,6 +566,9 @@ final class LittleForestYardSim: ObservableObject {
         case "cherry":
             dogState = .sit
             statusText = "吃了樱桃果酱饼，粘着你撒娇"
+        case "kumquat":
+            triggerJump()
+            statusText = "吃了蜜渍金桔糖，大吉大利蹦高高"
         default:
             statusText = "吃了苹果脆片，摇着尾巴转圈"
         }
@@ -497,6 +600,8 @@ final class LittleForestYardSim: ObservableObject {
 
         if happyTimer > 0 { happyTimer = max(0, happyTimer - dt) }
         if snowmanWobbleTimer > 0 { snowmanWobbleTimer = max(0, snowmanWobbleTimer - dt) }
+        if chimeSwingTimer > 0 { chimeSwingTimer = max(0, chimeSwingTimer - dt) }
+        if festivePropBounceTimer > 0 { festivePropBounceTimer = max(0, festivePropBounceTimer - dt) }
         if dustTimer > 0 { dustTimer -= dt }
         let windSpeed = 0.62 + max(0, ForestYardGeometry.meadowWind(timeSec: now.timeIntervalSinceReferenceDate, normX: 0.22)) * 1.15
         windmillAngle += dt * windSpeed
@@ -734,6 +839,23 @@ final class LittleForestYardSim: ObservableObject {
                 var next = f
                 next.life += dt
                 return next.life < next.maxLife ? next : nil
+            }
+        }
+        if !fireworks.isEmpty {
+            fireworks = fireworks.compactMap { fw in
+                var next = fw
+                next.age += dt
+                return next.age < next.totalLife ? next : nil
+            }
+        }
+        if !skyLanterns.isEmpty {
+            skyLanterns = skyLanterns.compactMap { lantern in
+                var next = lantern
+                next.age += dt
+                guard next.age < next.maxLife else { return nil }
+                next.z += 38.0 * dt
+                next.x += sin(next.age * 1.1 + next.driftPhase) * 14.0 * dt + 6.0 * dt
+                return next
             }
         }
     }

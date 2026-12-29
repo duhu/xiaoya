@@ -22,6 +22,8 @@ struct DabingScarfStyle: Identifiable, Equatable, Sendable {
         DabingScarfStyle(id: "pear", name: "雪梨黄", mainHex: "#D4B038", darkHex: "#9E7E1B", lightHex: "#EAD06E", sparkle: false),
         DabingScarfStyle(id: "cherry", name: "樱桃红", mainHex: "#A8284B", darkHex: "#771530", lightHex: "#CE4E71", sparkle: false),
         DabingScarfStyle(id: "starfruit", name: "星光金", mainHex: "#DFAD2C", darkHex: "#A37912", lightHex: "#FFE382", sparkle: true),
+        DabingScarfStyle(id: "crimson_gold", name: "新春福红", mainHex: "#C92A2A", darkHex: "#8F1818", lightHex: "#F4C24D", sparkle: true),
+        DabingScarfStyle(id: "starry_midnight", name: "跨年星蓝", mainHex: "#243B6B", darkHex: "#152547", lightHex: "#7FA8E8", sparkle: true),
     ]
 
     static func resolve(_ id: String) -> DabingScarfStyle {
@@ -163,6 +165,9 @@ enum DabingAccessory: String, Codable, CaseIterable, Identifiable, Sendable {
     case bow
     case sleepCap
     case sprout
+    case lanternPin
+    case starHeadband
+    case plumBlossom
 
     var id: String { rawValue }
     var label: String {
@@ -172,6 +177,9 @@ enum DabingAccessory: String, Codable, CaseIterable, Identifiable, Sendable {
         case .bow: return "蝴蝶结"
         case .sleepCap: return "小睡帽"
         case .sprout: return "小嫩芽"
+        case .lanternPin: return "小灯笼"
+        case .starHeadband: return "跨年星箍"
+        case .plumBlossom: return "小红梅"
         }
     }
 }

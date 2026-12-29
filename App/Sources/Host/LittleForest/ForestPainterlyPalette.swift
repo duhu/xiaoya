@@ -287,6 +287,7 @@ struct ForestPainterlyPalette: Sendable {
                     ForestRGBA(hex: 0xF5ECDA, alpha: 0.58),
                     ForestRGBA(hex: 0x9CD669, alpha: 0.40),
                     ForestRGBA(hex: 0xD6EA7A, alpha: 0.46),
+                    ForestRGBA(hex: 0xF5B5B8, alpha: 0.44),
                 ],
                 minimapPrimaryTree: ForestRGBA(hex: 0xDE6289),
                 minimapSecondaryTree: ForestRGBA(hex: 0x278556)
@@ -420,6 +421,7 @@ struct ForestPainterlyPalette: Sendable {
                     ForestRGBA(hex: 0xF8EFDC, alpha: 0.58),
                     ForestRGBA(hex: 0xACDC7A, alpha: 0.40),
                     ForestRGBA(hex: 0xE2EE8C, alpha: 0.46),
+                    ForestRGBA(hex: 0xF7C2C4, alpha: 0.44),
                 ],
                 minimapPrimaryTree: ForestRGBA(hex: 0xE26A90),
                 minimapSecondaryTree: ForestRGBA(hex: 0x2E8D5E)
@@ -553,6 +555,7 @@ struct ForestPainterlyPalette: Sendable {
                     ForestRGBA(hex: 0xF8E7CD, alpha: 0.58),
                     ForestRGBA(hex: 0xA8C672, alpha: 0.42),
                     ForestRGBA(hex: 0xDBD278, alpha: 0.46),
+                    ForestRGBA(hex: 0xEAA39B, alpha: 0.46),
                 ],
                 minimapPrimaryTree: ForestRGBA(hex: 0xE06288),
                 minimapSecondaryTree: ForestRGBA(hex: 0x2E7D4E)
@@ -681,6 +684,7 @@ struct ForestPainterlyPalette: Sendable {
                     ForestRGBA(hex: 0xA8C0D8, alpha: 0.46),
                     ForestRGBA(hex: 0x367A70, alpha: 0.50),
                     ForestRGBA(hex: 0x458A7A, alpha: 0.48),
+                    ForestRGBA(hex: 0x8F5368, alpha: 0.50),
                 ],
                 minimapPrimaryTree: ForestRGBA(hex: 0xFF8FB0),
                 minimapSecondaryTree: ForestRGBA(hex: 0x68E8A2)
@@ -741,6 +745,13 @@ struct ForestPainterlyPalette: Sendable {
                 0x0B2D24, 0x0F3B2D, 0x144B36, 0x1B5D3E,
                 0x246F46, 0x30824E, 0x409457, 0x54A662,
                 0x6BB770, 0x86C782, 0xA4D69A, 0xC6E5B6,
+            ]
+        case "kumquat":
+            // Glossy auspicious citrus emerald to bright sunlit golden-jade
+            baseHexes = [
+                0x0D3828, 0x124B30, 0x185F36, 0x22743B,
+                0x30883F, 0x459B43, 0x60AF49, 0x7EC251,
+                0x9FD45D, 0xC0E26E, 0xDCEB84, 0xF4F39E,
             ]
         default:
             baseHexes = [

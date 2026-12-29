@@ -7,7 +7,7 @@ import XiaoyaPlatform
 
 @MainActor
 final class LittleForestStore: ObservableObject {
-    static let maxTrees = 15
+    static let maxTrees = 18
     static let maxRipePerTree = 6
     static let sproutEnergyCost = 20
     static let energyPerStar = 3
@@ -672,10 +672,27 @@ final class LittleForestStore: ObservableObject {
             return (true, false)
         }
         guard !snapshot.cardsOnly else { return (false, false) }
-        guard let spId = scarf.speciesId,
+        let resolvedSpeciesId: String? = {
+            if let spId = scarf.speciesId {
+                return (snapshot.basket[spId]?.availableCount ?? 0) > 0 ? spId : nil
+            }
+            return snapshot.basket
+                .filter { $0.value.availableCount > 0 }
+                .sorted { lhs, rhs in
+                    if lhs.value.availableCount != rhs.value.availableCount {
+                        return lhs.value.availableCount > rhs.value.availableCount
+                    }
+                    return lhs.key < rhs.key
+                }
+                .first?.key
+        }()
+        guard let spId = resolvedSpeciesId,
               var item = snapshot.basket[spId],
               item.availableCount > 0 else {
-            showToast("果篮里还没有足够的「\(scarf.name)」对应果子，先摘 1 颗来染色吧！")
+            let hint = scarf.speciesId == nil
+                ? "果篮里暂时还没有熟果，先摘任意 1 颗果子来染「\(scarf.name)」围巾吧！"
+                : "果篮里还没有足够的「\(scarf.name)」对应果子，先摘 1 颗来染色吧！"
+            showToast(hint)
             return (false, false)
         }
         item.availableCount -= 1
@@ -887,7 +904,7 @@ final class LittleForestStore: ObservableObject {
         }
         guard !snapshot.cardsOnly else { return (false, false) }
         guard snapshot.outfitTickets >= outfit.ticketCost else {
-            showToast("装扮礼券还差 \(outfit.ticketCost - snapshot.outfitTickets) 张，默写优秀或完成圣诞任务可赚礼券！")
+            showToast("装扮礼券还差 \(outfit.ticketCost - snapshot.outfitTickets) 张，默写优秀或完成节日任务可赚礼券！")
             return (false, false)
         }
         snapshot.outfitTickets -= outfit.ticketCost

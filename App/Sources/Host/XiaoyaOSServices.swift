@@ -2236,7 +2236,7 @@ struct NativeGlassMyTreeWidget: View {
                             treeCtx.translateBy(x: -layout.x, y: -layout.y)
                         }
                         let wind = environment.wind(at: t, normX: 0.5)
-                        let isChristmas = seasonalTheme.isChristmasSeason
+                        let festival = seasonalTheme.activeFestival
                         ForestTreeRenderer.drawTree(
                             in: treeCtx,
                             x: layout.x,
@@ -2248,10 +2248,20 @@ struct NativeGlassMyTreeWidget: View {
                             timeSec: t,
                             wind: wind,
                             showLabel: false,
-                            christmasSeason: isChristmas
+                            christmasSeason: festival == .christmas,
+                            activeFestival: festival
                         )
-                        if isChristmas && !dabing.focusActive {
-                            drawDesktopTreeSnowMotes(in: ctx, size: size, timeSec: t)
+                        if !dabing.focusActive {
+                            switch festival {
+                            case .christmas:
+                                drawDesktopTreeSnowMotes(in: ctx, size: size, timeSec: t)
+                            case .newYear:
+                                drawDesktopTreeFestiveMotes(in: ctx, size: size, timeSec: t, isSpring: false)
+                            case .springFestival:
+                                drawDesktopTreeFestiveMotes(in: ctx, size: size, timeSec: t, isSpring: true)
+                            case .none:
+                                break
+                            }
                         }
                         DesktopLivingFX.drawPulseBurst(
                             in: ctx,
@@ -2585,6 +2595,39 @@ struct NativeGlassMyTreeWidget: View {
                 with: .color(Color(red: 0.72, green: 0.84, blue: 0.95).opacity(0.32 * fade)),
                 lineWidth: 0.6
             )
+        }
+    }
+
+    private func drawDesktopTreeFestiveMotes(in ctx: GraphicsContext, size: CGSize, timeSec: Double, isSpring: Bool) {
+        let count = 6
+        let colors: [Color] = isSpring
+            ? [Color(red: 0.94, green: 0.30, blue: 0.44), Color(red: 1.0, green: 0.84, blue: 0.36), Color(red: 0.99, green: 0.62, blue: 0.72)]
+            : [Color(red: 1.0, green: 0.88, blue: 0.38), Color(red: 0.62, green: 0.84, blue: 1.0), Color(red: 1.0, green: 0.95, blue: 0.68)]
+        for i in 0..<count {
+            let fi = Double(i)
+            let speed = 0.048 + Double(i % 3) * 0.014
+            let phase = (timeSec * speed + fi * 0.191).truncatingRemainder(dividingBy: 1.0)
+            let baseX = size.width * (0.14 + 0.72 * ((fi * 0.41 + 0.09).truncatingRemainder(dividingBy: 1.0)))
+            let drift = sin(timeSec * 1.1 + fi * 1.9) * 10.0
+            let px = baseX + drift
+            let py = size.height * (0.06 + phase * 0.76)
+            let fade = sin(phase * .pi)
+            let col = colors[i % colors.count]
+            if isSpring && i % 2 == 0 {
+                var pCtx = ctx
+                pCtx.translateBy(x: px, y: py)
+                pCtx.rotate(by: .radians(timeSec * 1.5 + fi))
+                pCtx.fill(Path(ellipseIn: CGRect(x: -3.0, y: -1.7, width: 6.0, height: 3.4)), with: .color(col.opacity(0.72 * fade)))
+            } else {
+                let r: CGFloat = i % 2 == 0 ? 2.5 : 1.9
+                var star = Path()
+                star.move(to: CGPoint(x: px, y: py - Double(r * 1.3)))
+                star.addLine(to: CGPoint(x: px + Double(r * 0.65), y: py))
+                star.addLine(to: CGPoint(x: px, y: py + Double(r * 1.3)))
+                star.addLine(to: CGPoint(x: px - Double(r * 0.65), y: py))
+                star.closeSubpath()
+                ctx.fill(star, with: .color(col.opacity(0.76 * fade)))
+            }
         }
     }
 

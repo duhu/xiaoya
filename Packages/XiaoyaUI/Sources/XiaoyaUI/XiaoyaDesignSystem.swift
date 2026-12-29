@@ -1029,6 +1029,8 @@ public struct XiaoyaFruitGlyph: View {
                 drawStarfruit(ctx: ctx, w: w, h: h, stroke: strokeColor, fill: fillColor, line: line)
             case "christmas":
                 drawPineTree(ctx: ctx, w: w, h: h, stroke: strokeColor, fill: fillColor, line: line)
+            case "kumquat":
+                drawKumquat(ctx: ctx, w: w, h: h, stroke: strokeColor, fill: fillColor, line: line)
             default:
                 drawSprout(ctx: ctx, w: w, h: h, stroke: strokeColor, fill: fillColor, line: line)
             }
@@ -1174,6 +1176,33 @@ public struct XiaoyaFruitGlyph: View {
         ctx.stroke(trunk, with: .color(stroke), style: line)
     }
 
+    private func drawKumquat(ctx: GraphicsContext, w: CGFloat, h: CGFloat, stroke: Color, fill: Color, line: StrokeStyle) {
+        let oval = Path(ellipseIn: CGRect(x: w * 0.28, y: h * 0.30, width: w * 0.44, height: h * 0.54))
+        ctx.fill(oval, with: .color(fill))
+        ctx.stroke(oval, with: .color(stroke), style: line)
+
+        var stem = Path()
+        stem.move(to: CGPoint(x: w * 0.50, y: h * 0.30))
+        stem.addLine(to: CGPoint(x: w * 0.50, y: h * 0.17))
+        ctx.stroke(stem, with: .color(stroke), style: line)
+
+        var leafL = Path()
+        leafL.move(to: CGPoint(x: w * 0.50, y: h * 0.24))
+        leafL.addQuadCurve(to: CGPoint(x: w * 0.26, y: h * 0.20), control: CGPoint(x: w * 0.38, y: h * 0.13))
+        leafL.addQuadCurve(to: CGPoint(x: w * 0.50, y: h * 0.24), control: CGPoint(x: w * 0.38, y: h * 0.28))
+        ctx.stroke(leafL, with: .color(stroke), style: line)
+
+        var leafR = Path()
+        leafR.move(to: CGPoint(x: w * 0.50, y: h * 0.23))
+        leafR.addQuadCurve(to: CGPoint(x: w * 0.74, y: h * 0.20), control: CGPoint(x: w * 0.62, y: h * 0.13))
+        leafR.addQuadCurve(to: CGPoint(x: w * 0.50, y: h * 0.23), control: CGPoint(x: w * 0.62, y: h * 0.28))
+        ctx.stroke(leafR, with: .color(stroke), style: line)
+
+        var shine = Path()
+        shine.addArc(center: CGPoint(x: w * 0.48, y: h * 0.56), radius: w * 0.12, startAngle: .degrees(-140), endAngle: .degrees(-80), clockwise: false)
+        ctx.stroke(shine, with: .color(stroke.opacity(0.45)), style: line)
+    }
+
     private func drawSprout(ctx: GraphicsContext, w: CGFloat, h: CGFloat, stroke: Color, fill: Color, line: StrokeStyle) {
         var stem = Path()
         stem.move(to: CGPoint(x: w * 0.50, y: h * 0.82))
@@ -1235,6 +1264,9 @@ public enum XiaoyaCollectionSymbols {
         case "santa_suit": return "sparkles"
         case "winter_cape": return "snowflake"
         case "star_crown": return "crown"
+        case "newyear_tophat": return "party.popper"
+        case "fortune_tang": return "seal"
+        case "spring_lion": return "flame"
         default: return "tshirt"
         }
     }

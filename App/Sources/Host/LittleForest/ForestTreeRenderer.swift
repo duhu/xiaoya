@@ -89,6 +89,7 @@ enum ForestTreeRenderer {
             case "cherry": return Self(spread: 1.28, reach: 1.06, leader: 0.48, flowerSize: 0.84, flowerFade: 0.84, crownFullness: 1.30)
             case "starfruit": return Self(spread: 1.16, reach: 1.09, leader: 0.6, flowerSize: 0.78, flowerFade: 0.86, crownFullness: 1.26)
             case "christmas": return Self(spread: 0.85, reach: 0.92, leader: 0.72)
+            case "kumquat": return Self(spread: 1.02, reach: 0.94, leader: 0.56, leafLength: 0.88, leafWidth: 0.85, flowerSize: 0.76, flowerFade: 0.86, crownFullness: 1.32)
             default: return .original
             }
         }
@@ -429,8 +430,10 @@ enum ForestTreeRenderer {
         thirsty: Bool = false,
         activePestCount: Int = 0,
         timeOfDay: ForestTimeOfDay = .day,
-        christmasSeason: Bool = false
+        christmasSeason: Bool = false,
+        activeFestival: XiaoyaActiveFestival = .none
     ) {
+        let resolvedFestival: XiaoyaActiveFestival = activeFestival != .none ? activeFestival : (christmasSeason ? .christmas : .none)
         let sp = tree.species
         let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
         let time = Float(timeSec.truncatingRemainder(dividingBy: 3600))
@@ -456,7 +459,7 @@ enum ForestTreeRenderer {
                 Image(decorative: shadowImage, scale: 1.0),
                 in: CGRect(x: -sw * 0.46 + 10, y: 24 - sh * 0.5, width: sw, height: sh)
             )
-            drawSmilingPot(ctx, timeOfDay: timeOfDay, christmasSeason: christmasSeason)
+            drawSmilingPot(ctx, timeOfDay: timeOfDay, activeFestival: resolvedFestival)
         } else {
             let sw = CGFloat(156 + growthNorm * 224)
             let sh = CGFloat(44 + growthNorm * 54)
@@ -531,16 +534,47 @@ enum ForestTreeRenderer {
                 }
             }
 
-            if christmasSeason && eval.energy >= 24 {
-                drawChristmasFruitTreeDecorations(
+            if tree.speciesId == "kumquat" && tree.stage >= 3 {
+                drawKumquatTreeOrnaments(
                     in: tCtx,
-                    blueprint: blueprint,
                     live: eval.live,
-                    energy: eval.energy,
                     stage: tree.stage,
                     timeSec: timeSec,
                     timeOfDay: timeOfDay
                 )
+            }
+
+            if eval.energy >= 24 {
+                switch resolvedFestival {
+                case .christmas:
+                    drawChristmasFruitTreeDecorations(
+                        in: tCtx,
+                        blueprint: blueprint,
+                        live: eval.live,
+                        energy: eval.energy,
+                        stage: tree.stage,
+                        timeSec: timeSec,
+                        timeOfDay: timeOfDay
+                    )
+                case .newYear:
+                    drawNewYearFruitTreeDecorations(
+                        in: tCtx,
+                        live: eval.live,
+                        stage: tree.stage,
+                        timeSec: timeSec,
+                        timeOfDay: timeOfDay
+                    )
+                case .springFestival:
+                    drawSpringFestivalFruitTreeDecorations(
+                        in: tCtx,
+                        live: eval.live,
+                        stage: tree.stage,
+                        timeSec: timeSec,
+                        timeOfDay: timeOfDay
+                    )
+                case .none:
+                    break
+                }
             }
         }
 
@@ -1098,7 +1132,172 @@ enum ForestTreeRenderer {
         }
     }
 
-    private static func drawSmilingPot(_ ctx: GraphicsContext, timeOfDay: ForestTimeOfDay, christmasSeason: Bool = false) {
+    private static func drawKumquatTreeOrnaments(
+        in ctx: GraphicsContext,
+        live: [LiveBranch?],
+        stage: Int,
+        timeSec: Double,
+        timeOfDay: ForestTimeOfDay
+    ) {
+        let branches = live.compactMap { $0 }.filter { $0.depth >= 1 }
+        guard !branches.isEmpty else { return }
+        let count = min(stage >= 5 ? 8 : 5, branches.count)
+        let step = max(1, branches.count / count)
+        var drawn = 0
+        for idx in Swift.stride(from: 0, to: branches.count, by: step) {
+            guard drawn < count else { break }
+            let br = branches[idx]
+            let pt = br.curve.at(drawn.isMultiple(of: 2) ? 0.72 : 0.86).point
+            let kx = CGFloat(pt.x)
+            let ky = CGFloat(pt.y) + 4.0
+            let pulse = 0.5 + 0.5 * sin(timeSec * 2.4 + Double(drawn) * 1.1)
+            let r: CGFloat = stage >= 5 ? 6.2 : 4.8
+            drawFruitGlyph(
+                in: ctx,
+                x: kx,
+                y: ky,
+                r: r,
+                shape: .kumquat,
+                color: hexColor(0xF59E0B),
+                highlight: hexColor(0xFDE047),
+                glow: timeOfDay == .night ? pulse * 0.8 : pulse * 0.4
+            )
+            // Tiny auspicious crimson lucky ribbon on select kumquat twigs
+            if drawn % 3 == 0 {
+                let sway = CGFloat(sin(timeSec * 3.0 + Double(drawn)) * 2.2)
+                var rib = Path()
+                rib.move(to: CGPoint(x: kx + 4, y: ky - 5))
+                rib.addQuadCurve(to: CGPoint(x: kx + 6 + sway, y: ky + 11), control: CGPoint(x: kx + 5 + sway * 0.4, y: ky + 3))
+                ctx.stroke(rib, with: .color(Color(red: 0.88, green: 0.18, blue: 0.22).opacity(0.90)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+            }
+            drawn += 1
+        }
+    }
+
+    private static func drawNewYearFruitTreeDecorations(
+        in ctx: GraphicsContext,
+        live: [LiveBranch?],
+        stage: Int,
+        timeSec: Double,
+        timeOfDay: ForestTimeOfDay
+    ) {
+        let isWarmGlow = (timeOfDay == .night || timeOfDay == .sunset)
+        let bulbPalette: [Color] = [
+            Color(red: 1.00, green: 0.90, blue: 0.46), // champagne gold
+            Color(red: 0.62, green: 0.82, blue: 1.00), // starlight blue
+            Color(red: 1.00, green: 0.96, blue: 0.74), // ivory gold
+            Color(red: 0.98, green: 0.68, blue: 0.34), // warm amber
+        ]
+        let candidateBranches = live.compactMap { $0 }.filter { $0.depth >= 1 }
+        let bulbsTarget = min(7, max(3, candidateBranches.count))
+        if bulbsTarget > 0 {
+            let step = max(1, candidateBranches.count / bulbsTarget)
+            var drawn = 0
+            for idx in Swift.stride(from: 0, to: candidateBranches.count, by: step) {
+                guard drawn < bulbsTarget else { break }
+                let br = candidateBranches[idx]
+                let pt = br.curve.at(drawn.isMultiple(of: 2) ? 0.70 : 0.85).point
+                let col = bulbPalette[drawn % bulbPalette.count]
+                let twinkle = 0.5 + 0.5 * sin(timeSec * 3.0 + Double(drawn) * 1.4)
+                let bx = CGFloat(pt.x)
+                let by = CGFloat(pt.y) + 4.0
+                let haloR: CGFloat = isWarmGlow ? (12.0 + CGFloat(twinkle) * 4.5) : (8.0 + CGFloat(twinkle) * 2.5)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: bx - haloR, y: by - haloR, width: haloR * 2, height: haloR * 2)),
+                    with: .radialGradient(Gradient(colors: [col.opacity(isWarmGlow ? (0.50 + twinkle * 0.24) : (0.28 + twinkle * 0.14)), .clear]), center: CGPoint(x: bx, y: by), startRadius: 1, endRadius: haloR)
+                )
+                // Tiny hanging golden star ornament
+                var star = Path()
+                for i in 0..<10 {
+                    let ang = -Double.pi / 2 + Double(i) * Double.pi / 5
+                    let rad: CGFloat = (i % 2 == 0) ? 4.8 : 2.1
+                    let px = bx + CGFloat(cos(ang)) * rad
+                    let py = by + CGFloat(sin(ang)) * rad
+                    if i == 0 { star.move(to: CGPoint(x: px, y: py)) } else { star.addLine(to: CGPoint(x: px, y: py)) }
+                }
+                star.closeSubpath()
+                ctx.fill(star, with: .color(col))
+                drawn += 1
+            }
+        }
+        if stage >= 4, let topBranch = live.compactMap({ $0 }).min(by: { $0.curve.end.y < $1.curve.end.y }) {
+            let tip = topBranch.curve.end
+            let sx = CGFloat(tip.x)
+            let sy = CGFloat(tip.y) - 18
+            let pulse = 0.5 + 0.5 * sin(timeSec * 3.2)
+            let glowR: CGFloat = isWarmGlow ? 22 : 15
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: sx - glowR, y: sy - glowR, width: glowR * 2, height: glowR * 2)),
+                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.92, blue: 0.52).opacity(isWarmGlow ? (0.55 + pulse * 0.24) : (0.32 + pulse * 0.16)), .clear]), center: CGPoint(x: sx, y: sy), startRadius: 2, endRadius: glowR)
+            )
+            drawFruitGlyph(in: ctx, x: sx, y: sy, r: 8.5, shape: .star, color: hexColor(0xF5B82E), highlight: hexColor(0xFFF3A8), glow: pulse)
+        }
+    }
+
+    private static func drawSpringFestivalFruitTreeDecorations(
+        in ctx: GraphicsContext,
+        live: [LiveBranch?],
+        stage: Int,
+        timeSec: Double,
+        timeOfDay: ForestTimeOfDay
+    ) {
+        let isWarmGlow = (timeOfDay == .night || timeOfDay == .sunset)
+        let candidateBranches = live.compactMap { $0 }.filter { $0.depth >= 1 }
+        let itemsTarget = min(6, max(3, candidateBranches.count))
+        guard itemsTarget > 0 else { return }
+        let step = max(1, candidateBranches.count / itemsTarget)
+        var drawn = 0
+        for idx in Swift.stride(from: 0, to: candidateBranches.count, by: step) {
+            guard drawn < itemsTarget else { break }
+            let br = candidateBranches[idx]
+            let pt = br.curve.at(drawn.isMultiple(of: 2) ? 0.68 : 0.84).point
+            let lx = CGFloat(pt.x)
+            let ly = CGFloat(pt.y) + 8.0
+            let sway = CGFloat(sin(timeSec * 2.4 + Double(drawn) * 1.1) * 1.8)
+            if drawn % 2 == 0 {
+                // Miniature glowing crimson lantern dangling from branch
+                let pulse = 0.65 + 0.35 * sin(timeSec * 2.6 + Double(drawn))
+                let haloR: CGFloat = isWarmGlow ? 14 : 8.5
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: lx + sway - haloR, y: ly - haloR, width: haloR * 2, height: haloR * 2)),
+                    with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.62, blue: 0.24).opacity((isWarmGlow ? 0.52 : 0.24) * pulse), .clear]), center: CGPoint(x: lx + sway, y: ly), startRadius: 1, endRadius: haloR)
+                )
+                let globe = Path(ellipseIn: CGRect(x: lx + sway - 5.2, y: ly - 4.4, width: 10.4, height: 8.8))
+                ctx.fill(globe, with: .color(Color(red: 0.88, green: 0.16, blue: 0.18)))
+                ctx.stroke(globe, with: .color(Color(red: 0.98, green: 0.82, blue: 0.32).opacity(0.75)), lineWidth: 0.9)
+                ctx.fill(Path(roundedRect: CGRect(x: lx + sway - 2.8, y: ly - 5.4, width: 5.6, height: 1.8), cornerRadius: 0.8), with: .color(Color(red: 0.98, green: 0.82, blue: 0.30)))
+                ctx.fill(Path(roundedRect: CGRect(x: lx + sway - 2.6, y: ly + 4.0, width: 5.2, height: 1.6), cornerRadius: 0.8), with: .color(Color(red: 0.98, green: 0.82, blue: 0.30)))
+                var tassel = Path()
+                tassel.move(to: CGPoint(x: lx + sway, y: ly + 5.6))
+                tassel.addLine(to: CGPoint(x: lx + sway * 1.4, y: ly + 11.2))
+                ctx.stroke(tassel, with: .color(Color(red: 0.98, green: 0.80, blue: 0.28)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            } else {
+                // Auspicious red wish ribbon fluttering in the breeze
+                var ribbon = Path()
+                ribbon.move(to: CGPoint(x: lx, y: ly - 5))
+                ribbon.addQuadCurve(to: CGPoint(x: lx + sway * 1.6, y: ly + 11), control: CGPoint(x: lx + sway * 0.6, y: ly + 3))
+                ctx.stroke(ribbon, with: .color(Color(red: 0.90, green: 0.18, blue: 0.22)), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                ctx.fill(Path(ellipseIn: CGRect(x: lx - 1.8, y: ly - 6.8, width: 3.6, height: 3.6)), with: .color(Color(red: 0.98, green: 0.84, blue: 0.32)))
+            }
+            drawn += 1
+        }
+        if stage >= 4, let topBranch = live.compactMap({ $0 }).min(by: { $0.curve.end.y < $1.curve.end.y }) {
+            let tip = topBranch.curve.end
+            let sx = CGFloat(tip.x)
+            let sy = CGFloat(tip.y) - 16
+            var diamond = Path()
+            diamond.move(to: CGPoint(x: sx, y: sy - 8.5))
+            diamond.addLine(to: CGPoint(x: sx + 8.5, y: sy))
+            diamond.addLine(to: CGPoint(x: sx, y: sy + 8.5))
+            diamond.addLine(to: CGPoint(x: sx - 8.5, y: sy))
+            diamond.closeSubpath()
+            ctx.fill(diamond, with: .color(Color(red: 0.86, green: 0.15, blue: 0.18)))
+            ctx.stroke(diamond, with: .color(Color(red: 0.98, green: 0.84, blue: 0.34)), lineWidth: 1.3)
+        }
+    }
+
+    private static func drawSmilingPot(_ ctx: GraphicsContext, timeOfDay: ForestTimeOfDay, activeFestival: XiaoyaActiveFestival = .none) {
+        let christmasSeason = (activeFestival == .christmas)
         var potCtx = ctx
         potCtx.translateBy(x: 0, y: -68)
 
@@ -1216,6 +1415,45 @@ enum ForestTreeRenderer {
                 let frost = Path(roundedRect: CGRect(x: sx, y: -15.5, width: sw, height: 5.5), cornerRadius: 2.8)
                 potCtx.fill(frost, with: .color(Color(red: 0.98, green: 0.99, blue: 1.0).opacity(timeOfDay == .night ? 0.55 : 0.82)))
             }
+        } else if activeFestival == .newYear {
+            // Champagne-gold & midnight-blue satin ribbon + golden star clasp on the pot rim
+            let navy = Color(red: 0.16, green: 0.28, blue: 0.54)
+            let gold = Color(red: 0.98, green: 0.82, blue: 0.30)
+            let band = Path(roundedRect: CGRect(x: -95, y: -4.5, width: 190, height: 10.0), cornerRadius: 5.0)
+            potCtx.fill(band, with: .linearGradient(Gradient(colors: [Color(red: 0.24, green: 0.40, blue: 0.72), navy]), startPoint: CGPoint(x: -95, y: -4.5), endPoint: CGPoint(x: 95, y: 5.5)))
+            var stitch = Path()
+            stitch.move(to: CGPoint(x: -88, y: 0.5))
+            stitch.addLine(to: CGPoint(x: 88, y: 0.5))
+            potCtx.stroke(stitch, with: .color(gold.opacity(0.82)), style: StrokeStyle(lineWidth: 1.4, dash: [5, 4]))
+            drawFruitGlyph(in: potCtx, x: 52, y: 1.0, r: 9.0, shape: .star, color: gold, highlight: Color(red: 1.0, green: 0.95, blue: 0.66), glow: 0.6)
+        } else if activeFestival == .springFestival {
+            // Festive crimson brocade sash + traditional Chinese knot & golden tassels
+            let cRed = timeOfDay == .night ? Color(red: 0.74, green: 0.15, blue: 0.18) : Color(red: 0.86, green: 0.16, blue: 0.18)
+            let cGold = Color(red: 0.98, green: 0.84, blue: 0.34)
+            let band = Path(roundedRect: CGRect(x: -95, y: -4.5, width: 190, height: 10.5), cornerRadius: 5.2)
+            potCtx.fill(band, with: .color(cRed))
+            potCtx.stroke(band, with: .color(cGold.opacity(0.75)), lineWidth: 1.2)
+            // Chinese knot diamond at right-front rim
+            let kx: CGFloat = 54
+            let ky: CGFloat = 10
+            var knot = Path()
+            knot.move(to: CGPoint(x: kx, y: ky - 11))
+            knot.addLine(to: CGPoint(x: kx + 11, y: ky))
+            knot.addLine(to: CGPoint(x: kx, y: ky + 11))
+            knot.addLine(to: CGPoint(x: kx - 11, y: ky))
+            knot.closeSubpath()
+            potCtx.fill(knot, with: .color(cRed))
+            potCtx.stroke(knot, with: .color(cGold), lineWidth: 1.6)
+            // Hanging silk tassels
+            var t1 = Path()
+            t1.move(to: CGPoint(x: kx - 3, y: ky + 11))
+            t1.addLine(to: CGPoint(x: kx - 5, y: ky + 30))
+            var t2 = Path()
+            t2.move(to: CGPoint(x: kx + 3, y: ky + 11))
+            t2.addLine(to: CGPoint(x: kx + 5, y: ky + 30))
+            potCtx.stroke(t1, with: .color(cRed), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+            potCtx.stroke(t2, with: .color(cRed), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+            potCtx.fill(Path(ellipseIn: CGRect(x: kx - 3.5, y: ky + 8.5, width: 7, height: 5)), with: .color(cGold))
         }
     }
 
@@ -1332,6 +1570,13 @@ enum ForestTreeRenderer {
             dot(0.36, -1.03, 0.32, 0.21, hexColor(0x2AA468))
             dot(0, 0, 1, 1, color)
             dot(-0.31, -0.32, 0.25, 0.20, .white.opacity(0.56))
+        case .kumquat:
+            stalk(-1.32, -0.82)
+            dot(-0.34, -0.98, 0.30, 0.18, hexColor(0x1E874B))
+            dot(0.36, -0.98, 0.32, 0.18, hexColor(0x28A15A))
+            dot(0, 0.06, 0.82, 1.04, color)
+            dot(-0.22, -0.24, 0.22, 0.32, highlight.opacity(0.75))
+            dot(-0.24, -0.30, 0.12, 0.16, .white.opacity(0.72))
         }
     }
 

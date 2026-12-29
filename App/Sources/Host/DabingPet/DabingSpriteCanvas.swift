@@ -74,6 +74,11 @@ struct DabingSpriteCanvas: View {
     var voiceVisualState: DabingVoiceVisualState = .none
     var voiceLevel: Double = 0
     var christmasSeason: Bool = false
+    var activeFestival: XiaoyaActiveFestival = .none
+
+    private var resolvedFestival: XiaoyaActiveFestival {
+        activeFestival != .none ? activeFestival : (christmasSeason ? .christmas : .none)
+    }
 
     /// Shared world-space renderer so Little Forest renders the exact same knitted plush Dabing
     /// (same V-knit stitches, flared boots, folded ears, tasseled scarf, and head accessories).
@@ -516,6 +521,7 @@ struct DabingSpriteCanvas: View {
             drawKnitEye(in: &headCtx, x: -7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
             drawKnitEye(in: &headCtx, x: 7.6 * s, y: -5.4 * s, r: 3.4 * s, style: .happy)
         }
+        drawHeadAccessory(in: &headCtx, cx: 0, eyeY: -5.4 * s, topY: -20.0 * s, scale: s, isSide: false)
     }
 
     // MARK: C. Dedicated Drinking-Water Pose (Phase 1: Bow & Lap -> Phase 2: Lift & Swallow -> Phase 3: Puppy Head-Shake!)
@@ -1510,13 +1516,22 @@ struct DabingSpriteCanvas: View {
             accessory: settings.accessory,
             focusActive: focusActive,
             focusBehavior: settings.focusBehavior,
-            christmasSeason: christmasSeason,
+            activeFestival: resolvedFestival,
             suppressHolidayCap: settings.suppressHolidayCap
         )
         if resolved.outfitId != "none" {
             drawSeasonalOutfitOverlay(in: &ctx, outfitId: resolved.outfitId, cx: cx, eyeY: eyeY, topY: topY, scale: s, isSide: isSide)
-        } else if resolved.showFestiveMiniCap {
-            drawFestiveMiniSantaCap(in: &ctx, cx: cx, topY: topY, scale: s, isSide: isSide)
+        } else {
+            switch resolved.festiveMiniCap {
+            case .christmas:
+                drawFestiveMiniSantaCap(in: &ctx, cx: cx, topY: topY, scale: s, isSide: isSide)
+            case .newYear:
+                drawFestiveMiniNewYearCap(in: &ctx, cx: cx, topY: topY, scale: s, isSide: isSide)
+            case .springFestival:
+                drawFestiveMiniSpringCap(in: &ctx, cx: cx, topY: topY, scale: s, isSide: isSide)
+            case .none:
+                break
+            }
         }
         switch resolved.accessory {
         case .none:
@@ -1612,7 +1627,219 @@ struct DabingSpriteCanvas: View {
             sCtx.fill(leafR, with: .color(leafLight))
             sCtx.stroke(leafL, with: .color(stemColor), lineWidth: 1.0 * s)
             sCtx.stroke(leafR, with: .color(stemColor), lineWidth: 1.0 * s)
+
+        case .lanternPin:
+            // Swaying miniature palace red-gold lantern hair clip perched by the temple
+            var lCtx = ctx
+            let sway = sin(timeSec * 3.4) * 0.14
+            lCtx.translateBy(x: cx + (isSide ? -4 * s : 12.5 * s), y: topY + 2.5 * s)
+            // Golden hairpin clasp
+            let clip = Path(roundedRect: CGRect(x: -4.2 * s, y: -1.8 * s, width: 8.4 * s, height: 3.2 * s), cornerRadius: 1.6 * s)
+            lCtx.fill(clip, with: .color(Color(red: 0.96, green: 0.78, blue: 0.28)))
+            lCtx.stroke(clip, with: .color(Color(red: 0.68, green: 0.45, blue: 0.08)), lineWidth: 0.85 * s)
+
+            var pend = lCtx
+            pend.rotate(by: .radians(sway))
+            let glowR = 8.5 * s
+            let pulse = 0.65 + 0.35 * sin(timeSec * 3.0)
+            pend.fill(
+                Path(ellipseIn: CGRect(x: -glowR, y: 7.5 * s - glowR, width: glowR * 2, height: glowR * 2)),
+                with: .radialGradient(
+                    Gradient(colors: [Color(red: 1.0, green: 0.72, blue: 0.30).opacity(0.36 * pulse), .clear]),
+                    center: CGPoint(x: 0, y: 7.5 * s),
+                    startRadius: 1,
+                    endRadius: glowR
+                )
+            )
+            // Cord
+            var cord = Path()
+            cord.move(to: CGPoint(x: 0, y: 1.0 * s))
+            cord.addLine(to: CGPoint(x: 0, y: 3.2 * s))
+            pend.stroke(cord, with: .color(Color(red: 0.96, green: 0.78, blue: 0.28)), lineWidth: 1.1 * s)
+            // Lantern globe
+            let globe = Path(ellipseIn: CGRect(x: -5.6 * s, y: 3.0 * s, width: 11.2 * s, height: 9.2 * s))
+            pend.fill(
+                globe,
+                with: .radialGradient(
+                    Gradient(colors: [Color(red: 1.0, green: 0.48, blue: 0.32), Color(red: 0.88, green: 0.16, blue: 0.20), Color(red: 0.64, green: 0.08, blue: 0.12)]),
+                    center: CGPoint(x: -1.4 * s, y: 6.2 * s),
+                    startRadius: 1,
+                    endRadius: 6.5 * s
+                )
+            )
+            pend.stroke(globe, with: .color(Color(red: 0.58, green: 0.10, blue: 0.12)), lineWidth: 0.9 * s)
+            // Inner gold ribs
+            let innerRib = Path(ellipseIn: CGRect(x: -2.4 * s, y: 3.4 * s, width: 4.8 * s, height: 8.4 * s))
+            pend.stroke(innerRib, with: .color(Color(red: 0.99, green: 0.84, blue: 0.36).opacity(0.62)), lineWidth: 0.75 * s)
+            // Top & bottom gold caps
+            pend.fill(Path(roundedRect: CGRect(x: -3.2 * s, y: 2.2 * s, width: 6.4 * s, height: 1.9 * s), cornerRadius: 0.9 * s), with: .color(Color(red: 0.96, green: 0.78, blue: 0.26)))
+            pend.fill(Path(roundedRect: CGRect(x: -3.0 * s, y: 11.4 * s, width: 6.0 * s, height: 1.8 * s), cornerRadius: 0.9 * s), with: .color(Color(red: 0.96, green: 0.78, blue: 0.26)))
+            // Tiny golden-red tassel
+            var tassel = Path()
+            tassel.move(to: CGPoint(x: 0, y: 13.0 * s))
+            tassel.addQuadCurve(to: CGPoint(x: CGFloat(sway * 10) * s, y: 18.2 * s), control: CGPoint(x: CGFloat(sway * 4) * s, y: 15.6 * s))
+            pend.stroke(tassel, with: .color(Color(red: 0.96, green: 0.76, blue: 0.24)), style: StrokeStyle(lineWidth: 1.7 * s, lineCap: .round))
+
+        case .starHeadband:
+            // Festive New Year spring headband with twin bouncing golden stars
+            var hCtx = ctx
+            hCtx.translateBy(x: cx, y: topY + 3.2 * s)
+            let bandW: CGFloat = isSide ? 11.0 * s : 16.5 * s
+            var band = Path()
+            band.move(to: CGPoint(x: -bandW, y: 2.5 * s))
+            band.addQuadCurve(to: CGPoint(x: bandW, y: 2.5 * s), control: CGPoint(x: 0, y: -4.2 * s))
+            hCtx.stroke(band, with: .color(Color(red: 0.17, green: 0.28, blue: 0.54)), style: StrokeStyle(lineWidth: 3.0 * s, lineCap: .round))
+            hCtx.stroke(band, with: .color(Color(red: 0.98, green: 0.83, blue: 0.34).opacity(0.85)), style: StrokeStyle(lineWidth: 1.1 * s, lineCap: .round, dash: [2.5 * s, 2.5 * s]))
+
+            let bounceL = CGFloat(sin(timeSec * 4.8) * 1.4) * s
+            let bounceR = CGFloat(sin(timeSec * 4.8 + 1.1) * 1.4) * s
+            let stalks: [(CGFloat, CGFloat, CGFloat, CGFloat)] = isSide
+                ? [(-2.5 * s, -1.5 * s, -6.5 * s, -14.5 * s + bounceL), (2.5 * s, -1.5 * s, 6.5 * s, -13.5 * s + bounceR)]
+                : [(-7.5 * s, -0.5 * s, -12.5 * s, -14.5 * s + bounceL), (7.5 * s, -0.5 * s, 12.5 * s, -14.5 * s + bounceR)]
+            for (idx, (bx, by, tx, ty)) in stalks.enumerated() {
+                var wire = Path()
+                wire.move(to: CGPoint(x: bx, y: by))
+                wire.addQuadCurve(to: CGPoint(x: tx, y: ty), control: CGPoint(x: (bx + tx) * 0.5 + (idx == 0 ? -2.2 : 2.2) * s, y: (by + ty) * 0.5))
+                hCtx.stroke(wire, with: .color(Color(red: 0.92, green: 0.72, blue: 0.22)), style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
+                let twinkle = 0.65 + 0.35 * sin(timeSec * 5.0 + Double(idx) * 1.7)
+                let starR: CGFloat = (idx == 0 ? 5.6 : 4.8) * s
+                hCtx.fill(
+                    Path(ellipseIn: CGRect(x: tx - starR * 1.5, y: ty - starR * 1.5, width: starR * 3.0, height: starR * 3.0)),
+                    with: .radialGradient(
+                        Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.42).opacity(0.45 * twinkle), .clear]),
+                        center: CGPoint(x: tx, y: ty),
+                        startRadius: 1,
+                        endRadius: starR * 1.5
+                    )
+                )
+                let star = fivePointStarPath(center: CGPoint(x: tx, y: ty), outerR: starR, innerR: starR * 0.45)
+                hCtx.fill(star, with: .color(Color(red: 1.0, green: 0.87, blue: 0.30)))
+                hCtx.stroke(star, with: .color(Color(red: 0.72, green: 0.48, blue: 0.08)), lineWidth: 0.85 * s)
+            }
+
+        case .plumBlossom:
+            // Delicate winter crimson plum blossom hairpin with twig, 5 petals & bud
+            var pCtx = ctx
+            let flutter = sin(timeSec * 2.6) * 0.05
+            pCtx.translateBy(x: cx + (isSide ? -4 * s : 11.5 * s), y: topY + 2.2 * s)
+            pCtx.rotate(by: .radians((isSide ? -0.15 : 0.22) + flutter))
+            // Tiny dark plum branch & leaf
+            var twig = Path()
+            twig.move(to: CGPoint(x: -9.5 * s, y: 2.5 * s))
+            twig.addQuadCurve(to: CGPoint(x: 9.0 * s, y: -3.8 * s), control: CGPoint(x: 0, y: -1.2 * s))
+            pCtx.stroke(twig, with: .color(Color(red: 0.38, green: 0.24, blue: 0.18)), style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
+            // Tiny unopened crimson bud at twig tip
+            pCtx.fill(Path(ellipseIn: CGRect(x: 6.2 * s, y: -6.4 * s, width: 4.2 * s, height: 4.2 * s)), with: .color(Color(red: 0.88, green: 0.22, blue: 0.36)))
+            // Jade leaf accent
+            var leaf = Path()
+            leaf.move(to: CGPoint(x: -4.5 * s, y: 0.5 * s))
+            leaf.addQuadCurve(to: CGPoint(x: -10.5 * s, y: -4.8 * s), control: CGPoint(x: -9.5 * s, y: 0.5 * s))
+            leaf.addQuadCurve(to: CGPoint(x: -4.5 * s, y: 0.5 * s), control: CGPoint(x: -6.0 * s, y: -4.2 * s))
+            pCtx.fill(leaf, with: .color(Color(red: 0.28, green: 0.64, blue: 0.40)))
+            // 5 rounded plum blossom petals
+            let petalOuter = Color(red: 0.90, green: 0.24, blue: 0.40)
+            let petalInner = Color(red: 0.98, green: 0.62, blue: 0.72)
+            for k in 0..<5 {
+                let ang = Double(k) * (2.0 * .pi / 5.0) - .pi / 2.0
+                let px = CGFloat(cos(ang)) * 4.4 * s
+                let py = CGFloat(sin(ang)) * 4.4 * s - 2.0 * s
+                let petalRect = CGRect(x: px - 3.6 * s, y: py - 3.6 * s, width: 7.2 * s, height: 7.2 * s)
+                pCtx.fill(
+                    Path(ellipseIn: petalRect),
+                    with: .radialGradient(Gradient(colors: [petalInner, petalOuter]), center: CGPoint(x: px, y: py), startRadius: 0.5, endRadius: 4.0 * s)
+                )
+            }
+            // Golden center & tiny stamen dots
+            pCtx.fill(Path(ellipseIn: CGRect(x: -2.0 * s, y: -4.0 * s, width: 4.0 * s, height: 4.0 * s)), with: .color(Color(red: 1.0, green: 0.86, blue: 0.32)))
         }
+    }
+
+    private func fivePointStarPath(center: CGPoint, outerR: CGFloat, innerR: CGFloat) -> Path {
+        var star = Path()
+        for i in 0..<10 {
+            let ang = -Double.pi / 2.0 + Double(i) * Double.pi / 5.0
+            let rad = (i % 2 == 0) ? outerR : innerR
+            let pt = CGPoint(x: center.x + CGFloat(cos(ang)) * rad, y: center.y + CGFloat(sin(ang)) * rad)
+            if i == 0 { star.move(to: pt) } else { star.addLine(to: pt) }
+        }
+        star.closeSubpath()
+        return star
+    }
+
+    private func drawFestiveMiniNewYearCap(in ctx: inout GraphicsContext, cx: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+        var hCtx = ctx
+        hCtx.translateBy(x: cx, y: topY + 2.5 * s)
+        let navyTop = Color(red: 0.22, green: 0.37, blue: 0.68)
+        let navyDeep = Color(red: 0.10, green: 0.18, blue: 0.38)
+        let gold = Color(red: 0.99, green: 0.84, blue: 0.32)
+        let sway = sin(timeSec * 3.0) * 0.9 * s
+
+        var cone = Path()
+        cone.move(to: CGPoint(x: -11.5 * s, y: 1.2 * s))
+        cone.addLine(to: CGPoint(x: (isSide ? -1.5 : 1.5) * s + sway * 0.4, y: -18.5 * s))
+        cone.addLine(to: CGPoint(x: 11.5 * s, y: 1.2 * s))
+        cone.addQuadCurve(to: CGPoint(x: -11.5 * s, y: 1.2 * s), control: CGPoint(x: 0, y: 3.8 * s))
+        cone.closeSubpath()
+        hCtx.fill(cone, with: .linearGradient(Gradient(colors: [navyTop, navyDeep]), startPoint: CGPoint(x: -10 * s, y: -14 * s), endPoint: CGPoint(x: 10 * s, y: 3 * s)))
+        hCtx.stroke(cone, with: .color(gold.opacity(0.85)), lineWidth: 1.0 * s)
+
+        // Diagonal golden celebratory stripe
+        var stripe = Path()
+        stripe.move(to: CGPoint(x: -7.5 * s, y: -2.0 * s))
+        stripe.addLine(to: CGPoint(x: 4.5 * s, y: -8.2 * s))
+        hCtx.stroke(stripe, with: .color(gold.opacity(0.85)), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+
+        // Champagne-gold ruffled brim
+        let brim = Path(roundedRect: CGRect(x: -13.0 * s, y: -1.4 * s, width: 26.0 * s, height: 5.0 * s), cornerRadius: 2.5 * s)
+        hCtx.fill(brim, with: .color(gold))
+        hCtx.stroke(brim, with: .color(Color(red: 0.72, green: 0.50, blue: 0.10)), lineWidth: 0.85 * s)
+
+        // Sparkling star topper
+        let topX = (isSide ? -1.5 : 1.5) * s + sway * 0.4
+        let topYStar = -19.2 * s
+        let star = fivePointStarPath(center: CGPoint(x: topX, y: topYStar), outerR: 4.8 * s, innerR: 2.1 * s)
+        hCtx.fill(star, with: .color(Color(red: 1.0, green: 0.92, blue: 0.46)))
+        hCtx.stroke(star, with: .color(Color(red: 0.76, green: 0.52, blue: 0.08)), lineWidth: 0.8 * s)
+    }
+
+    private func drawFestiveMiniSpringCap(in ctx: inout GraphicsContext, cx: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
+        var hCtx = ctx
+        hCtx.translateBy(x: cx, y: topY + 2.8 * s)
+        let redLight = Color(red: 0.94, green: 0.24, blue: 0.24)
+        let redDeep = Color(red: 0.68, green: 0.10, blue: 0.14)
+        let gold = Color(red: 0.98, green: 0.82, blue: 0.30)
+
+        var dome = Path()
+        dome.move(to: CGPoint(x: -13.2 * s, y: 1.2 * s))
+        dome.addQuadCurve(to: CGPoint(x: 13.2 * s, y: 1.2 * s), control: CGPoint(x: 0, y: -17.5 * s))
+        dome.closeSubpath()
+        hCtx.fill(dome, with: .linearGradient(Gradient(colors: [redLight, redDeep]), startPoint: CGPoint(x: -10 * s, y: -12 * s), endPoint: CGPoint(x: 10 * s, y: 2 * s)))
+        hCtx.stroke(dome, with: .color(redDeep), lineWidth: 0.95 * s)
+
+        // Golden brocade brim
+        let brim = Path(roundedRect: CGRect(x: -14.2 * s, y: -1.4 * s, width: 28.4 * s, height: 5.0 * s), cornerRadius: 2.5 * s)
+        hCtx.fill(brim, with: .color(gold))
+        hCtx.stroke(brim, with: .color(Color(red: 0.68, green: 0.44, blue: 0.08)), lineWidth: 0.85 * s)
+
+        // Mini gold diamond luck emblem on front
+        let mx: CGFloat = isSide ? 3.0 * s : 0
+        var diamond = Path()
+        diamond.move(to: CGPoint(x: mx, y: -8.6 * s))
+        diamond.addLine(to: CGPoint(x: mx + 3.4 * s, y: -5.2 * s))
+        diamond.addLine(to: CGPoint(x: mx, y: -1.8 * s))
+        diamond.addLine(to: CGPoint(x: mx - 3.4 * s, y: -5.2 * s))
+        diamond.closeSubpath()
+        hCtx.fill(diamond, with: .color(gold))
+
+        // Red silk button knot on crown + tiny swaying tassel
+        hCtx.fill(Path(ellipseIn: CGRect(x: -2.8 * s, y: -11.4 * s, width: 5.6 * s, height: 5.0 * s)), with: .color(redLight))
+        hCtx.stroke(Path(ellipseIn: CGRect(x: -2.8 * s, y: -11.4 * s, width: 5.6 * s, height: 5.0 * s)), with: .color(gold), lineWidth: 0.85 * s)
+        let sway = CGFloat(sin(timeSec * 3.2) * 1.4) * s
+        var tassel = Path()
+        let tx = (isSide ? -12.0 : 12.0) * s
+        tassel.move(to: CGPoint(x: tx, y: 2.4 * s))
+        tassel.addQuadCurve(to: CGPoint(x: tx + (isSide ? -2.5 : 2.5) * s + sway, y: 10.5 * s), control: CGPoint(x: tx + sway * 0.5, y: 6.5 * s))
+        hCtx.stroke(tassel, with: .color(gold), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round))
     }
 
     private func drawFestiveMiniSantaCap(in ctx: inout GraphicsContext, cx: CGFloat, topY: CGFloat, scale s: CGFloat, isSide: Bool) {
@@ -1780,6 +2007,237 @@ struct DabingSpriteCanvas: View {
             spCtx.opacity = tw
             spCtx.draw(Text("✦").font(.system(size: max(6, 8 * s), weight: .bold)).foregroundStyle(Color(red: 1.0, green: 0.95, blue: 0.55)), at: CGPoint(x: 0, y: -19 * s))
 
+        case "newyear_tophat":
+            // Midnight-blue & champagne-gold New Year velvet top hat + golden bow tie & starry capelet
+            var nCtx = ctx
+            nCtx.translateBy(x: cx, y: topY + 2.5 * s)
+            let navyLight = Color(red: 0.21, green: 0.35, blue: 0.66)
+            let navyMain = Color(red: 0.13, green: 0.22, blue: 0.45)
+            let navyDeep = Color(red: 0.08, green: 0.13, blue: 0.28)
+            let goldLight = Color(red: 1.00, green: 0.91, blue: 0.52)
+            let goldMain = Color(red: 0.94, green: 0.74, blue: 0.22)
+            let goldDark = Color(red: 0.66, green: 0.46, blue: 0.08)
+
+            var hatCtx = nCtx
+            hatCtx.rotate(by: .radians(isSide ? -0.05 : -0.07))
+            // Slightly flared tapered crown
+            var crown = Path()
+            crown.move(to: CGPoint(x: -12.5 * s, y: 0.5 * s))
+            crown.addLine(to: CGPoint(x: -14.8 * s, y: -20.5 * s))
+            crown.addQuadCurve(to: CGPoint(x: 14.8 * s, y: -20.5 * s), control: CGPoint(x: 0, y: -23.5 * s))
+            crown.addLine(to: CGPoint(x: 12.5 * s, y: 0.5 * s))
+            crown.closeSubpath()
+            hatCtx.fill(crown, with: .linearGradient(Gradient(colors: [navyLight, navyMain, navyDeep]), startPoint: CGPoint(x: -14 * s, y: -20 * s), endPoint: CGPoint(x: 14 * s, y: 1 * s)))
+            hatCtx.stroke(crown, with: .color(navyDeep), lineWidth: 1.05 * s)
+
+            // Champagne-gold satin ribbon band
+            var band = Path()
+            band.move(to: CGPoint(x: -12.8 * s, y: -5.4 * s))
+            band.addQuadCurve(to: CGPoint(x: 12.8 * s, y: -5.4 * s), control: CGPoint(x: 0, y: -3.2 * s))
+            band.addLine(to: CGPoint(x: 12.5 * s, y: 0.5 * s))
+            band.addQuadCurve(to: CGPoint(x: -12.5 * s, y: 0.5 * s), control: CGPoint(x: 0, y: 2.6 * s))
+            band.closeSubpath()
+            hatCtx.fill(band, with: .linearGradient(Gradient(colors: [goldLight, goldMain, goldDark]), startPoint: CGPoint(x: -12 * s, y: -5 * s), endPoint: CGPoint(x: 12 * s, y: 2 * s)))
+
+            // Gently curved brim with golden edge
+            let brim = Path(ellipseIn: CGRect(x: -20.5 * s, y: -2.4 * s, width: 41.0 * s, height: 7.4 * s))
+            hatCtx.fill(brim, with: .linearGradient(Gradient(colors: [navyLight, navyDeep]), startPoint: CGPoint(x: -18 * s, y: -2 * s), endPoint: CGPoint(x: 18 * s, y: 5 * s)))
+            hatCtx.stroke(brim, with: .color(goldMain.opacity(0.85)), lineWidth: 1.15 * s)
+
+            // Glowing starburst emblem & constellation dots on the hat crown
+            let pulse = 0.65 + 0.35 * sin(timeSec * 4.2)
+            let sx: CGFloat = isSide ? 4.2 * s : 0
+            let sy: CGFloat = -12.4 * s
+            hatCtx.fill(
+                Path(ellipseIn: CGRect(x: sx - 7.5 * s, y: sy - 7.5 * s, width: 15 * s, height: 15 * s)),
+                with: .radialGradient(Gradient(colors: [goldLight.opacity(0.42 * pulse), .clear]), center: CGPoint(x: sx, y: sy), startRadius: 1, endRadius: 7.5 * s)
+            )
+            let star = fivePointStarPath(center: CGPoint(x: sx, y: sy), outerR: 5.0 * s, innerR: 2.2 * s)
+            hatCtx.fill(star, with: .color(goldLight))
+            hatCtx.stroke(star, with: .color(goldDark), lineWidth: 0.75 * s)
+            hatCtx.fill(Path(ellipseIn: CGRect(x: sx - 8.5 * s, y: sy - 3.2 * s, width: 2.0 * s, height: 2.0 * s)), with: .color(goldLight.opacity(0.85 * pulse)))
+            hatCtx.fill(Path(ellipseIn: CGRect(x: sx + 7.0 * s, y: sy + 1.5 * s, width: 1.8 * s, height: 1.8 * s)), with: .color(goldLight.opacity(0.85 * pulse)))
+
+            // Starry navy collar capelet & golden bow tie beneath chin
+            let collarY = (eyeY - topY) + 18 * s
+            var cape = Path()
+            cape.move(to: CGPoint(x: -15.5 * s, y: collarY))
+            cape.addQuadCurve(to: CGPoint(x: 15.5 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 11 * s))
+            cape.addQuadCurve(to: CGPoint(x: -15.5 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 3.2 * s))
+            cape.closeSubpath()
+            nCtx.fill(cape, with: .color(navyMain.opacity(0.94)))
+            nCtx.stroke(cape, with: .color(goldMain), lineWidth: 1.45 * s)
+
+            // Crisp golden pleated bow tie
+            var bowL = Path()
+            bowL.move(to: CGPoint(x: 0, y: collarY + 4.4 * s))
+            bowL.addLine(to: CGPoint(x: -6.8 * s, y: collarY + 1.4 * s))
+            bowL.addLine(to: CGPoint(x: -6.8 * s, y: collarY + 7.4 * s))
+            bowL.closeSubpath()
+            var bowR = Path()
+            bowR.move(to: CGPoint(x: 0, y: collarY + 4.4 * s))
+            bowR.addLine(to: CGPoint(x: 6.8 * s, y: collarY + 1.4 * s))
+            bowR.addLine(to: CGPoint(x: 6.8 * s, y: collarY + 7.4 * s))
+            bowR.closeSubpath()
+            nCtx.fill(bowL, with: .color(goldMain))
+            nCtx.fill(bowR, with: .color(goldMain))
+            nCtx.stroke(bowL, with: .color(goldDark), lineWidth: 0.8 * s)
+            nCtx.stroke(bowR, with: .color(goldDark), lineWidth: 0.8 * s)
+            nCtx.fill(Path(ellipseIn: CGRect(x: -2.2 * s, y: collarY + 2.4 * s, width: 4.4 * s, height: 4.0 * s)), with: .color(goldLight))
+
+        case "fortune_tang":
+            // Traditional auspicious red-gold Chinese melon cap (瓜皮帽) + Tang brocade mandarin collar & frog clasp
+            var tCtx = ctx
+            tCtx.translateBy(x: cx, y: topY + 3.0 * s)
+            let tangRedLight = Color(red: 0.93, green: 0.24, blue: 0.22)
+            let tangRed = Color(red: 0.78, green: 0.13, blue: 0.15)
+            let tangDeep = Color(red: 0.56, green: 0.08, blue: 0.10)
+            let goldLight = Color(red: 1.00, green: 0.88, blue: 0.42)
+            let goldMain = Color(red: 0.93, green: 0.72, blue: 0.18)
+            let goldDark = Color(red: 0.64, green: 0.42, blue: 0.06)
+
+            // Segmented crimson silk melon dome
+            var dome = Path()
+            dome.move(to: CGPoint(x: -16.2 * s, y: 1.5 * s))
+            dome.addQuadCurve(to: CGPoint(x: 16.2 * s, y: 1.5 * s), control: CGPoint(x: 0, y: -22.0 * s))
+            dome.closeSubpath()
+            tCtx.fill(dome, with: .linearGradient(Gradient(colors: [tangRedLight, tangRed, tangDeep]), startPoint: CGPoint(x: -14 * s, y: -14 * s), endPoint: CGPoint(x: 14 * s, y: 3 * s)))
+            tCtx.stroke(dome, with: .color(tangDeep), lineWidth: 1.05 * s)
+
+            // Subtle silk panel seams
+            for seamX in [-6.5, 6.5] as [CGFloat] {
+                var seam = Path()
+                seam.move(to: CGPoint(x: 0, y: -11.5 * s))
+                seam.addQuadCurve(to: CGPoint(x: seamX * s, y: 0.5 * s), control: CGPoint(x: seamX * 0.75 * s, y: -7.5 * s))
+                tCtx.stroke(seam, with: .color(goldMain.opacity(0.42)), lineWidth: 0.9 * s)
+            }
+
+            // Gold-brocade banded rim
+            let cuff = Path(roundedRect: CGRect(x: -17.4 * s, y: -1.8 * s, width: 34.8 * s, height: 6.2 * s), cornerRadius: 3.1 * s)
+            tCtx.fill(cuff, with: .linearGradient(Gradient(colors: [goldLight, goldMain, goldDark]), startPoint: CGPoint(x: -16 * s, y: -1.5 * s), endPoint: CGPoint(x: 16 * s, y: 4.5 * s)))
+            tCtx.stroke(cuff, with: .color(goldDark), lineWidth: 0.95 * s)
+            var cuffLine = Path()
+            cuffLine.move(to: CGPoint(x: -13.5 * s, y: 1.3 * s))
+            cuffLine.addLine(to: CGPoint(x: 13.5 * s, y: 1.3 * s))
+            tCtx.stroke(cuffLine, with: .color(tangRed.opacity(0.75)), style: StrokeStyle(lineWidth: 1.1 * s, dash: [2.8 * s, 2.8 * s]))
+
+            // Forehead golden medallion with crimson fortune diamond
+            let fx: CGFloat = isSide ? 4.5 * s : 0
+            let medallion = Path(ellipseIn: CGRect(x: fx - 4.4 * s, y: -8.6 * s, width: 8.8 * s, height: 8.8 * s))
+            tCtx.fill(medallion, with: .color(goldLight))
+            tCtx.stroke(medallion, with: .color(goldDark), lineWidth: 0.9 * s)
+            var innerD = Path()
+            innerD.move(to: CGPoint(x: fx, y: -7.1 * s))
+            innerD.addLine(to: CGPoint(x: fx + 2.8 * s, y: -4.2 * s))
+            innerD.addLine(to: CGPoint(x: fx, y: -1.3 * s))
+            innerD.addLine(to: CGPoint(x: fx - 2.8 * s, y: -4.2 * s))
+            innerD.closeSubpath()
+            tCtx.fill(innerD, with: .color(tangRed))
+
+            // Top silk button knot + swaying braided side tassel
+            tCtx.fill(Path(ellipseIn: CGRect(x: -3.4 * s, y: -14.5 * s, width: 6.8 * s, height: 5.8 * s)), with: .color(tangRedLight))
+            tCtx.stroke(Path(ellipseIn: CGRect(x: -3.4 * s, y: -14.5 * s, width: 6.8 * s, height: 5.8 * s)), with: .color(goldLight), lineWidth: 1.0 * s)
+            let sway = CGFloat(sin(timeSec * 3.1) * 1.5) * s
+            let tx: CGFloat = (isSide ? -15.5 : 15.5) * s
+            var braid = Path()
+            braid.move(to: CGPoint(x: tx, y: 2.8 * s))
+            braid.addQuadCurve(to: CGPoint(x: tx + (isSide ? -3.0 : 3.0) * s + sway, y: 14.5 * s), control: CGPoint(x: tx + sway * 0.5, y: 8.5 * s))
+            tCtx.stroke(braid, with: .color(tangRed), style: StrokeStyle(lineWidth: 2.3 * s, lineCap: .round))
+            tCtx.fill(Path(ellipseIn: CGRect(x: tx + (isSide ? -3.0 : 3.0) * s + sway - 2.2 * s, y: 12.6 * s, width: 4.4 * s, height: 4.4 * s)), with: .color(goldMain))
+
+            // Mandarin brocade collar & traditional golden frog clasp (盘扣)
+            let collarY = (eyeY - topY) + 18 * s
+            var collar = Path()
+            collar.move(to: CGPoint(x: -16.0 * s, y: collarY))
+            collar.addQuadCurve(to: CGPoint(x: 16.0 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 11.5 * s))
+            collar.addQuadCurve(to: CGPoint(x: -16.0 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 3.0 * s))
+            collar.closeSubpath()
+            tCtx.fill(collar, with: .color(tangRed.opacity(0.95)))
+            tCtx.stroke(collar, with: .color(goldMain), lineWidth: 1.5 * s)
+            // Traditional horizontal golden frog clasp
+            var frog = Path()
+            frog.move(to: CGPoint(x: -5.4 * s, y: collarY + 5.2 * s))
+            frog.addLine(to: CGPoint(x: 5.4 * s, y: collarY + 5.2 * s))
+            tCtx.stroke(frog, with: .color(goldLight), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round))
+            tCtx.fill(Path(ellipseIn: CGRect(x: -1.8 * s, y: collarY + 3.4 * s, width: 3.6 * s, height: 3.6 * s)), with: .color(goldLight))
+            tCtx.fill(Path(ellipseIn: CGRect(x: -6.4 * s, y: collarY + 3.8 * s, width: 2.8 * s, height: 2.8 * s)), with: .color(goldMain))
+            tCtx.fill(Path(ellipseIn: CGRect(x: 3.6 * s, y: collarY + 3.8 * s, width: 2.8 * s, height: 2.8 * s)), with: .color(goldMain))
+
+        case "spring_lion":
+            // Adorable plush Chinese Lion Dance hood (新春醒狮贺岁装) + auspicious cloud cape & golden bell
+            var lCtx = ctx
+            lCtx.translateBy(x: cx, y: topY + 3.6 * s)
+            let lionRedLight = Color(red: 0.96, green: 0.25, blue: 0.22)
+            let lionRed = Color(red: 0.82, green: 0.13, blue: 0.15)
+            let lionDeep = Color(red: 0.58, green: 0.08, blue: 0.10)
+            let goldLight = Color(red: 1.00, green: 0.91, blue: 0.48)
+            let goldMain = Color(red: 0.95, green: 0.75, blue: 0.18)
+            let goldDark = Color(red: 0.68, green: 0.45, blue: 0.06)
+            let earWiggle = sin(timeSec * 4.4) * 0.10
+
+            // Twin perky lion ears wiggling joyfully behind the dome
+            for side in [-1.0, 1.0] as [CGFloat] {
+                var eCtx = lCtx
+                eCtx.translateBy(x: side * (isSide ? 9.5 : 13.5) * s, y: -11.5 * s)
+                eCtx.rotate(by: .radians(Double(side) * (0.28 + earWiggle)))
+                let outerEar = Path(ellipseIn: CGRect(x: -5.2 * s, y: -6.5 * s, width: 10.4 * s, height: 11.0 * s))
+                eCtx.fill(outerEar, with: .color(lionRed))
+                eCtx.stroke(outerEar, with: .color(goldMain), lineWidth: 1.15 * s)
+                let innerEar = Path(ellipseIn: CGRect(x: -2.8 * s, y: -3.8 * s, width: 5.6 * s, height: 6.2 * s))
+                eCtx.fill(innerEar, with: .color(goldLight))
+            }
+
+            // Plush crimson lion hood dome
+            var hood = Path()
+            hood.move(to: CGPoint(x: -17.5 * s, y: 1.6 * s))
+            hood.addCurve(to: CGPoint(x: 17.5 * s, y: 1.6 * s), control1: CGPoint(x: -17.5 * s, y: -22.0 * s), control2: CGPoint(x: 17.5 * s, y: -22.0 * s))
+            hood.closeSubpath()
+            lCtx.fill(hood, with: .linearGradient(Gradient(colors: [lionRedLight, lionRed, lionDeep]), startPoint: CGPoint(x: -15 * s, y: -17 * s), endPoint: CGPoint(x: 15 * s, y: 4 * s)))
+            lCtx.stroke(hood, with: .color(lionDeep), lineWidth: 1.1 * s)
+
+            // Fluffy cream-white & golden fur pom-pom ruff along the brow
+            let ruffPositions: [CGFloat] = [-14.0, -7.2, 0.0, 7.2, 14.0]
+            for rx in ruffPositions {
+                let puff = Path(ellipseIn: CGRect(x: rx * s - 4.8 * s, y: -2.4 * s, width: 9.6 * s, height: 7.4 * s))
+                lCtx.fill(puff, with: .color(whiteMain))
+                lCtx.stroke(puff, with: .color(goldMain.opacity(0.65)), lineWidth: 0.85 * s)
+            }
+
+            // Cute miniature lion eyes & golden brow scrolls on the hood front
+            let faceOffset: CGFloat = isSide ? 3.5 * s : 0
+            let eyeSep: CGFloat = isSide ? 5.2 * s : 6.6 * s
+            for side in [-1.0, 1.0] as [CGFloat] {
+                let ex = faceOffset + side * eyeSep
+                let ey = -7.2 * s
+                lCtx.fill(Path(ellipseIn: CGRect(x: ex - 3.3 * s, y: ey - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(whiteMain))
+                lCtx.stroke(Path(ellipseIn: CGRect(x: ex - 3.3 * s, y: ey - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(goldMain), lineWidth: 0.9 * s)
+                lCtx.fill(Path(ellipseIn: CGRect(x: ex - 1.7 * s, y: ey - 1.7 * s, width: 3.4 * s, height: 3.4 * s)), with: .color(eyeDark))
+                lCtx.fill(Path(ellipseIn: CGRect(x: ex - 0.9 * s, y: ey - 1.4 * s, width: 1.2 * s, height: 1.2 * s)), with: .color(.white))
+            }
+            // Golden forehead mirror / auspicious emblem
+            let mirror = Path(ellipseIn: CGRect(x: faceOffset - 3.0 * s, y: -15.5 * s, width: 6.0 * s, height: 6.0 * s))
+            lCtx.fill(mirror, with: .radialGradient(Gradient(colors: [.white, goldLight, goldMain]), center: CGPoint(x: faceOffset - 0.8 * s, y: -13.2 * s), startRadius: 0.5, endRadius: 3.4 * s))
+            lCtx.stroke(mirror, with: .color(goldDark), lineWidth: 0.85 * s)
+
+            // Bouncy golden plush pom-pom atop the lion crown
+            let pomBob = CGFloat(sin(timeSec * 4.2) * 1.1) * s
+            let topPom = Path(ellipseIn: CGRect(x: -4.2 * s, y: -22.8 * s + pomBob, width: 8.4 * s, height: 8.4 * s))
+            lCtx.fill(topPom, with: .radialGradient(Gradient(colors: [goldLight, goldMain]), center: CGPoint(x: -1.2 * s, y: -19.8 * s + pomBob), startRadius: 1, endRadius: 4.6 * s))
+            lCtx.stroke(topPom, with: .color(goldDark), lineWidth: 0.9 * s)
+
+            // Auspicious cloud capelet & golden jingle bell
+            let collarY = (eyeY - topY) + 18 * s
+            var cape = Path()
+            cape.move(to: CGPoint(x: -16.5 * s, y: collarY))
+            cape.addQuadCurve(to: CGPoint(x: 16.5 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 12 * s))
+            cape.addQuadCurve(to: CGPoint(x: -16.5 * s, y: collarY), control: CGPoint(x: 0, y: collarY + 3.2 * s))
+            cape.closeSubpath()
+            lCtx.fill(cape, with: .color(lionRed.opacity(0.95)))
+            lCtx.stroke(cape, with: .color(goldLight), lineWidth: 1.7 * s)
+            let bell = Path(ellipseIn: CGRect(x: -3.2 * s, y: collarY + 2.4 * s, width: 6.4 * s, height: 6.4 * s))
+            lCtx.fill(bell, with: .radialGradient(Gradient(colors: [goldLight, goldMain]), center: CGPoint(x: -0.8 * s, y: collarY + 4.4 * s), startRadius: 0.5, endRadius: 3.6 * s))
+            lCtx.stroke(bell, with: .color(goldDark), lineWidth: 0.95 * s)
+
         default:
             break
         }
@@ -1935,8 +2393,21 @@ struct DabingSpriteCanvas: View {
 
         if scarf.sparkle {
             let spA = 0.55 + 0.45 * sin(timeSec * 3.4)
-            ctx.fill(Path(ellipseIn: CGRect(x: -s * 0.19, y: -s * 0.03, width: s * 0.10, height: s * 0.10)), with: .color(Color(red: 1, green: 0.98, blue: 0.88).opacity(spA)))
-            ctx.fill(Path(ellipseIn: CGRect(x: s * 0.10, y: s * 0.04, width: s * 0.08, height: s * 0.08)), with: .color(Color(red: 1, green: 0.98, blue: 0.88).opacity(spA)))
+            let sparkleCol: Color = scarf.id == "crimson_gold"
+                ? Color(red: 1.0, green: 0.89, blue: 0.42)
+                : (scarf.id == "starry_midnight" ? Color(red: 0.92, green: 0.97, blue: 1.0) : Color(red: 1, green: 0.98, blue: 0.88))
+            ctx.fill(Path(ellipseIn: CGRect(x: -s * 0.19, y: -s * 0.03, width: s * 0.10, height: s * 0.10)), with: .color(sparkleCol.opacity(spA)))
+            ctx.fill(Path(ellipseIn: CGRect(x: s * 0.10, y: s * 0.04, width: s * 0.08, height: s * 0.08)), with: .color(sparkleCol.opacity(spA)))
+            if scarf.id == "crimson_gold" {
+                // Festive golden brocade stripe along the wrap
+                var trim = Path()
+                trim.move(to: CGPoint(x: -s * 0.34, y: s * 0.01))
+                trim.addQuadCurve(to: CGPoint(x: s * 0.32, y: s * 0.02), control: CGPoint(x: 0, y: s * 0.10))
+                ctx.stroke(trim, with: .color(sparkleCol.opacity(0.72)), style: StrokeStyle(lineWidth: max(1.0, s * 0.055), lineCap: .round, dash: [s * 0.10, s * 0.09]))
+            } else if scarf.id == "starry_midnight" {
+                // Tiny twinkling star accent on midnight-blue scarf
+                ctx.fill(Path(ellipseIn: CGRect(x: -s * 0.04, y: s * 0.06, width: s * 0.075, height: s * 0.075)), with: .color(Color(red: 1.0, green: 0.90, blue: 0.46).opacity(spA)))
+            }
         }
     }
 

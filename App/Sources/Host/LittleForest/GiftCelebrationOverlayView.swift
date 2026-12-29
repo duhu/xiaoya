@@ -158,7 +158,8 @@ struct GiftCelebrationOverlayView: View {
                     snackFlight: nil,
                     particles: [],
                     voiceVisualState: dabing.voiceVisualState,
-                    voiceLevel: dabing.voiceLevel
+                    voiceLevel: dabing.voiceLevel,
+                    activeFestival: XiaoyaSeasonalTheme.shared.activeFestival
                 )
                 .frame(width: 176, height: 146)
                 .scaleEffect(1.16)

@@ -1371,11 +1371,13 @@ public enum DabingVoiceFastPathMatcher {
     }
 
     private static func extractStyleChange(from text: String) -> (scarfId: String?, accessory: String?)? {
-        let wantsStyle = containsAny(text, ["换", "戴", "摘", "围巾", "眼镜", "蝴蝶结", "睡帽", "嫩芽"])
+        let wantsStyle = containsAny(text, ["换", "戴", "摘", "围巾", "眼镜", "蝴蝶结", "睡帽", "嫩芽", "灯笼", "星箍", "发箍", "红梅", "梅花"])
         guard wantsStyle else { return nil }
 
         var scarfId: String? = nil
         if text.contains("灰蓝") || text.contains("原版") { scarfId = "classic" }
+        else if text.contains("福红") || text.contains("新春红") || text.contains("中国红") { scarfId = "crimson_gold" }
+        else if text.contains("星蓝") || text.contains("跨年蓝") || text.contains("星空蓝") { scarfId = "starry_midnight" }
         else if text.contains("苹果红") || (text.contains("红") && text.contains("围巾")) { scarfId = "apple" }
         else if text.contains("蜜桃") || text.contains("粉") { scarfId = "peach" }
         else if text.contains("橙") || text.contains("橘") { scarfId = "orange" }
@@ -1384,7 +1386,7 @@ public enum DabingVoiceFastPathMatcher {
         else if text.contains("星光") || text.contains("金") { scarfId = "starfruit" }
 
         var accessory: String? = nil
-        if text.contains("摘") && containsAny(text, ["头饰", "眼镜", "蝴蝶结", "睡帽", "嫩芽"]) {
+        if text.contains("摘") && containsAny(text, ["头饰", "眼镜", "蝴蝶结", "睡帽", "嫩芽", "灯笼", "星箍", "发箍", "红梅", "梅花"]) {
             accessory = "none"
         } else if text.contains("眼镜") {
             accessory = "glasses"
@@ -1394,6 +1396,12 @@ public enum DabingVoiceFastPathMatcher {
             accessory = "sleepCap"
         } else if text.contains("嫩芽") || text.contains("小草") {
             accessory = "sprout"
+        } else if text.contains("灯笼") {
+            accessory = "lanternPin"
+        } else if text.contains("星箍") || text.contains("星星发箍") || text.contains("发箍") {
+            accessory = "starHeadband"
+        } else if text.contains("红梅") || text.contains("梅花") {
+            accessory = "plumBlossom"
         }
 
         if scarfId == nil && accessory == nil { return nil }

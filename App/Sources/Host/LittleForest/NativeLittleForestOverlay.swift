@@ -331,9 +331,9 @@ struct NativeLittleForestOverlay: View {
                                 Button {
                                     seasonalTheme.cycleMode()
                                 } label: {
-                                    Label(seasonalTheme.badgeLabel, systemImage: seasonalTheme.isChristmasSeason ? "snowflake" : seasonalTheme.mode.symbol)
+                                    Label(seasonalTheme.badgeLabel, systemImage: seasonalTheme.badgeSymbol)
                                 }
-                                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: seasonalTheme.isChristmasSeason, compact: true))
+                                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, isActive: seasonalTheme.isFestiveSeason, compact: true))
                                 .help(seasonalTheme.tooltipText)
 
                                 Button {
@@ -634,9 +634,10 @@ struct NativeLittleForestOverlay: View {
     private func scarfChoice(_ scarf: ForestScarfOption) -> some View {
         let wearing = dabingPet.profile.scarfId == scarf.id
         let unlocked = store.snapshot.unlockedScarves.contains(scarf.id)
-        let count = scarf.speciesId.flatMap { store.snapshot.basket[$0]?.availableCount } ?? 0
+        let count = scarf.speciesId.flatMap { store.snapshot.basket[$0]?.availableCount } ?? store.totalAvailableFruits
         let price = store.snapshot.learningCards?.price(for: "scarf")
-        let cost = store.snapshot.cardsOnly ? price.map { "\($0) 张卡" } ?? "待定价" : (count > 0 ? "可染" : "需 1 果")
+        let legacyNeed = scarf.speciesId == nil ? "任 1 果" : "需 1 果"
+        let cost = store.snapshot.cardsOnly ? price.map { "\($0) 张卡" } ?? "待定价" : (count > 0 ? "可染" : legacyNeed)
 
         return Group {
             if store.cardPurchaseInFlight {
@@ -701,7 +702,7 @@ struct NativeLittleForestOverlay: View {
         let feedable = avail > 0
         let canLocate = !feedable && locatableTree != nil
         let clickable = feedable || canLocate
-        let title = unlocked ? sp.fruitName : (sp.id == "christmas" ? "稀有圣诞树" : (sp.rare ? "稀有星光果" : "神秘果树"))
+        let title = unlocked ? sp.fruitName : (sp.id == "christmas" ? "稀有圣诞树" : (sp.id == "kumquat" ? "稀有金桔树" : (sp.rare ? "稀有星光果" : "神秘果树")))
         let statusText: String = {
             if feedable { return "余 \(avail) · 喂大饼" }
             if picked > 0 { return canLocate ? "累计摘 \(picked) · 查看" : "累计摘 \(picked)" }
@@ -722,35 +723,35 @@ struct NativeLittleForestOverlay: View {
                 inspectedTreeId = tree.id
             }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ZStack {
                     if feedable || canLocate {
                         Circle()
                             .fill(brandAccent.opacity(feedable ? 0.10 : 0.07))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 26, height: 26)
                     }
                     XiaoyaFruitGlyph(
                         speciesId: sp.id,
                         unlocked: unlocked,
                         tint: feedable ? brandAccent : (unlocked ? ink : XiaoyaPalette.tertiaryInk),
-                        size: 18
+                        size: 17
                     )
                 }
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
-                        .font(.system(size: 14, weight: clickable ? .semibold : .medium, design: .rounded))
+                        .font(.system(size: 13.5, weight: clickable ? .semibold : .medium, design: .rounded))
                         .foregroundStyle(unlocked ? ink : muted)
                         .lineLimit(1)
                     Text(statusText)
-                        .font(.system(size: 13.5, weight: clickable ? .medium : .regular, design: .rounded))
+                        .font(.system(size: 13, weight: clickable ? .medium : .regular, design: .rounded))
                         .foregroundStyle(feedable ? XiaoyaAccentContrast(brandAccent).onPaper : (canLocate ? muted : XiaoyaPalette.tertiaryInk))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity)
             .background(

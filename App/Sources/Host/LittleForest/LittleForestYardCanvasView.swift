@@ -141,26 +141,108 @@ struct LittleForestYardCanvasView: View {
             }
         }
 
-        // 4. Tap Food Dish, Cushion, or Seasonal Snowman
-        if seasonalTheme.isChristmasSeason {
-            let sm = ForestYardGeometry.snowmanSpot
+        // 4. Tap Food Dish, Cushion, Seasonal Stage Prop, or Zone 5 Interactive Props
+        let festival = seasonalTheme.activeFestival
+        if festival != .none {
+            let sm = ForestYardGeometry.festiveStageSpot
             let smSc = ForestYardGeometry.depthScale(y: Double(sm.y))
-            if hypot(Double(wp.x) - Double(sm.x), Double(wp.y) - (Double(sm.y) - 42 * smSc)) <= 54 * smSc {
-                sim.triggerSnowmanWobble()
-                dabingPet.performHaptic(.alignment)
-                if let chime = NSSound(named: NSSound.Name("Glass")) {
-                    chime.volume = 0.28
-                    chime.play()
+            if hypot(Double(wp.x) - Double(sm.x), Double(wp.y) - (Double(sm.y) - 42 * smSc)) <= 58 * smSc {
+                switch festival {
+                case .christmas:
+                    sim.triggerSnowmanWobble()
+                    dabingPet.performHaptic(.alignment)
+                    if let chime = NSSound(named: NSSound.Name("Glass")) {
+                        chime.volume = 0.28
+                        chime.play()
+                    }
+                    let lines = [
+                        "小雪人抖了抖身上的雪花，祝你圣诞快乐！",
+                        "叮叮当！小雪人悄悄给你送来一点冬日好运～",
+                        "小雪人围着暖红围巾，陪你和大饼一起长大！"
+                    ]
+                    store.showToast(lines.randomElement() ?? lines[0])
+                case .newYear:
+                    sim.launchFireworkVolley(fromWorldX: Double(sm.x), y: Double(sm.y), count: 3, releaseLantern: true)
+                    dabingPet.performHaptic(.levelChange)
+                    if let chime = NSSound(named: NSSound.Name("Hero")) {
+                        chime.volume = 0.30
+                        chime.play()
+                    }
+                    let lines = [
+                        "砰！跨年星愿烟花升空啦，祝你新的一年闪闪发光！",
+                        "2027 新岁启程！大饼和小森林陪你一起收获满满！",
+                        "金色礼花绽放！元旦快乐，每天都要元气满满～"
+                    ]
+                    store.showToast(lines.randomElement() ?? lines[0])
+                case .springFestival:
+                    sim.triggerSpringDrumBeat()
+                    dabingPet.performHaptic(.levelChange)
+                    if let chime = NSSound(named: NSSound.Name("Hero")) {
+                        chime.volume = 0.30
+                        chime.play()
+                    }
+                    let lines = [
+                        "咚咚锵！敲响新春福鼓，祝你新的一年大吉大利、学业棒棒！",
+                        "红灯笼高高挂，福鼓一响，好运和好成绩全都来报到！",
+                        "过年好呀！大饼摇头晃脑祝你新春快乐、万事顺意！"
+                    ]
+                    store.showToast(lines.randomElement() ?? lines[0])
+                case .none:
+                    break
                 }
-                let lines = [
-                    "小雪人抖了抖身上的雪花，祝你圣诞快乐！",
-                    "叮叮当！小雪人悄悄给你送来一点冬日好运～",
-                    "小雪人围着暖红围巾，陪你和大饼一起长大！"
-                ]
-                store.showToast(lines.randomElement() ?? lines[0])
                 return
             }
         }
+
+        // 4b. Zone 5: Interactive Wish Wind Chime Rack
+        let chimeSpot = ForestYardGeometry.windChimeRackSpot
+        let chimeSc = ForestYardGeometry.depthScale(y: Double(chimeSpot.y))
+        if hypot(Double(wp.x) - Double(chimeSpot.x), Double(wp.y) - (Double(chimeSpot.y) - 52 * chimeSc)) <= 56 * chimeSc {
+            sim.triggerWindChime()
+            dabingPet.performHaptic(.alignment)
+            if let chime = NSSound(named: NSSound.Name("Glass")) {
+                chime.volume = 0.28
+                chime.play()
+            }
+            let chimeLines: [String] = festival == .springFestival
+                ? [
+                    "叮咚～风铃带着红绸福签轻轻摇晃：新岁平安喜乐！",
+                    "清脆风铃响起，把你的新春心愿吹向漫天红梅～",
+                    "福签微晃：认真坚持的每一天，都会开出最美的花！"
+                ]
+                : (festival == .newYear
+                    ? [
+                        "叮咚～跨年许愿风铃响起，祝你新的一年万事可期！",
+                        "微风吹动星愿风铃，把你的 2027 新年目标记下来啦～",
+                    ]
+                    : [
+                        "叮咚～清风拂过梅亭风铃，带来满满好心情！",
+                        "许愿风铃轻轻摇晃，今天的专注也会顺顺利利～",
+                        "风铃叮咚作响，大饼在亭边摇尾巴听得好开心！"
+                    ])
+            store.showToast(chimeLines.randomElement() ?? chimeLines[0])
+            return
+        }
+
+        // 4c. Zone 5: Interactive Starlight Firework & Sky Lantern Terrace Stand
+        let fwSpot = ForestYardGeometry.fireworkStandSpot
+        let fwSc = ForestYardGeometry.depthScale(y: Double(fwSpot.y))
+        if hypot(Double(wp.x) - Double(fwSpot.x), Double(wp.y) - (Double(fwSpot.y) - 34 * fwSc)) <= 56 * fwSc {
+            sim.launchFireworkVolley(fromWorldX: Double(fwSpot.x), y: Double(fwSpot.y), count: 3, releaseLantern: true)
+            dabingPet.performHaptic(.levelChange)
+            if let chime = NSSound(named: NSSound.Name("Hero")) {
+                chime.volume = 0.28
+                chime.play()
+            }
+            let fwLines = [
+                "嗖——星愿烟花在梅亭上空绽放啦，还有一盏许愿灯冉冉升空！",
+                "漫天礼花为你点亮！快和大饼一起许个愿望吧～",
+                "烟花升空，孔明灯飘向远山，今晚的小森林格外浪漫！"
+            ]
+            store.showToast(fwLines.randomElement() ?? fwLines[0])
+            return
+        }
+
         if hypot(Double(wp.x) - 255, Double(wp.y) - 745) <= 46 {
             sim.sendToDish()
             return
@@ -184,10 +266,10 @@ struct LittleForestYardCanvasView: View {
         let tod = ForestTimeOfDay.resolve(sim.skyAtmosphere)
         let palette = ForestPainterlyPalette.forTimeOfDay(tod)
         let assets = assetCache.sceneAssets(for: tod)
-        let isChristmas = seasonalTheme.isChristmasSeason
+        let festival = seasonalTheme.activeFestival
 
         // 1. Painterly Sky, Double Radial Sun Glow / Night Sky, Volumetric Cumulus Clouds & 3-Layer Parallax Mountains
-        drawSkyAndHills(in: rawCtx, size: size, timeSec: timeSec, tod: tod, palette: palette, assets: assets)
+        drawSkyAndHills(in: rawCtx, size: size, timeSec: timeSec, tod: tod, palette: palette, assets: assets, festival: festival)
 
         // World-space transformed context
         var wCtx = rawCtx
@@ -195,7 +277,7 @@ struct LittleForestYardCanvasView: View {
         wCtx.scaleBy(x: sim.zoom, y: sim.zoom)
         wCtx.translateBy(x: -sim.camX, y: -sim.camY)
 
-        drawCourtyardGround(in: wCtx, viewSize: size, timeSec: timeSec, tod: tod, palette: palette, assets: assets)
+        drawCourtyardGround(in: wCtx, viewSize: size, timeSec: timeSec, tod: tod, palette: palette, assets: assets, festival: festival)
         drawPicnicMat(in: wCtx, x: 1045, y: 848)
         drawLotusPond(in: wCtx, x: 1235, y: 835, timeSec: timeSec, tod: tod, palette: palette)
         drawAnimatedWildflowerAccents(in: wCtx, timeSec: timeSec, tod: tod, palette: palette)
@@ -224,22 +306,36 @@ struct LittleForestYardCanvasView: View {
             let draw: (GraphicsContext) -> Void
         }
         let bridgeX = ForestPainterlyAssetCache.streamCenterX(worldY: 668)
+        let pavSpot = ForestYardGeometry.pavilionSpot
+        let chimeSpot = ForestYardGeometry.windChimeRackSpot
+        let fwSpot = ForestYardGeometry.fireworkStandSpot
         var queue: [DrawEntry] = [
             DrawEntry(footY: 468) { drawWindmill(in: $0, x: 485, y: 468, timeSec: timeSec, tod: tod, palette: palette) },
-            DrawEntry(footY: 525) { drawDoghouse(in: $0, x: 345, y: 525, timeSec: timeSec, tod: tod, palette: palette, isChristmas: isChristmas) },
+            DrawEntry(footY: 525) { drawDoghouse(in: $0, x: 345, y: 525, timeSec: timeSec, tod: tod, palette: palette, festival: festival) },
             DrawEntry(footY: 588) { drawSignpost(in: $0, x: 1455, y: 588, title: "阳光果坡", tod: tod, palette: palette) },
             DrawEntry(footY: 616) { drawSignpost(in: $0, x: bridgeX - 118, y: 616, title: "晴空花原", tod: tod, palette: palette) },
+            DrawEntry(footY: 608) { drawSignpost(in: $0, x: 3155, y: 608, title: "梅亭星畔", tod: tod, palette: palette) },
             DrawEntry(footY: 745) { drawFoodDish(in: $0, x: 255, y: 745, palette: palette) },
             DrawEntry(footY: 795) { drawToyBasket(in: $0, x: 455, y: 795, palette: palette) },
             DrawEntry(footY: 765) { drawSideTable(in: $0, x: 635, y: 765, palette: palette) },
             DrawEntry(footY: 495) { drawGardenBench(in: $0, x: 960, y: 495, tod: tod, palette: palette) },
             DrawEntry(footY: 785) { drawBirdbath(in: $0, x: 1755, y: 785, tod: tod, palette: palette) },
-            DrawEntry(footY: 562) { drawGardenLantern(in: $0, x: 938, y: 562, lit: tod.isLanternLit, timeSec: timeSec, phase: 0.0, palette: palette) },
-            DrawEntry(footY: 752) { drawGardenLantern(in: $0, x: 956, y: 752, lit: tod.isLanternLit, timeSec: timeSec, phase: 1.4, palette: palette) },
-            DrawEntry(footY: 566) { drawGardenLantern(in: $0, x: 1304, y: 566, lit: tod.isLanternLit, timeSec: timeSec, phase: 2.6, palette: palette) },
-            DrawEntry(footY: 726) { drawGardenLantern(in: $0, x: 1396, y: 726, lit: tod.isLanternLit, timeSec: timeSec, phase: 3.8, palette: palette) },
-            DrawEntry(footY: 630) { drawGardenLantern(in: $0, x: bridgeX - 78, y: 630, lit: tod.isLanternLit, timeSec: timeSec, phase: 1.9, palette: palette) },
-            DrawEntry(footY: 696) { drawGardenLantern(in: $0, x: bridgeX + 82, y: 696, lit: tod.isLanternLit, timeSec: timeSec, phase: 4.3, palette: palette) },
+            DrawEntry(footY: 562) { drawGardenLantern(in: $0, x: 938, y: 562, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 0.0, palette: palette, festival: festival) },
+            DrawEntry(footY: 752) { drawGardenLantern(in: $0, x: 956, y: 752, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 1.4, palette: palette, festival: festival) },
+            DrawEntry(footY: 566) { drawGardenLantern(in: $0, x: 1304, y: 566, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 2.6, palette: palette, festival: festival) },
+            DrawEntry(footY: 726) { drawGardenLantern(in: $0, x: 1396, y: 726, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 3.8, palette: palette, festival: festival) },
+            DrawEntry(footY: 630) { drawGardenLantern(in: $0, x: bridgeX - 78, y: 630, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 1.9, palette: palette, festival: festival) },
+            DrawEntry(footY: 696) { drawGardenLantern(in: $0, x: bridgeX + 82, y: 696, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 4.3, palette: palette, festival: festival) },
+            // Zone 5: 梅亭星畔 (Bamboo, Winter Red Plum Trees, Viewing Pavilion, Wind Chime Rack, Starlight Firework Terrace)
+            DrawEntry(footY: 488) { drawBambooCluster(in: $0, x: 3405, y: 488, timeSec: timeSec, tod: tod, seed: 11) },
+            DrawEntry(footY: 496) { drawBambooCluster(in: $0, x: 3792, y: 496, timeSec: timeSec, tod: tod, seed: 29) },
+            DrawEntry(footY: 522) { drawWinterPlumTree(in: $0, x: 3452, y: 522, timeSec: timeSec, tod: tod, palette: palette, flip: false, festival: festival) },
+            DrawEntry(footY: 530) { drawWinterPlumTree(in: $0, x: 3748, y: 530, timeSec: timeSec, tod: tod, palette: palette, flip: true, festival: festival) },
+            DrawEntry(footY: Double(pavSpot.y)) { drawViewingPavilion(in: $0, x: Double(pavSpot.x), y: Double(pavSpot.y), timeSec: timeSec, tod: tod, palette: palette, festival: festival) },
+            DrawEntry(footY: 632) { drawGardenLantern(in: $0, x: 3245, y: 632, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 2.2, palette: palette, festival: festival) },
+            DrawEntry(footY: 734) { drawGardenLantern(in: $0, x: 3530, y: 734, lit: tod.isLanternLit || festival == .springFestival, timeSec: timeSec, phase: 5.1, palette: palette, festival: festival) },
+            DrawEntry(footY: Double(chimeSpot.y)) { drawWindChimeRack(in: $0, x: Double(chimeSpot.x), y: Double(chimeSpot.y), timeSec: timeSec, tod: tod, palette: palette, festival: festival) },
+            DrawEntry(footY: Double(fwSpot.y)) { drawFireworkStand(in: $0, x: Double(fwSpot.x), y: Double(fwSpot.y), timeSec: timeSec, tod: tod, palette: palette, festival: festival) },
             DrawEntry(footY: sim.dogY) { drawYardDabing(in: $0, timeSec: timeSec) },
             DrawEntry(footY: sim.bird.flying ? 9999 : sim.bird.y + 1) { drawBird(in: $0, timeSec: timeSec) },
         ]
@@ -247,18 +343,29 @@ struct LittleForestYardCanvasView: View {
         for tree in store.snapshot.trees {
             let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
             let ripe = store.snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }
-            queue.append(DrawEntry(footY: pos.y) { drawWorldTree(in: $0, tree: tree, ripeFruits: ripe, timeSec: timeSec, tod: tod) })
+            queue.append(DrawEntry(footY: pos.y) { drawWorldTree(in: $0, tree: tree, ripeFruits: ripe, timeSec: timeSec, tod: tod, festival: festival) })
         }
 
         for seed in store.snapshot.fruits where seed.state == .fallen {
             queue.append(DrawEntry(footY: seed.groundY) { drawFallenSeed(in: $0, seed: seed, timeSec: timeSec, palette: palette) })
         }
 
-        if isChristmas {
-            let sm = ForestYardGeometry.snowmanSpot
-            queue.append(DrawEntry(footY: Double(sm.y)) {
-                drawWinterSnowman(in: $0, x: Double(sm.x), y: Double(sm.y), timeSec: timeSec, tod: tod, palette: palette)
+        let stageSpot = ForestYardGeometry.festiveStageSpot
+        switch festival {
+        case .christmas:
+            queue.append(DrawEntry(footY: Double(stageSpot.y)) {
+                drawWinterSnowman(in: $0, x: Double(stageSpot.x), y: Double(stageSpot.y), timeSec: timeSec, tod: tod, palette: palette)
             })
+        case .newYear:
+            queue.append(DrawEntry(footY: Double(stageSpot.y)) {
+                drawNewYearFireworkBox(in: $0, x: Double(stageSpot.x), y: Double(stageSpot.y), timeSec: timeSec, tod: tod, palette: palette)
+            })
+        case .springFestival:
+            queue.append(DrawEntry(footY: Double(stageSpot.y)) {
+                drawSpringFestivalDrumAndStall(in: $0, x: Double(stageSpot.x), y: Double(stageSpot.y), timeSec: timeSec, tod: tod, palette: palette)
+            })
+        case .none:
+            break
         }
 
         if sim.ball.active {
@@ -272,6 +379,10 @@ struct LittleForestYardCanvasView: View {
 
         // Ambient meadow butterflies, sunlit floating pollen motes, fireflies & dandelion puffs
         drawAmbientWildlife(in: wCtx, timeSec: timeSec, tod: tod, palette: palette)
+
+        // World-space interactive rising sky lanterns & soaring fireworks
+        drawWorldSkyLanterns(in: wCtx, timeSec: timeSec)
+        drawWorldFireworks(in: wCtx)
 
         // Particles
         for p in sim.particles {
@@ -300,8 +411,15 @@ struct LittleForestYardCanvasView: View {
             }
         }
 
-        if isChristmas {
+        switch festival {
+        case .christmas:
             drawChristmasSnowfall(in: rawCtx, size: size, timeSec: timeSec, tod: tod)
+        case .newYear:
+            drawNewYearSparkleConfetti(in: rawCtx, size: size, timeSec: timeSec, tod: tod)
+        case .springFestival:
+            drawSpringBlossomAndLanternDrift(in: rawCtx, size: size, timeSec: timeSec, tod: tod)
+        case .none:
+            break
         }
 
         // 2. HUD-Safe Bottom-Edge Foreground Grass Framing Strip (taller in left/right corners, subtle in middle)
@@ -358,7 +476,8 @@ struct LittleForestYardCanvasView: View {
         timeSec: Double,
         tod: ForestTimeOfDay,
         palette: ForestPainterlyPalette,
-        assets: ForestPainterlyAssetCache.SceneAssets?
+        assets: ForestPainterlyAssetCache.SceneAssets?,
+        festival: XiaoyaActiveFestival
     ) {
         let vw = size.width
         let vh = size.height
@@ -503,6 +622,11 @@ struct LittleForestYardCanvasView: View {
             drawDistantBirds(in: rawCtx, size: size, timeSec: timeSec, palette: palette)
         }
 
+        // Ambient celebratory distant sky fireworks above the mountains during New Year & Spring Festival
+        if festival == .newYear || festival == .springFestival {
+            drawAmbientDistantFireworks(in: rawCtx, size: size, timeSec: timeSec, tod: tod, festival: festival)
+        }
+
         // 3 independent parallax mountain & treeline strips aligned to world horizon y ≈ 414
         let horizonY = CGFloat((414.0 - sim.camY) * sim.zoom) + vh * 0.5
         let stripScale = CGFloat(max(0.88, min(1.22, sim.zoom)))
@@ -612,7 +736,8 @@ struct LittleForestYardCanvasView: View {
         timeSec: Double,
         tod: ForestTimeOfDay,
         palette: ForestPainterlyPalette,
-        assets: ForestPainterlyAssetCache.SceneAssets?
+        assets: ForestPainterlyAssetCache.SceneAssets?,
+        festival: XiaoyaActiveFestival
     ) {
         let halfVisibleW = (Double(viewSize.width) * 0.5) / max(0.35, sim.zoom) + 220.0
         let visMinX = sim.camX - halfVisibleW
@@ -644,10 +769,10 @@ struct LittleForestYardCanvasView: View {
         if visMaxX > 2180 && visMinX < 2520 {
             drawAnimatedBrookShimmer(in: ctx, timeSec: timeSec, palette: palette)
             let bridgeX = ForestPainterlyAssetCache.streamCenterX(worldY: 668)
-            drawWoodenFootbridge(in: ctx, centerX: bridgeX, centerY: 668, palette: palette)
+            drawWoodenFootbridge(in: ctx, centerX: bridgeX, centerY: 668, timeSec: timeSec, tod: tod, palette: palette, festival: festival)
         }
 
-        // 3. Empty tree planting rings across all 15 slots (softened clover rings + warm pebbles)
+        // 3. Empty tree planting rings across all 18 slots (softened clover rings + warm pebbles)
         let usedSlots = Set(store.snapshot.trees.map(\.slot))
         for (idx, sl) in ForestYardGeometry.treeSlots.enumerated() where !usedSlots.contains(idx) && !sl.potted {
             if sl.x + 60 < visMinX || sl.x - 60 > visMaxX { continue }
@@ -663,9 +788,28 @@ struct LittleForestYardCanvasView: View {
         }
 
         // 5. Cozy segmented picket fence ONLY behind Zone 1 (大饼小院) & Zone 2 (盆栽广场),
-        //    leaving Zone 3 (阳光果坡) and Zone 4 (晴空花原) wide open to the painterly hills & woods!
-        drawCozyFenceSection(in: ctx, startX: -120, endX: 780, timeSec: timeSec, tod: tod, palette: palette, isChristmas: seasonalTheme.isChristmasSeason)
-        drawCozyFenceSection(in: ctx, startX: 845, endX: 1385, timeSec: timeSec, tod: tod, palette: palette, isChristmas: seasonalTheme.isChristmasSeason)
+        //    leaving Zones 3–5 wide open to the painterly hills, woods & plum grove!
+        drawCozyFenceSection(in: ctx, startX: -120, endX: 780, timeSec: timeSec, tod: tod, palette: palette, festival: festival)
+        drawCozyFenceSection(in: ctx, startX: 845, endX: 1385, timeSec: timeSec, tod: tod, palette: palette, festival: festival)
+
+        // 5b. Zone 5: 梅亭星畔 warm circular limestone terrace under & in front of the viewing pavilion
+        if visMaxX > 3320 && visMinX < 3880 {
+            let terraceOuter = Path(ellipseIn: CGRect(x: 3580 - 178, y: 605 - 86, width: 356, height: 172))
+            ctx.fill(terraceOuter, with: .color(palette.plazaOuterFill.withAlpha(0.76).swiftUIColor))
+            ctx.stroke(terraceOuter, with: .color(palette.plazaOuterStroke.withAlpha(0.65).swiftUIColor), lineWidth: 1.8)
+            let terraceInner = Path(ellipseIn: CGRect(x: 3580 - 144, y: 605 - 66, width: 288, height: 132))
+            ctx.fill(terraceInner, with: .color(palette.plazaInnerFill.withAlpha(0.84).swiftUIColor))
+            ctx.stroke(terraceInner, with: .color(palette.plazaInnerStroke.withAlpha(0.62).swiftUIColor), lineWidth: 1.1)
+            if festival == .springFestival || festival == .newYear {
+                let haloCol = festival == .springFestival
+                    ? Color(red: 1.0, green: 0.84, blue: 0.42).opacity(0.26)
+                    : Color(red: 0.99, green: 0.92, blue: 0.56).opacity(0.24)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: 3580 - 110, y: 605 - 50, width: 220, height: 100)),
+                    with: .radialGradient(Gradient(colors: [haloCol, .clear]), center: CGPoint(x: 3580, y: 605), startRadius: 8, endRadius: 110)
+                )
+            }
+        }
 
         // 6. Center Zone: 盆栽广场 limestone-cream cobblestone oval + soft centerpiece halo
         if visMaxX > 900 && visMinX < 1340 {
@@ -702,9 +846,12 @@ struct LittleForestYardCanvasView: View {
             // Zone 2 -> Zone 3
             (1345, 668, 28, 14), (1415, 670, 27, 13.5), (1485, 670, 28, 14), (1558, 658, 26, 13), (1630, 675, 28, 14),
             (1710, 695, 26, 13), (1790, 682, 28, 14),
-            // Zone 3 -> Footbridge -> Zone 4 (晴空花原)
+            // Zone 3 -> Footbridge -> Zone 4 (晴空花原) -> Zone 5 (梅亭星畔)
             (1895, 678, 26, 13), (1995, 672, 28, 14), (2095, 668, 26, 13), (2188, 668, 28, 14),
             (2446, 672, 28, 14), (2535, 682, 26, 13), (2625, 674, 28, 14), (2720, 686, 26, 13),
+            (2830, 680, 27, 13.5), (2940, 674, 28, 14), (3055, 668, 26, 13), (3165, 666, 28, 14),
+            (3270, 674, 26, 13), (3385, 666, 26, 13), (3495, 684, 27, 13.5), (3620, 692, 27, 13.5),
+            (3735, 704, 25, 12.5),
         ]
         for (sx, sy, rx, ry) in stones {
             if sx + 40 < visMinX || sx - 40 > visMaxX { continue }
@@ -735,8 +882,9 @@ struct LittleForestYardCanvasView: View {
         timeSec: Double,
         tod: ForestTimeOfDay,
         palette: ForestPainterlyPalette,
-        isChristmas: Bool
+        festival: XiaoyaActiveFestival
     ) {
+        let isChristmas = (festival == .christmas)
         let width = endX - startX
         ctx.fill(Path(CGRect(x: startX, y: 394, width: width, height: 6.5)), with: .color(palette.fenceRail.swiftUIColor))
         ctx.fill(Path(CGRect(x: startX, y: 413, width: width, height: 6.5)), with: .color(palette.fenceRail.swiftUIColor))
@@ -763,7 +911,7 @@ struct LittleForestYardCanvasView: View {
             }
             fx += 34
         }
-        if isChristmas {
+        if festival == .christmas {
             // Draping evergreen garland + warm glowing fairy-light string across the wooden fence
             let isLit = (tod == .night || tod == .sunset)
             let span: Double = 68.0
@@ -808,6 +956,82 @@ struct LittleForestYardCanvasView: View {
             }
             return
         }
+        if festival == .newYear {
+            // New Year champagne-gold starlight wire & fluttering navy-gold celebratory pennants
+            let isLit = (tod == .night || tod == .sunset)
+            let span: Double = 68.0
+            let flagColors: [Color] = [
+                Color(red: 0.16, green: 0.29, blue: 0.56),
+                Color(red: 0.96, green: 0.78, blue: 0.26),
+                Color(red: 0.92, green: 0.36, blue: 0.38),
+                Color(red: 0.98, green: 0.93, blue: 0.72),
+            ]
+            var sx = startX + 10
+            var flagIdx = 0
+            while sx + span <= endX - 6 {
+                let ex = sx + span
+                let midX = (sx + ex) * 0.5
+                var wire = Path()
+                wire.move(to: CGPoint(x: sx, y: 391))
+                wire.addQuadCurve(to: CGPoint(x: ex, y: 391), control: CGPoint(x: midX, y: 407))
+                ctx.stroke(wire, with: .color(Color(red: 0.88, green: 0.70, blue: 0.24).opacity(0.82)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+
+                for step in 1...3 {
+                    let t = Double(step) / 4.0
+                    let inv = 1.0 - t
+                    let bx = inv * inv * sx + 2 * inv * t * midX + t * t * ex
+                    let by = inv * inv * 391.0 + 2 * inv * t * 407.0 + t * t * 391.0
+                    let sway = sin(timeSec * 2.8 + Double(flagIdx) * 0.9) * 1.8
+                    var flag = Path()
+                    flag.move(to: CGPoint(x: bx - 5.2, y: by))
+                    flag.addLine(to: CGPoint(x: bx + 5.2, y: by))
+                    flag.addLine(to: CGPoint(x: bx + sway, y: by + 11.5))
+                    flag.closeSubpath()
+                    ctx.fill(flag, with: .color(flagColors[flagIdx % flagColors.count].opacity(0.92)))
+                    if step == 2 {
+                        let pulse = 0.55 + 0.45 * sin(timeSec * 3.0 + Double(flagIdx))
+                        let glowR: CGFloat = isLit ? 9.5 : 5.5
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: bx - Double(glowR), y: by - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
+                            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.46).opacity(isLit ? 0.50 * pulse : 0.24 * pulse), .clear]), center: CGPoint(x: bx, y: by), startRadius: 1, endRadius: glowR)
+                        )
+                        ctx.fill(Path(ellipseIn: CGRect(x: bx - 2.2, y: by - 2.2, width: 4.4, height: 4.4)), with: .color(Color(red: 1.0, green: 0.92, blue: 0.52)))
+                    }
+                    flagIdx += 1
+                }
+                sx += span
+            }
+            return
+        }
+        if festival == .springFestival {
+            // Festive crimson cord & swaying glowing red palace lanterns along the wooden fence
+            let isLit = (tod == .night || tod == .sunset)
+            let span: Double = 68.0
+            var sx = startX + 10
+            var lIdx = 0
+            while sx + span <= endX - 6 {
+                let ex = sx + span
+                let midX = (sx + ex) * 0.5
+                var cord = Path()
+                cord.move(to: CGPoint(x: sx, y: 390))
+                cord.addQuadCurve(to: CGPoint(x: ex, y: 390), control: CGPoint(x: midX, y: 404))
+                ctx.stroke(cord, with: .color(Color(red: 0.84, green: 0.18, blue: 0.20).opacity(0.86)), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+
+                let lx = midX
+                let ly = 403.5
+                let sway = sin(timeSec * 2.2 + Double(lIdx) * 1.1) * 1.6
+                let pulse = 0.72 + 0.28 * sin(timeSec * 2.6 + Double(lIdx) * 0.8)
+                let glowR: CGFloat = isLit ? 15.0 : 8.5
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: lx + sway - Double(glowR), y: ly + 6 - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
+                    with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.58, blue: 0.22).opacity((isLit ? 0.48 : 0.22) * pulse), .clear]), center: CGPoint(x: lx + sway, y: ly + 6), startRadius: 1, endRadius: glowR)
+                )
+                drawMiniRedLantern(in: ctx, x: lx + sway, y: ly + 5.5, scale: 0.72)
+                lIdx += 1
+                sx += span
+            }
+            return
+        }
         let vineStem = tod == .night ? Color(red: 0.28, green: 0.64, blue: 0.50).opacity(0.76) : Color(red: 0.28, green: 0.62, blue: 0.34).opacity(0.76)
         let vineLeaf = tod == .night ? Color(red: 0.36, green: 0.72, blue: 0.56).opacity(0.84) : Color(red: 0.38, green: 0.74, blue: 0.40).opacity(0.86)
         let anchors = [225.0, 640.0, 1120.0].filter { $0 > startX + 55 && $0 < endX - 55 }
@@ -844,7 +1068,15 @@ struct LittleForestYardCanvasView: View {
         }
     }
 
-    private func drawWoodenFootbridge(in rawCtx: GraphicsContext, centerX: Double, centerY: Double, palette: ForestPainterlyPalette) {
+    private func drawWoodenFootbridge(
+        in rawCtx: GraphicsContext,
+        centerX: Double,
+        centerY: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette,
+        festival: XiaoyaActiveFestival
+    ) {
         var ctx = rawCtx
         ctx.translateBy(x: centerX, y: centerY)
 
@@ -891,6 +1123,32 @@ struct LittleForestYardCanvasView: View {
             rail.addQuadCurve(to: CGPoint(x: 74, y: CGFloat(railY) - 21), control: CGPoint(x: 0, y: CGFloat(railY) - 36))
             ctx.stroke(rail, with: .color(isFront ? palette.bridgeWoodTop.swiftUIColor : palette.bridgeWoodSide.swiftUIColor), style: StrokeStyle(lineWidth: 4.8, lineCap: .round))
             ctx.stroke(rail, with: .color(palette.bridgeStroke.withAlpha(0.45).swiftUIColor), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+        }
+
+        // Festive lanterns or starlight bulbs perched on bridge corner posts
+        if festival == .springFestival || festival == .newYear {
+            let isLit = (tod == .night || tod == .sunset)
+            for (idx, px) in [-72.0, 72.0].enumerated() {
+                for ry in [-24.0, 12.0] {
+                    let topY = ry - 27.0
+                    let pulse = 0.65 + 0.35 * sin(timeSec * 2.6 + Double(idx) * 1.4)
+                    if festival == .springFestival {
+                        let glowR: CGFloat = isLit ? 14 : 8
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: px - Double(glowR), y: topY - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
+                            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.62, blue: 0.24).opacity((isLit ? 0.50 : 0.24) * pulse), .clear]), center: CGPoint(x: px, y: topY), startRadius: 1, endRadius: glowR)
+                        )
+                        drawMiniRedLantern(in: ctx, x: px, y: topY - 2, scale: 0.68)
+                    } else {
+                        let glowR: CGFloat = isLit ? 12 : 7
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: px - Double(glowR), y: topY - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
+                            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.46).opacity((isLit ? 0.52 : 0.28) * pulse), .clear]), center: CGPoint(x: px, y: topY), startRadius: 1, endRadius: glowR)
+                        )
+                        ctx.fill(Path(ellipseIn: CGRect(x: px - 3.6, y: topY - 3.6, width: 7.2, height: 7.2)), with: .color(Color(red: 1.0, green: 0.90, blue: 0.44)))
+                    }
+                }
+            }
         }
     }
 
@@ -1155,7 +1413,16 @@ struct LittleForestYardCanvasView: View {
         ctx.draw(Text(title).font(.system(size: 13.5, weight: .bold, design: .rounded)).foregroundStyle(textCol), at: CGPoint(x: 1, y: -40))
     }
 
-    private func drawGardenLantern(in rawCtx: GraphicsContext, x: Double, y: Double, lit: Bool, timeSec: Double, phase: Double, palette: ForestPainterlyPalette) {
+    private func drawGardenLantern(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        lit: Bool,
+        timeSec: Double,
+        phase: Double,
+        palette: ForestPainterlyPalette,
+        festival: XiaoyaActiveFestival = .none
+    ) {
         let sc = ForestYardGeometry.depthScale(y: y)
         var ctx = rawCtx
         ctx.translateBy(x: x, y: y)
@@ -1164,19 +1431,26 @@ struct LittleForestYardCanvasView: View {
         ctx.fill(Path(ellipseIn: CGRect(x: -12, y: -3, width: 24, height: 9)), with: .color(palette.groundShadow.swiftUIColor))
         let stem = Path(roundedRect: CGRect(x: -3, y: -30, width: 6, height: 32), cornerRadius: 2)
         ctx.fill(stem, with: .color(Color(red: 0.32, green: 0.40, blue: 0.43)))
-        let lamp = Path(roundedRect: CGRect(x: -7, y: -42, width: 14, height: 14), cornerRadius: 4)
-        ctx.fill(lamp, with: .color(lit ? Color(red: 1.0, green: 0.93, blue: 0.62) : Color(red: 0.98, green: 0.99, blue: 0.96)))
-        ctx.stroke(lamp, with: .color(Color(red: 0.32, green: 0.40, blue: 0.43).opacity(0.70)), lineWidth: 1.2)
-        let cap = Path(roundedRect: CGRect(x: -9, y: -45, width: 18, height: 4), cornerRadius: 2)
-        ctx.fill(cap, with: .color(Color(red: 0.26, green: 0.34, blue: 0.38)))
+        if festival == .springFestival {
+            drawMiniRedLantern(in: ctx, x: 0, y: -36, scale: 1.05)
+        } else {
+            let lamp = Path(roundedRect: CGRect(x: -7, y: -42, width: 14, height: 14), cornerRadius: 4)
+            ctx.fill(lamp, with: .color(lit ? Color(red: 1.0, green: 0.93, blue: 0.62) : Color(red: 0.98, green: 0.99, blue: 0.96)))
+            ctx.stroke(lamp, with: .color(Color(red: 0.32, green: 0.40, blue: 0.43).opacity(0.70)), lineWidth: 1.2)
+            let cap = Path(roundedRect: CGRect(x: -9, y: -45, width: 18, height: 4), cornerRadius: 2)
+            ctx.fill(cap, with: .color(Color(red: 0.26, green: 0.34, blue: 0.38)))
+        }
 
         if lit {
             let flicker = 0.88 + 0.12 * sin(timeSec * 2.8 + phase)
             let haloR: CGFloat = CGFloat(64.0 * flicker)
+            let glowTint = festival == .springFestival
+                ? Color(red: 1.0, green: 0.62, blue: 0.28)
+                : Color(red: 1.0, green: 0.90, blue: 0.52)
             ctx.fill(
                 Path(ellipseIn: CGRect(x: -44, y: -12, width: 88, height: 28)),
                 with: .radialGradient(
-                    Gradient(colors: [Color(red: 1.0, green: 0.91, blue: 0.56).opacity(0.42 * flicker), Color.clear]),
+                    Gradient(colors: [glowTint.opacity(0.42 * flicker), Color.clear]),
                     center: CGPoint(x: 0, y: 2),
                     startRadius: 2,
                     endRadius: 44
@@ -1185,7 +1459,7 @@ struct LittleForestYardCanvasView: View {
             ctx.fill(
                 Path(ellipseIn: CGRect(x: -haloR, y: -35 - haloR, width: haloR * 2, height: haloR * 2)),
                 with: .radialGradient(
-                    Gradient(colors: [Color(red: 1.0, green: 0.89, blue: 0.50).opacity(0.52 * flicker), Color.clear]),
+                    Gradient(colors: [glowTint.opacity(0.52 * flicker), Color.clear]),
                     center: CGPoint(x: 0, y: -35),
                     startRadius: 4,
                     endRadius: haloR
@@ -1256,7 +1530,8 @@ struct LittleForestYardCanvasView: View {
         }
     }
 
-    private func drawDoghouse(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette, isChristmas: Bool = false) {
+    private func drawDoghouse(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette, festival: XiaoyaActiveFestival = .none) {
+        let isChristmas = (festival == .christmas)
         let sc = ForestYardGeometry.depthScale(y: y)
         var ctx = rawCtx
         ctx.translateBy(x: x, y: y)
@@ -1358,6 +1633,92 @@ struct LittleForestYardCanvasView: View {
             ctx.fill(bowL, with: .color(Color(red: 0.86, green: 0.19, blue: 0.22)))
             ctx.fill(bowR, with: .color(Color(red: 0.86, green: 0.19, blue: 0.22)))
             ctx.fill(Path(ellipseIn: CGRect(x: wx - 2.2, y: wy - 12.2, width: 4.4, height: 4.4)), with: .color(Color(red: 0.98, green: 0.83, blue: 0.30)))
+        } else if festival == .newYear {
+            // Festive New Year starlight bunting draped across the blue roof eaves + glowing 2027 plaque
+            let colors: [Color] = [
+                Color(red: 0.99, green: 0.84, blue: 0.32),
+                Color(red: 0.16, green: 0.29, blue: 0.56),
+                Color(red: 0.94, green: 0.36, blue: 0.38),
+                Color(red: 0.99, green: 0.92, blue: 0.58),
+            ]
+            var wire = Path()
+            wire.move(to: CGPoint(x: -76, y: -86))
+            wire.addQuadCurve(to: CGPoint(x: 74, y: -86), control: CGPoint(x: 0, y: -70))
+            ctx.stroke(wire, with: .color(Color(red: 0.96, green: 0.80, blue: 0.30)), lineWidth: 1.5)
+            for k in 0..<7 {
+                let t = Double(k + 1) / 8.0
+                let inv = 1.0 - t
+                let fx = inv * inv * -76.0 + 2 * inv * t * 0.0 + t * t * 74.0
+                let fy = inv * inv * -86.0 + 2 * inv * t * -70.0 + t * t * -86.0
+                let sway = sin(timeSec * 3.0 + Double(k)) * 1.4
+                var pennant = Path()
+                pennant.move(to: CGPoint(x: fx - 6.0, y: fy))
+                pennant.addLine(to: CGPoint(x: fx + 6.0, y: fy))
+                pennant.addLine(to: CGPoint(x: fx + sway, y: fy + 12.5))
+                pennant.closeSubpath()
+                ctx.fill(pennant, with: .color(colors[k % colors.count]))
+            }
+            // Golden New Year star medallion next to door
+            let badge = Path(roundedRect: CGRect(x: -66, y: -74, width: 28, height: 18), cornerRadius: 5)
+            ctx.fill(badge, with: .color(Color(red: 0.16, green: 0.28, blue: 0.54)))
+            ctx.stroke(badge, with: .color(Color(red: 0.99, green: 0.84, blue: 0.32)), lineWidth: 1.3)
+            var yrCtx = ctx
+            yrCtx.translateBy(x: -52, y: -65)
+            yrCtx.scaleBy(x: 0.76, y: 0.76)
+            yrCtx.draw(Text("2027").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.44)), at: .zero)
+        } else if festival == .springFestival {
+            // Traditional crimson Spring Festival couplets flanking the arched door + golden diamond 福 plaque + pair of red lanterns
+            let cRed = Color(red: 0.84, green: 0.16, blue: 0.18)
+            let cGold = Color(red: 0.98, green: 0.83, blue: 0.32)
+            // Left & right vertical couplet scrolls
+            for cx in [-48.0, 48.0] {
+                let scroll = Path(roundedRect: CGRect(x: cx - 6.5, y: -58, width: 13, height: 56), cornerRadius: 2.5)
+                ctx.fill(scroll, with: .color(cRed))
+                ctx.stroke(scroll, with: .color(cGold), lineWidth: 1.0)
+                // Delicate golden calligraphy brush marks
+                for row in 0..<4 {
+                    let ry = -49.0 + Double(row) * 12.0
+                    var mark = Path()
+                    mark.move(to: CGPoint(x: cx - 3.2, y: ry))
+                    mark.addLine(to: CGPoint(x: cx + 3.2, y: ry + 1.2))
+                    mark.move(to: CGPoint(x: cx, y: ry - 2.6))
+                    mark.addLine(to: CGPoint(x: cx - 1.2, y: ry + 3.2))
+                    ctx.stroke(mark, with: .color(cGold.opacity(0.92)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                }
+            }
+            // Horizontal banner (横批) above doorway
+            let banner = Path(roundedRect: CGRect(x: -28, y: -88, width: 56, height: 13), cornerRadius: 2.5)
+            ctx.fill(banner, with: .color(cRed))
+            ctx.stroke(banner, with: .color(cGold), lineWidth: 1.0)
+            var bTxtCtx = ctx
+            bTxtCtx.translateBy(x: 0, y: -81.5)
+            bTxtCtx.scaleBy(x: 0.72, y: 0.72)
+            bTxtCtx.draw(Text("万事顺意").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(cGold), at: .zero)
+
+            // Auspicious diamond 福 plaque perched neatly at roof gable peak
+            var fuDiamond = Path()
+            fuDiamond.move(to: CGPoint(x: -6, y: -131))
+            fuDiamond.addLine(to: CGPoint(x: 6, y: -119))
+            fuDiamond.addLine(to: CGPoint(x: -6, y: -107))
+            fuDiamond.addLine(to: CGPoint(x: -18, y: -119))
+            fuDiamond.closeSubpath()
+            ctx.fill(fuDiamond, with: .color(cRed))
+            ctx.stroke(fuDiamond, with: .color(cGold), lineWidth: 1.2)
+            var fuTxtCtx = ctx
+            fuTxtCtx.translateBy(x: -6, y: -119)
+            fuTxtCtx.scaleBy(x: 0.84, y: 0.84)
+            fuTxtCtx.draw(Text("福").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(cGold), at: .zero)
+
+            // Pair of swaying glowing red palace lanterns hung under left & right roof eaves
+            let sway = sin(timeSec * 2.4) * 2.2
+            for lx in [-78.0, 74.0] {
+                let glowR: CGFloat = tod.isLanternLit ? 22 : 12
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: lx + sway - Double(glowR), y: -71 - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
+                    with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.60, blue: 0.24).opacity(tod.isLanternLit ? 0.52 : 0.24), .clear]), center: CGPoint(x: lx + sway, y: -71), startRadius: 2, endRadius: glowR)
+                )
+                drawMiniRedLantern(in: ctx, x: lx + sway, y: -71, scale: 1.0)
+            }
         }
     }
 
@@ -1662,7 +2023,8 @@ struct LittleForestYardCanvasView: View {
         tree: ForestTreeInstance,
         ripeFruits: [ForestFruitInstance],
         timeSec: Double,
-        tod: ForestTimeOfDay
+        tod: ForestTimeOfDay,
+        festival: XiaoyaActiveFestival
     ) {
         let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
         let sc = ForestYardGeometry.depthScale(y: pos.y) * pos.scale
@@ -1681,7 +2043,8 @@ struct LittleForestYardCanvasView: View {
             thirsty: store.snapshot.isThirsty,
             activePestCount: store.snapshot.activePests.count,
             timeOfDay: tod,
-            christmasSeason: seasonalTheme.isChristmasSeason
+            christmasSeason: festival == .christmas,
+            activeFestival: festival
         )
     }
 
@@ -1768,7 +2131,8 @@ struct LittleForestYardCanvasView: View {
             actionElapsed: sim.dogState == .eat ? max(0, 2.6 - sim.eatTimer) : 0,
             snackFlight: nil,
             particles: [],
-            christmasSeason: seasonalTheme.isChristmasSeason
+            christmasSeason: seasonalTheme.isChristmasSeason,
+            activeFestival: seasonalTheme.activeFestival
         )
 
         var ctx = rawCtx
@@ -1781,10 +2145,10 @@ struct LittleForestYardCanvasView: View {
         )
     }
 
-    // MARK: - Bottom-Right Extensible 4-Zone Minimap
+    // MARK: - Bottom-Right Extensible 5-Zone Minimap
 
     private func drawMinimap(in ctx: GraphicsContext, viewSize: CGSize, palette: ForestPainterlyPalette) {
-        let mw: CGFloat = 162
+        let mw: CGFloat = 186
         let mh: CGFloat = 44
         let mx = viewSize.width - mw - 14
         let my = viewSize.height - mh - 52
@@ -1827,5 +2191,844 @@ struct LittleForestYardCanvasView: View {
         let vy0 = max(my + 2, min(my + mh - 8, toMy(sim.camY - (Double(viewSize.height) * 0.5) / sim.zoom)))
         let vy1 = max(vy0 + 6, min(my + mh - 2, toMy(sim.camY + (Double(viewSize.height) * 0.5) / sim.zoom)))
         ctx.stroke(Path(CGRect(x: vx0, y: vy0, width: vx1 - vx0, height: vy1 - vy0)), with: .color(Color(red: 0.863, green: 0.604, blue: 0.275)), lineWidth: 1.5)
+    }
+
+    // MARK: - Zone 5 (梅亭星畔) & New Year / Spring Festival Scenic Renderers
+
+    private func drawMiniRedLantern(in ctx: GraphicsContext, x: Double, y: Double, scale s: Double) {
+        let sc = CGFloat(s)
+        var lCtx = ctx
+        lCtx.translateBy(x: x, y: y)
+        lCtx.scaleBy(x: sc, y: sc)
+        // Cord
+        var cord = Path()
+        cord.move(to: CGPoint(x: 0, y: -14))
+        cord.addLine(to: CGPoint(x: 0, y: -8))
+        lCtx.stroke(cord, with: .color(Color(red: 0.96, green: 0.78, blue: 0.26)), lineWidth: 1.4)
+        // Crimson ribbed globe
+        let body = Path(ellipseIn: CGRect(x: -9.5, y: -8.5, width: 19, height: 15.5))
+        lCtx.fill(
+            body,
+            with: .radialGradient(
+                Gradient(colors: [Color(red: 1.0, green: 0.46, blue: 0.28), Color(red: 0.86, green: 0.15, blue: 0.18), Color(red: 0.60, green: 0.08, blue: 0.11)]),
+                center: CGPoint(x: -2.5, y: -2.5),
+                startRadius: 1.5,
+                endRadius: 11
+            )
+        )
+        lCtx.stroke(body, with: .color(Color(red: 0.54, green: 0.09, blue: 0.11).opacity(0.8)), lineWidth: 1.0)
+        lCtx.stroke(Path(ellipseIn: CGRect(x: -4.2, y: -8.0, width: 8.4, height: 14.5)), with: .color(Color(red: 0.99, green: 0.84, blue: 0.34).opacity(0.65)), lineWidth: 0.9)
+        // Gold caps & hanging tassel
+        lCtx.fill(Path(roundedRect: CGRect(x: -5.2, y: -9.8, width: 10.4, height: 2.8), cornerRadius: 1.2), with: .color(Color(red: 0.96, green: 0.78, blue: 0.26)))
+        lCtx.fill(Path(roundedRect: CGRect(x: -4.8, y: 6.2, width: 9.6, height: 2.8), cornerRadius: 1.2), with: .color(Color(red: 0.96, green: 0.78, blue: 0.26)))
+        var tassel = Path()
+        tassel.move(to: CGPoint(x: 0, y: 8.8))
+        tassel.addLine(to: CGPoint(x: 0, y: 17.5))
+        lCtx.stroke(tassel, with: .color(Color(red: 0.96, green: 0.76, blue: 0.24)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+    }
+
+    /// Zone 5 Centerpiece: Hand-painted traditional garden viewing pavilion (望星赏梅亭)
+    private func drawViewingPavilion(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette,
+        festival: XiaoyaActiveFestival
+    ) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        // Ground shadow
+        ctx.fill(Path(ellipseIn: CGRect(x: -136, y: -14, width: 272, height: 64)), with: .color(palette.groundShadow.swiftUIColor))
+
+        // Two-tier warm limestone stepped plinth
+        let stoneA = tod == .night ? Color(red: 0.56, green: 0.65, blue: 0.74) : Color(red: 0.95, green: 0.93, blue: 0.87)
+        let stoneB = tod == .night ? Color(red: 0.42, green: 0.50, blue: 0.60) : Color(red: 0.85, green: 0.81, blue: 0.73)
+        let stoneStroke = Color(red: 0.62, green: 0.56, blue: 0.48).opacity(0.55)
+
+        let base1 = Path(roundedRect: CGRect(x: -120, y: -6, width: 240, height: 28), cornerRadius: 8)
+        ctx.fill(base1, with: .linearGradient(Gradient(colors: [stoneA, stoneB]), startPoint: CGPoint(x: 0, y: -6), endPoint: CGPoint(x: 0, y: 22)))
+        ctx.stroke(base1, with: .color(stoneStroke), lineWidth: 1.2)
+
+        let base2 = Path(roundedRect: CGRect(x: -102, y: -18, width: 204, height: 18), cornerRadius: 6)
+        ctx.fill(base2, with: .color(stoneA))
+        ctx.stroke(base2, with: .color(stoneStroke), lineWidth: 1.1)
+
+        // Front central stone entry steps
+        let step1 = Path(roundedRect: CGRect(x: -32, y: 12, width: 64, height: 14), cornerRadius: 3)
+        ctx.fill(step1, with: .color(stoneA))
+        ctx.stroke(step1, with: .color(stoneStroke), lineWidth: 1.0)
+
+        // Cozy wooden interior bench & back railing
+        let pillarMain = tod == .night ? Color(red: 0.52, green: 0.22, blue: 0.22) : Color(red: 0.74, green: 0.24, blue: 0.22)
+        let pillarDark = tod == .night ? Color(red: 0.34, green: 0.14, blue: 0.15) : Color(red: 0.52, green: 0.15, blue: 0.14)
+        let woodWarm = tod == .night ? Color(red: 0.58, green: 0.44, blue: 0.36) : Color(red: 0.86, green: 0.66, blue: 0.44)
+
+        // Back pillars (slightly recessed)
+        for px in [-66.0, 66.0] {
+            let p = Path(roundedRect: CGRect(x: px - 5.5, y: -122, width: 11, height: 106), cornerRadius: 3)
+            ctx.fill(p, with: .color(pillarDark))
+        }
+        // Back balustrade + cozy bench
+        let backRail = Path(roundedRect: CGRect(x: -72, y: -46, width: 144, height: 6), cornerRadius: 2.5)
+        ctx.fill(backRail, with: .color(woodWarm))
+        let bench = Path(roundedRect: CGRect(x: -54, y: -32, width: 108, height: 9), cornerRadius: 3)
+        ctx.fill(bench, with: .color(woodWarm))
+        ctx.stroke(bench, with: .color(pillarDark.opacity(0.45)), lineWidth: 1.0)
+
+        // Front main vermilion timber columns
+        for px in [-84.0, 84.0] {
+            let col = Path(roundedRect: CGRect(x: px - 6.5, y: -128, width: 13, height: 114), cornerRadius: 3)
+            ctx.fill(col, with: .linearGradient(Gradient(colors: [pillarMain, pillarDark]), startPoint: CGPoint(x: px - 6.5, y: -120), endPoint: CGPoint(x: px + 6.5, y: -120)))
+            ctx.stroke(col, with: .color(pillarDark.opacity(0.65)), lineWidth: 1.0)
+            // Carved stone column plinth
+            ctx.fill(Path(roundedRect: CGRect(x: px - 9.5, y: -20, width: 19, height: 8), cornerRadius: 2.5), with: .color(stoneB))
+        }
+
+        // Front side railings (leaving center steps open)
+        for (rx0, rx1) in [(-82.0, -34.0), (34.0, 82.0)] {
+            let rail = Path(roundedRect: CGRect(x: rx0, y: -44, width: rx1 - rx0, height: 6), cornerRadius: 2.5)
+            ctx.fill(rail, with: .color(woodWarm))
+            ctx.stroke(rail, with: .color(pillarDark.opacity(0.5)), lineWidth: 0.9)
+            for bx in stride(from: rx0 + 8, through: rx1 - 6, by: 14) {
+                ctx.fill(Path(CGRect(x: bx - 2, y: -38, width: 4, height: 22)), with: .color(woodWarm.opacity(0.9)))
+            }
+        }
+
+        // Carved timber lintel beam + golden-framed pavilion nameplate ("望星亭")
+        let beam = Path(roundedRect: CGRect(x: -94, y: -132, width: 188, height: 14), cornerRadius: 3.5)
+        ctx.fill(beam, with: .color(pillarMain))
+        ctx.stroke(beam, with: .color(Color(red: 0.95, green: 0.78, blue: 0.34).opacity(0.65)), lineWidth: 1.1)
+
+        // Central hanging palace lantern beneath the beam (always warmly lit at sunset/night or Spring Festival)
+        let centerLit = tod.isLanternLit || festival == .springFestival || festival == .newYear
+        let lanternSway = sin(timeSec * 2.0) * 2.6
+        if centerLit {
+            let glowR: CGFloat = tod.isLanternLit ? 46 : 24
+            let gCol = festival == .springFestival
+                ? Color(red: 1.0, green: 0.62, blue: 0.24)
+                : Color(red: 1.0, green: 0.88, blue: 0.48)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: lanternSway - Double(glowR), y: -96 - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
+                with: .radialGradient(Gradient(colors: [gCol.opacity(tod.isLanternLit ? 0.50 : 0.26), .clear]), center: CGPoint(x: lanternSway, y: -96), startRadius: 3, endRadius: glowR)
+            )
+        }
+        drawMiniRedLantern(in: ctx, x: lanternSway, y: -96, scale: 1.12)
+
+        // Sweeping double-eave upturned storybook roof (slate-jade tiles with warm gold ridge trim)
+        let roofLight = tod == .night ? Color(red: 0.22, green: 0.40, blue: 0.48) : Color(red: 0.24, green: 0.50, blue: 0.52)
+        let roofDeep = tod == .night ? Color(red: 0.12, green: 0.24, blue: 0.32) : Color(red: 0.14, green: 0.34, blue: 0.38)
+        let roofStroke = Color(red: 0.10, green: 0.24, blue: 0.28).opacity(0.75)
+
+        // Lower sweeping roof tier
+        var lowerRoof = Path()
+        lowerRoof.move(to: CGPoint(x: -136, y: -124))
+        lowerRoof.addQuadCurve(to: CGPoint(x: -74, y: -164), control: CGPoint(x: -102, y: -136))
+        lowerRoof.addLine(to: CGPoint(x: 74, y: -164))
+        lowerRoof.addQuadCurve(to: CGPoint(x: 136, y: -124), control: CGPoint(x: 102, y: -136))
+        lowerRoof.addQuadCurve(to: CGPoint(x: 106, y: -116), control: CGPoint(x: 124, y: -112))
+        lowerRoof.addLine(to: CGPoint(x: -106, y: -116))
+        lowerRoof.addQuadCurve(to: CGPoint(x: -136, y: -124), control: CGPoint(x: -124, y: -112))
+        lowerRoof.closeSubpath()
+        ctx.fill(lowerRoof, with: .linearGradient(Gradient(colors: [roofLight, roofDeep]), startPoint: CGPoint(x: -80, y: -164), endPoint: CGPoint(x: 80, y: -116)))
+        ctx.stroke(lowerRoof, with: .color(roofStroke), lineWidth: 1.5)
+
+        // Upper graceful pyramid tier with upturned corner tips
+        var upperRoof = Path()
+        upperRoof.move(to: CGPoint(x: -88, y: -160))
+        upperRoof.addQuadCurve(to: CGPoint(x: 0, y: -214), control: CGPoint(x: -44, y: -176))
+        upperRoof.addQuadCurve(to: CGPoint(x: 88, y: -160), control: CGPoint(x: 44, y: -176))
+        upperRoof.addQuadCurve(to: CGPoint(x: 0, y: -154), control: CGPoint(x: 44, y: -152))
+        upperRoof.addQuadCurve(to: CGPoint(x: -88, y: -160), control: CGPoint(x: -44, y: -152))
+        upperRoof.closeSubpath()
+        ctx.fill(upperRoof, with: .linearGradient(Gradient(colors: [roofLight, roofDeep]), startPoint: CGPoint(x: -50, y: -214), endPoint: CGPoint(x: 50, y: -154)))
+        ctx.stroke(upperRoof, with: .color(roofStroke), lineWidth: 1.5)
+
+        // Golden roof finial pearl at apex
+        ctx.fill(Path(ellipseIn: CGRect(x: -6, y: -224, width: 12, height: 12)), with: .color(Color(red: 0.96, green: 0.78, blue: 0.28)))
+        ctx.stroke(Path(ellipseIn: CGRect(x: -6, y: -224, width: 12, height: 12)), with: .color(Color(red: 0.70, green: 0.48, blue: 0.10)), lineWidth: 1.1)
+
+        // Pavilion carved wooden nameplate
+        let plaque = Path(roundedRect: CGRect(x: -36, y: -140, width: 72, height: 22), cornerRadius: 6)
+        ctx.fill(plaque, with: .color(festival == .springFestival ? Color(red: 0.80, green: 0.14, blue: 0.16) : Color(red: 0.18, green: 0.29, blue: 0.34)))
+        ctx.stroke(plaque, with: .color(Color(red: 0.97, green: 0.82, blue: 0.34)), lineWidth: 1.5)
+        let plaqueTitle = festival == .springFestival ? "迎春亭" : (festival == .newYear ? "星愿亭" : "望星亭")
+        ctx.draw(Text(plaqueTitle).font(.system(size: 13.5, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.99, green: 0.90, blue: 0.56)), at: CGPoint(x: 0, y: -129))
+
+        // Festival-specific pavilion roof accents
+        if festival == .springFestival {
+            let eaveSway = sin(timeSec * 2.3 + 0.8) * 2.4
+            for ex in [-118.0, 118.0] {
+                drawMiniRedLantern(in: ctx, x: ex + eaveSway, y: -108, scale: 0.92)
+            }
+        } else if festival == .newYear {
+            // Twinkling champagne-gold starlight bulbs along lower roof eaves
+            for idx in 0..<7 {
+                let bx = -108.0 + Double(idx) * 36.0
+                let by = -117.0
+                let pulse = 0.55 + 0.45 * sin(timeSec * 3.0 + Double(idx) * 0.9)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: bx - 8, y: by - 8, width: 16, height: 16)),
+                    with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.46).opacity(0.45 * pulse), .clear]), center: CGPoint(x: bx, y: by), startRadius: 1, endRadius: 8)
+                )
+                ctx.fill(Path(ellipseIn: CGRect(x: bx - 2.6, y: by - 2.6, width: 5.2, height: 5.2)), with: .color(Color(red: 1.0, green: 0.92, blue: 0.52)))
+            }
+        } else if festival == .christmas {
+            let snowCol = Color(red: 0.96, green: 0.985, blue: 1.0).opacity(tod == .night ? 0.65 : 0.88)
+            var ridge = Path()
+            ridge.move(to: CGPoint(x: -82, y: -161))
+            ridge.addQuadCurve(to: CGPoint(x: 0, y: -214), control: CGPoint(x: -40, y: -178))
+            ridge.addQuadCurve(to: CGPoint(x: 82, y: -161), control: CGPoint(x: 40, y: -178))
+            ctx.stroke(ridge, with: .color(snowCol), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+        }
+    }
+
+    /// Graceful swaying emerald bamboo cluster framing Zone 5's pavilion
+    private func drawBambooCluster(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, seed: Int) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        let wind = ForestYardGeometry.meadowWind(timeSec: timeSec, normX: x / ForestYardGeometry.worldW)
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        let culmDark = tod == .night ? Color(red: 0.14, green: 0.36, blue: 0.30) : Color(red: 0.24, green: 0.56, blue: 0.34)
+        let culmLight = tod == .night ? Color(red: 0.24, green: 0.52, blue: 0.42) : Color(red: 0.44, green: 0.74, blue: 0.42)
+        let leafCol = tod == .night ? Color(red: 0.20, green: 0.48, blue: 0.40) : Color(red: 0.34, green: 0.68, blue: 0.36)
+
+        let stalks: [(dx: CGFloat, h: CGFloat, w: CGFloat, lean: CGFloat)] = [
+            (-16, 128, 5.2, -7), (-4, 152, 6.0, 4), (10, 136, 5.4, 9), (22, 110, 4.6, 13),
+        ]
+        for (i, st) in stalks.enumerated() {
+            let sway = CGFloat(wind * 6.5 + sin(timeSec * 1.8 + Double(seed + i)) * 2.2)
+            let topX = st.dx + st.lean + sway
+            let topY = -st.h
+            var stalk = Path()
+            stalk.move(to: CGPoint(x: st.dx, y: 2))
+            stalk.addQuadCurve(to: CGPoint(x: topX, y: topY), control: CGPoint(x: st.dx + st.lean * 0.45 + sway * 0.4, y: -st.h * 0.52))
+            ctx.stroke(stalk, with: .color(i.isMultiple(of: 2) ? culmDark : culmLight), style: StrokeStyle(lineWidth: st.w, lineCap: .round))
+
+            // Bamboo nodes & delicate leaves along upper half
+            for nodeIdx in 1...4 {
+                let t = CGFloat(nodeIdx) / 5.0
+                let nx = st.dx + (topX - st.dx) * t
+                let ny = -st.h * t
+                var ring = Path()
+                ring.move(to: CGPoint(x: nx - st.w * 0.65, y: ny))
+                ring.addLine(to: CGPoint(x: nx + st.w * 0.65, y: ny))
+                ctx.stroke(ring, with: .color(Color.white.opacity(tod == .night ? 0.20 : 0.42)), lineWidth: 1.3)
+
+                if nodeIdx >= 2 {
+                    for dir in [-1.0, 1.0] as [CGFloat] {
+                        var leaf = Path()
+                        leaf.move(to: CGPoint(x: nx, y: ny))
+                        leaf.addQuadCurve(to: CGPoint(x: nx + dir * 20, y: ny - 8 + dir * 4), control: CGPoint(x: nx + dir * 10, y: ny - 10))
+                        leaf.addQuadCurve(to: CGPoint(x: nx, y: ny), control: CGPoint(x: nx + dir * 10, y: ny - 2))
+                        ctx.fill(leaf, with: .color(leafCol.opacity(0.88)))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sculptural winter crimson plum blossom tree (红梅) framing Zone 5's pavilion
+    private func drawWinterPlumTree(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette,
+        flip: Bool,
+        festival: XiaoyaActiveFestival
+    ) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        let wind = ForestYardGeometry.meadowWind(timeSec: timeSec, normX: x / ForestYardGeometry.worldW)
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: (flip ? -1 : 1) * sc, y: sc)
+
+        ctx.fill(Path(ellipseIn: CGRect(x: -44, y: -8, width: 88, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
+
+        let barkCol = tod == .night ? Color(red: 0.24, green: 0.20, blue: 0.24) : Color(red: 0.36, green: 0.24, blue: 0.20)
+        let sway = CGFloat(wind * 3.5)
+
+        // Gnarled artistic trunk & reaching boughs
+        var trunk = Path()
+        trunk.move(to: CGPoint(x: -6, y: 2))
+        trunk.addQuadCurve(to: CGPoint(x: 10, y: -58), control: CGPoint(x: -10, y: -32))
+        trunk.addQuadCurve(to: CGPoint(x: -18 + sway * 0.6, y: -116), control: CGPoint(x: 12, y: -86))
+        ctx.stroke(trunk, with: .color(barkCol), style: StrokeStyle(lineWidth: 10.5, lineCap: .round))
+
+        var boughR = Path()
+        boughR.move(to: CGPoint(x: 6, y: -56))
+        boughR.addQuadCurve(to: CGPoint(x: 52 + sway, y: -96), control: CGPoint(x: 34, y: -64))
+        ctx.stroke(boughR, with: .color(barkCol), style: StrokeStyle(lineWidth: 6.2, lineCap: .round))
+
+        var boughL = Path()
+        boughL.move(to: CGPoint(x: -4, y: -82))
+        boughL.addQuadCurve(to: CGPoint(x: -54 + sway, y: -108), control: CGPoint(x: -28, y: -82))
+        ctx.stroke(boughL, with: .color(barkCol), style: StrokeStyle(lineWidth: 5.2, lineCap: .round))
+
+        // Lush clusters of crimson & blush-pink plum blossoms
+        let blossomDark = tod == .night ? Color(red: 0.72, green: 0.22, blue: 0.38) : Color(red: 0.88, green: 0.22, blue: 0.38)
+        let blossomMid = tod == .night ? Color(red: 0.84, green: 0.42, blue: 0.56) : Color(red: 0.96, green: 0.46, blue: 0.60)
+        let blossomLight = tod == .night ? Color(red: 0.94, green: 0.70, blue: 0.78) : Color(red: 1.0, green: 0.82, blue: 0.88)
+        let clusters: [(CGFloat, CGFloat, CGFloat)] = [
+            (-48, -108, 16), (-28, -94, 15), (-16, -120, 19), (6, -110, 17),
+            (28, -88, 16), (48, -98, 18), (18, -72, 14), (-34, -120, 14), (36, -112, 15),
+        ]
+        for (idx, (bx, by, br)) in clusters.enumerated() {
+            let cx = bx + sway * 0.8
+            let cy = by + CGFloat(sin(timeSec * 1.9 + Double(idx)) * 1.4)
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - br, y: cy - br * 0.78, width: br * 2, height: br * 1.56)), with: .color(blossomDark.opacity(0.86)))
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - br * 0.75, y: cy - br * 0.68, width: br * 1.45, height: br * 1.15)), with: .color(blossomMid.opacity(0.92)))
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - br * 0.45, y: cy - br * 0.55, width: br * 0.85, height: br * 0.72)), with: .color(blossomLight.opacity(0.92)))
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 2.0, y: cy - 2.0, width: 4.0, height: 4.0)), with: .color(Color(red: 1.0, green: 0.88, blue: 0.36)))
+        }
+
+        // Red wish ribbons flutter on plum branches during Spring Festival
+        if festival == .springFestival {
+            for (rx, ry) in [(-32.0, -90.0), (34.0, -84.0)] {
+                let rSway = sin(timeSec * 3.4 + rx) * 3.2
+                var rib = Path()
+                rib.move(to: CGPoint(x: rx + Double(sway * 0.6), y: ry))
+                rib.addQuadCurve(to: CGPoint(x: rx + Double(sway * 0.6) + rSway, y: ry + 20), control: CGPoint(x: rx + Double(sway * 0.6) + rSway * 0.4, y: ry + 10))
+                ctx.stroke(rib, with: .color(Color(red: 0.90, green: 0.18, blue: 0.22)), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+            }
+        }
+    }
+
+    /// Zone 5 Interactive Prop: Wish Wind Chime Rack (许愿风铃架)
+    private func drawWindChimeRack(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette,
+        festival: XiaoyaActiveFestival
+    ) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        ctx.fill(Path(ellipseIn: CGRect(x: -50, y: -8, width: 100, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
+
+        let woodMain = tod == .night ? Color(red: 0.48, green: 0.36, blue: 0.30) : Color(red: 0.74, green: 0.52, blue: 0.34)
+        let woodDark = tod == .night ? Color(red: 0.32, green: 0.24, blue: 0.22) : Color(red: 0.54, green: 0.36, blue: 0.22)
+
+        // Two timber posts + overhanging top lintel bar
+        for px in [-38.0, 38.0] {
+            let post = Path(roundedRect: CGRect(x: px - 4.5, y: -92, width: 9, height: 96), cornerRadius: 3)
+            ctx.fill(post, with: .color(woodMain))
+            ctx.stroke(post, with: .color(woodDark), lineWidth: 1.1)
+        }
+        let bar = Path(roundedRect: CGRect(x: -48, y: -96, width: 96, height: 10), cornerRadius: 4)
+        ctx.fill(bar, with: .color(woodMain))
+        ctx.stroke(bar, with: .color(woodDark), lineWidth: 1.1)
+
+        // 4 hanging glass/ceramic wind chimes with swaying wish ribbons
+        let swingBoost = sim.chimeSwingTimer > 0 ? sin(sim.chimeSwingTimer * 16.0) * min(1.0, sim.chimeSwingTimer) * 0.32 : 0.0
+        let bellColors: [Color] = festival == .springFestival
+            ? [
+                Color(red: 0.88, green: 0.18, blue: 0.22),
+                Color(red: 0.96, green: 0.76, blue: 0.24),
+                Color(red: 0.90, green: 0.22, blue: 0.26),
+                Color(red: 0.96, green: 0.76, blue: 0.24),
+            ]
+            : [
+                Color(red: 0.68, green: 0.88, blue: 0.96),
+                Color(red: 0.99, green: 0.82, blue: 0.86),
+                Color(red: 0.98, green: 0.90, blue: 0.56),
+                Color(red: 0.76, green: 0.92, blue: 0.80),
+            ]
+        let slipColors: [Color] = festival == .springFestival
+            ? [Color(red: 0.90, green: 0.18, blue: 0.22), Color(red: 0.98, green: 0.82, blue: 0.30)]
+            : [Color(red: 1.0, green: 0.97, blue: 0.90), Color(red: 0.99, green: 0.88, blue: 0.91)]
+
+        for i in 0..<4 {
+            let cx = -25.5 + Double(i) * 17.0
+            let naturalSway = sin(timeSec * 2.1 + Double(i) * 0.85) * 0.08
+            var cCtx = ctx
+            cCtx.translateBy(x: cx, y: -86)
+            cCtx.rotate(by: .radians(naturalSway + swingBoost * (i.isMultiple(of: 2) ? 1.0 : -0.85)))
+
+            var string = Path()
+            string.move(to: .zero)
+            string.addLine(to: CGPoint(x: 0, y: 12))
+            cCtx.stroke(string, with: .color(Color.white.opacity(0.75)), lineWidth: 1.0)
+
+            // Bell dome
+            var bell = Path()
+            bell.move(to: CGPoint(x: -6.5, y: 24))
+            bell.addQuadCurve(to: CGPoint(x: 6.5, y: 24), control: CGPoint(x: 0, y: 8))
+            bell.closeSubpath()
+            cCtx.fill(bell, with: .color(bellColors[i]))
+            cCtx.stroke(bell, with: .color(Color.white.opacity(0.7)), lineWidth: 0.9)
+
+            // Hanging wish card / ribbon slip
+            let slip = Path(roundedRect: CGRect(x: -3.4, y: 27, width: 6.8, height: 19), cornerRadius: 1.5)
+            cCtx.fill(slip, with: .color(slipColors[i % slipColors.count]))
+            cCtx.stroke(slip, with: .color(Color(red: 0.82, green: 0.62, blue: 0.44).opacity(0.55)), lineWidth: 0.8)
+        }
+    }
+
+    /// Zone 5 Interactive Prop: Starlight Firework & Sky Lantern Terrace Stand (星愿烟花台)
+    private func drawFireworkStand(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette,
+        festival: XiaoyaActiveFestival
+    ) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        let bounce = sim.festivePropBounceTimer > 0 ? (1.0 + abs(sin(sim.festivePropBounceTimer * 14.0)) * 0.08 * min(1.0, sim.festivePropBounceTimer)) : 1.0
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        ctx.fill(Path(ellipseIn: CGRect(x: -40, y: -8, width: 80, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
+
+        ctx.scaleBy(x: 1.0 / bounce, y: bounce)
+
+        // Warm wooden & stone circular launch pedestal
+        let stone = tod == .night ? Color(red: 0.56, green: 0.64, blue: 0.72) : Color(red: 0.94, green: 0.91, blue: 0.85)
+        let pedestal = Path(roundedRect: CGRect(x: -32, y: -22, width: 64, height: 24), cornerRadius: 6)
+        ctx.fill(pedestal, with: .color(stone))
+        ctx.stroke(pedestal, with: .color(Color(red: 0.64, green: 0.58, blue: 0.50).opacity(0.6)), lineWidth: 1.2)
+
+        // Festive firework tubes in red, navy-gold & amber
+        let tubes: [(dx: CGFloat, h: CGFloat, col: Color)] = [
+            (-16, 30, Color(red: 0.86, green: 0.22, blue: 0.24)),
+            (-4, 38, Color(red: 0.18, green: 0.32, blue: 0.60)),
+            (8, 34, Color(red: 0.94, green: 0.68, blue: 0.22)),
+            (19, 27, Color(red: 0.86, green: 0.22, blue: 0.24)),
+        ]
+        for (idx, tb) in tubes.enumerated() {
+            let r = Path(roundedRect: CGRect(x: tb.dx - 5, y: -22 - tb.h, width: 10, height: tb.h), cornerRadius: 2.5)
+            ctx.fill(r, with: .color(tb.col))
+            ctx.stroke(r, with: .color(Color(red: 0.98, green: 0.84, blue: 0.36)), lineWidth: 1.0)
+            // Sparkling fuse glow tip
+            let spark = 0.55 + 0.45 * sin(timeSec * 6.0 + Double(idx) * 1.4)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: tb.dx - 5, y: -24 - tb.h - 5, width: 10, height: 10)),
+                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.92, blue: 0.46).opacity(0.70 * spark), .clear]), center: CGPoint(x: tb.dx, y: -24 - tb.h), startRadius: 0.5, endRadius: 5)
+            )
+        }
+
+        // Small inviting label tag ("点放烟花")
+        let tag = Path(roundedRect: CGRect(x: -30, y: -15, width: 60, height: 15), cornerRadius: 7.5)
+        ctx.fill(tag, with: .color(festival == .springFestival ? Color(red: 0.84, green: 0.16, blue: 0.18) : Color(red: 0.18, green: 0.30, blue: 0.54)))
+        ctx.stroke(tag, with: .color(Color(red: 0.98, green: 0.84, blue: 0.36)), lineWidth: 1.0)
+        var tagTxtCtx = ctx
+        tagTxtCtx.translateBy(x: 0, y: -7.5)
+        tagTxtCtx.scaleBy(x: 0.76, y: 0.76)
+        tagTxtCtx.draw(Text("点放烟花").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.58)), at: .zero)
+    }
+
+    /// Seasonal Front-Courtyard Interactive Prop (New Year): 跨年星光礼花箱
+    private func drawNewYearFireworkBox(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette
+    ) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        let bounce = sim.festivePropBounceTimer > 0 ? (1.0 + abs(sin(sim.festivePropBounceTimer * 15.0)) * 0.09 * min(1.0, sim.festivePropBounceTimer)) : 1.0
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        ctx.fill(Path(ellipseIn: CGRect(x: -42, y: -8, width: 84, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
+        ctx.scaleBy(x: 1.0 / bounce, y: bounce)
+
+        let navyLight = Color(red: 0.22, green: 0.36, blue: 0.66)
+        let navyDeep = Color(red: 0.12, green: 0.20, blue: 0.42)
+        let gold = Color(red: 0.98, green: 0.82, blue: 0.30)
+
+        // Gift-styled midnight-blue firework box
+        let box = Path(roundedRect: CGRect(x: -32, y: -44, width: 64, height: 46), cornerRadius: 7)
+        ctx.fill(box, with: .linearGradient(Gradient(colors: [navyLight, navyDeep]), startPoint: CGPoint(x: -28, y: -44), endPoint: CGPoint(x: 28, y: 2)))
+        ctx.stroke(box, with: .color(gold), lineWidth: 1.6)
+
+        // Vertical & horizontal gold ribbon bands
+        ctx.fill(Path(CGRect(x: -5, y: -44, width: 10, height: 46)), with: .color(gold.opacity(0.92)))
+        ctx.fill(Path(CGRect(x: -32, y: -27, width: 64, height: 9)), with: .color(gold.opacity(0.92)))
+
+        // 3 celebratory rocket cones peeking out the top
+        for (idx, rx) in [-16.0, 0.0, 16.0].enumerated() {
+            let h = idx == 1 ? 26.0 : 19.0
+            let tube = Path(roundedRect: CGRect(x: rx - 5, y: -44 - h, width: 10, height: h), cornerRadius: 2.5)
+            ctx.fill(tube, with: .color(idx == 1 ? Color(red: 0.90, green: 0.24, blue: 0.28) : Color(red: 0.96, green: 0.72, blue: 0.22)))
+            var cone = Path()
+            cone.move(to: CGPoint(x: rx - 6.5, y: -44 - h))
+            cone.addLine(to: CGPoint(x: rx, y: -56 - h))
+            cone.addLine(to: CGPoint(x: rx + 6.5, y: -44 - h))
+            cone.closeSubpath()
+            ctx.fill(cone, with: .color(gold))
+        }
+
+        // Glowing 2027 plaque on front
+        let plaque = Path(roundedRect: CGRect(x: -24, y: -33, width: 48, height: 20), cornerRadius: 6)
+        ctx.fill(plaque, with: .color(navyDeep))
+        ctx.stroke(plaque, with: .color(gold), lineWidth: 1.3)
+        ctx.draw(Text("2027").font(.system(size: 13.5, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.50)), at: CGPoint(x: 0, y: -23))
+
+        // Twinkling halo above center rocket
+        let tw = 0.55 + 0.45 * sin(timeSec * 4.5)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: -16, y: -96, width: 32, height: 32)),
+            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.92, blue: 0.46).opacity((tod.isLanternLit ? 0.65 : 0.42) * tw), .clear]), center: CGPoint(x: 0, y: -80), startRadius: 1, endRadius: 16)
+        )
+    }
+
+    /// Seasonal Front-Courtyard Interactive Prop (Spring Festival): 新春大福鼓与糖葫芦架
+    private func drawSpringFestivalDrumAndStall(
+        in rawCtx: GraphicsContext,
+        x: Double,
+        y: Double,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        palette: ForestPainterlyPalette
+    ) {
+        let sc = ForestYardGeometry.depthScale(y: y)
+        let wobble = sim.festivePropBounceTimer > 0 ? sin(sim.festivePropBounceTimer * 24.0) * min(1.0, sim.festivePropBounceTimer) * 0.11 : 0.0
+        let bounce = sim.festivePropBounceTimer > 0 ? (1.0 + abs(sin(sim.festivePropBounceTimer * 18.0)) * 0.08 * min(1.0, sim.festivePropBounceTimer)) : 1.0
+        var ctx = rawCtx
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: sc, y: sc)
+
+        ctx.fill(Path(ellipseIn: CGRect(x: -50, y: -8, width: 100, height: 24)), with: .color(palette.groundShadow.swiftUIColor))
+
+        // Miniature Tanghulu (candied hawthorn) rack perched cheerfully to the right!
+        let standX: CGFloat = 38
+        var pole = Path()
+        pole.move(to: CGPoint(x: standX, y: 2))
+        pole.addLine(to: CGPoint(x: standX, y: -58))
+        ctx.stroke(pole, with: .color(Color(red: 0.58, green: 0.36, blue: 0.20)), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+        ctx.fill(Path(ellipseIn: CGRect(x: standX - 9, y: -64, width: 18, height: 14)), with: .color(Color(red: 0.86, green: 0.66, blue: 0.36)))
+        for ang in [-0.55, 0.0, 0.52] as [Double] {
+            var thCtx = ctx
+            thCtx.translateBy(x: standX, y: -58)
+            thCtx.rotate(by: .radians(ang))
+            var stick = Path()
+            stick.move(to: .zero)
+            stick.addLine(to: CGPoint(x: 0, y: -24))
+            thCtx.stroke(stick, with: .color(Color(red: 0.84, green: 0.68, blue: 0.44)), lineWidth: 1.6)
+            for k in 0..<3 {
+                let by = -9.0 - Double(k) * 6.5
+                thCtx.fill(Path(ellipseIn: CGRect(x: -3.6, y: by - 3.6, width: 7.2, height: 7.2)), with: .color(Color(red: 0.88, green: 0.14, blue: 0.18)))
+                thCtx.fill(Path(ellipseIn: CGRect(x: -1.6, y: by - 2.0, width: 2.0, height: 2.0)), with: .color(.white.opacity(0.72)))
+            }
+        }
+
+        // Ceremonial Crimson-Gold Spring Festival Drum (新春大福鼓)
+        var dCtx = ctx
+        dCtx.translateBy(x: -8, y: 0)
+        dCtx.rotate(by: .radians(wobble))
+        dCtx.scaleBy(x: 1.0 / bounce, y: bounce)
+
+        let woodDark = Color(red: 0.46, green: 0.24, blue: 0.14)
+        let drumRedLight = Color(red: 0.94, green: 0.22, blue: 0.22)
+        let drumRedDeep = Color(red: 0.66, green: 0.10, blue: 0.12)
+        let gold = Color(red: 0.98, green: 0.82, blue: 0.30)
+
+        // Crossed wooden X-stand legs
+        var legL = Path()
+        legL.move(to: CGPoint(x: -24, y: 2))
+        legL.addLine(to: CGPoint(x: 18, y: -38))
+        var legR = Path()
+        legR.move(to: CGPoint(x: 24, y: 2))
+        legR.addLine(to: CGPoint(x: -18, y: -38))
+        dCtx.stroke(legL, with: .color(woodDark), style: StrokeStyle(lineWidth: 6.0, lineCap: .round))
+        dCtx.stroke(legR, with: .color(woodDark), style: StrokeStyle(lineWidth: 6.0, lineCap: .round))
+
+        // Plump crimson drum barrel
+        let barrel = Path(ellipseIn: CGRect(x: -32, y: -66, width: 64, height: 50))
+        dCtx.fill(barrel, with: .linearGradient(Gradient(colors: [drumRedLight, drumRedDeep]), startPoint: CGPoint(x: -26, y: -64), endPoint: CGPoint(x: 26, y: -18)))
+        dCtx.stroke(barrel, with: .color(gold), lineWidth: 1.6)
+
+        // Cream parchment drumhead face with auspicious 「福」 character
+        let face = Path(ellipseIn: CGRect(x: -22, y: -60, width: 44, height: 38))
+        dCtx.fill(face, with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.97, blue: 0.88), Color(red: 0.94, green: 0.86, blue: 0.68)]), center: CGPoint(x: -4, y: -44), startRadius: 2, endRadius: 24))
+        dCtx.stroke(face, with: .color(gold), lineWidth: 1.8)
+        // Golden brass rivets around rim
+        for k in 0..<8 {
+            let ang = Double(k) * (.pi / 4.0)
+            let rx = cos(ang) * 24.5
+            let ry = -41.0 + sin(ang) * 21.0
+            dCtx.fill(Path(ellipseIn: CGRect(x: rx - 2.0, y: ry - 2.0, width: 4.0, height: 4.0)), with: .color(gold))
+        }
+        dCtx.draw(Text("福").font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.82, green: 0.15, blue: 0.18)), at: CGPoint(x: 0, y: -41))
+
+        // Tiny glowing halo on drum at night/sunset
+        if tod.isLanternLit {
+            let pulse = 0.72 + 0.28 * sin(timeSec * 3.0)
+            dCtx.fill(
+                Path(ellipseIn: CGRect(x: -42, y: -80, width: 84, height: 76)),
+                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.74, blue: 0.34).opacity(0.24 * pulse), .clear]), center: CGPoint(x: 0, y: -42), startRadius: 10, endRadius: 42)
+            )
+        }
+    }
+
+    // MARK: - Interactive World Fireworks, Rising Sky Lanterns & Festival Atmosphere
+
+    private static let fireworkPalettes: [[Color]] = [
+        [Color(red: 1.00, green: 0.86, blue: 0.34), Color(red: 1.00, green: 0.95, blue: 0.72), Color(red: 0.98, green: 0.62, blue: 0.24)],
+        [Color(red: 0.98, green: 0.36, blue: 0.40), Color(red: 1.00, green: 0.80, blue: 0.36), Color(red: 1.00, green: 0.68, blue: 0.76)],
+        [Color(red: 0.44, green: 0.78, blue: 1.00), Color(red: 0.98, green: 0.92, blue: 0.54), Color(red: 0.76, green: 0.94, blue: 1.00)],
+        [Color(red: 0.98, green: 0.56, blue: 0.78), Color(red: 1.00, green: 0.88, blue: 0.44), Color(red: 0.99, green: 0.74, blue: 0.56)],
+        [Color(red: 0.40, green: 0.88, blue: 0.72), Color(red: 1.00, green: 0.90, blue: 0.48), Color(red: 0.82, green: 0.98, blue: 0.88)],
+    ]
+
+    private func drawWorldFireworks(in ctx: GraphicsContext) {
+        guard !sim.fireworks.isEmpty else { return }
+        for fw in sim.fireworks {
+            let t = fw.age - fw.delay
+            guard t >= 0 else { continue }
+            let colors = Self.fireworkPalettes[fw.paletteIndex % Self.fireworkPalettes.count]
+            let sc = ForestYardGeometry.depthScale(y: fw.y)
+            let launchY = fw.y - 32 * sc
+            let burstY = launchY - fw.peakHeight
+
+            if t < fw.riseDuration {
+                let p = t / fw.riseDuration
+                let ease = 1.0 - pow(1.0 - p, 2.0)
+                let ry = launchY + (burstY - launchY) * ease
+                let prevY = launchY + (burstY - launchY) * max(0, ease - 0.14)
+                var trail = Path()
+                trail.move(to: CGPoint(x: fw.x, y: prevY))
+                trail.addLine(to: CGPoint(x: fw.x, y: ry))
+                ctx.stroke(trail, with: .linearGradient(Gradient(colors: [.clear, colors[0].opacity(0.95)]), startPoint: CGPoint(x: fw.x, y: prevY), endPoint: CGPoint(x: fw.x, y: ry)), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                ctx.fill(Path(ellipseIn: CGRect(x: fw.x - 4, y: ry - 4, width: 8, height: 8)), with: .color(.white))
+            } else {
+                let bt = t - fw.riseDuration
+                let progress = min(1.0, bt / fw.burstDuration)
+                let ease = 1.0 - pow(1.0 - min(1.0, bt / 0.85), 3.0)
+                let fade = max(0.0, 1.0 - max(0.0, (progress - 0.25) / 0.75))
+
+                // Soft central flash bloom
+                if progress < 0.45 {
+                    let flashR = CGFloat(24 + progress * 90)
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: fw.x - Double(flashR), y: burstY - Double(flashR), width: Double(flashR * 2), height: Double(flashR * 2))),
+                        with: .radialGradient(Gradient(colors: [colors[0].opacity((1.0 - progress / 0.45) * 0.45), .clear]), center: CGPoint(x: fw.x, y: burstY), startRadius: 2, endRadius: flashR)
+                    )
+                }
+
+                // 24 radial sparkling firework trails
+                let rayCount = 24
+                for i in 0..<rayCount {
+                    let h = Double(((fw.seed * 73 + i * 31) % 100)) / 100.0
+                    let ang = (Double(i) / Double(rayCount)) * 2.0 * .pi + (h - 0.5) * 0.18
+                    let maxR = (76.0 + h * 46.0)
+                    let dist = maxR * ease
+                    let grav = 46.0 * bt * bt
+                    let px = fw.x + cos(ang) * dist
+                    let py = burstY + sin(ang) * dist + grav
+                    let prevDist = max(0, dist - 22.0 * (1.0 - progress))
+                    let tx = fw.x + cos(ang) * prevDist
+                    let ty = burstY + sin(ang) * prevDist + grav * 0.85
+                    let col = colors[i % colors.count]
+
+                    var streak = Path()
+                    streak.move(to: CGPoint(x: tx, y: ty))
+                    streak.addLine(to: CGPoint(x: px, y: py))
+                    ctx.stroke(streak, with: .color(col.opacity(fade * 0.78)), style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
+                    let dotR = CGFloat(2.2 + (1.0 - progress) * 2.2)
+                    ctx.fill(Path(ellipseIn: CGRect(x: px - Double(dotR), y: py - Double(dotR), width: Double(dotR * 2), height: Double(dotR * 2))), with: .color(col.opacity(fade)))
+                }
+            }
+        }
+    }
+
+    private func drawWorldSkyLanterns(in ctx: GraphicsContext, timeSec: Double) {
+        guard !sim.skyLanterns.isEmpty else { return }
+        for l in sim.skyLanterns {
+            let p = l.age / l.maxLife
+            let fade = min(1.0, p * 6.0) * min(1.0, (1.0 - p) * 4.0)
+            let lx = l.x
+            let ly = l.y - l.z
+            let s = CGFloat(l.scale * (1.0 - p * 0.25))
+            drawSkyLanternGlyph(in: ctx, x: lx, y: ly, scale: s, alpha: fade, timeSec: timeSec + l.driftPhase)
+        }
+    }
+
+    private func drawSkyLanternGlyph(in ctx: GraphicsContext, x: Double, y: Double, scale s: CGFloat, alpha: Double, timeSec: Double) {
+        let flicker = 0.82 + 0.18 * sin(timeSec * 4.2)
+        var lCtx = ctx
+        lCtx.opacity = alpha
+        lCtx.translateBy(x: x, y: y)
+        lCtx.scaleBy(x: s, y: s)
+
+        // Warm atmospheric glow aura
+        lCtx.fill(
+            Path(ellipseIn: CGRect(x: -28, y: -32, width: 56, height: 56)),
+            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.78, blue: 0.32).opacity(0.45 * flicker), .clear]), center: CGPoint(x: 0, y: -4), startRadius: 3, endRadius: 28)
+        )
+        // Tapered translucent paper lantern dome
+        var lantern = Path()
+        lantern.move(to: CGPoint(x: -7, y: 10))
+        lantern.addQuadCurve(to: CGPoint(x: -11, y: -12), control: CGPoint(x: -13, y: 0))
+        lantern.addQuadCurve(to: CGPoint(x: 11, y: -12), control: CGPoint(x: 0, y: -22))
+        lantern.addQuadCurve(to: CGPoint(x: 7, y: 10), control: CGPoint(x: 13, y: 0))
+        lantern.closeSubpath()
+        lCtx.fill(
+            lantern,
+            with: .radialGradient(
+                Gradient(colors: [Color(red: 1.0, green: 0.96, blue: 0.72), Color(red: 1.0, green: 0.62, blue: 0.22), Color(red: 0.84, green: 0.24, blue: 0.16)]),
+                center: CGPoint(x: 0, y: 6),
+                startRadius: 2,
+                endRadius: 20
+            )
+        )
+        lCtx.stroke(lantern, with: .color(Color(red: 0.76, green: 0.26, blue: 0.16).opacity(0.55)), lineWidth: 0.9)
+        // Bright warm flame core at bottom opening
+        lCtx.fill(Path(ellipseIn: CGRect(x: -3.2, y: 5.5, width: 6.4, height: 4.5)), with: .color(Color(red: 1.0, green: 0.98, blue: 0.84)))
+    }
+
+    /// Subtle periodic distant horizon fireworks in the sky behind the mountains during New Year & Spring Festival
+    private func drawAmbientDistantFireworks(
+        in ctx: GraphicsContext,
+        size: CGSize,
+        timeSec: Double,
+        tod: ForestTimeOfDay,
+        festival: XiaoyaActiveFestival
+    ) {
+        let vw = Double(size.width)
+        let vh = Double(size.height)
+        guard vw > 80, vh > 80 else { return }
+        let visibility = (tod == .night) ? 0.92 : (tod == .sunset ? 0.78 : 0.42)
+        let slots: [(xFrac: Double, yFrac: Double, period: Double, offset: Double, palIdx: Int)] = [
+            (0.24, 0.20, 6.4, 0.0, festival == .springFestival ? 1 : 0),
+            (0.56, 0.16, 7.8, 2.5, festival == .springFestival ? 0 : 2),
+            (0.80, 0.22, 7.0, 4.6, 1),
+        ]
+        for (idx, sp) in slots.enumerated() {
+            let cyc = (timeSec + sp.offset).truncatingRemainder(dividingBy: sp.period)
+            guard cyc < 2.1 else { continue }
+            let bt = cyc
+            let progress = bt / 2.1
+            let ease = 1.0 - pow(1.0 - min(1.0, bt / 0.85), 3.0)
+            let fade = max(0.0, 1.0 - max(0.0, (progress - 0.28) / 0.72)) * visibility
+            let cx = vw * sp.xFrac - Double(sim.camX - ForestYardGeometry.worldW * 0.5) * 0.03
+            let cy = vh * sp.yFrac
+            let colors = Self.fireworkPalettes[sp.palIdx % Self.fireworkPalettes.count]
+            let rays = 14
+            for k in 0..<rays {
+                let ang = (Double(k) / Double(rays)) * 2.0 * .pi + Double(idx) * 0.25
+                let dist = (38.0 + Double((k * 13) % 16)) * ease
+                let grav = 16.0 * bt * bt
+                let px = cx + cos(ang) * dist
+                let py = cy + sin(ang) * dist + grav
+                let tx = cx + cos(ang) * max(0, dist - 10.0 * (1.0 - progress))
+                let ty = cy + sin(ang) * max(0, dist - 10.0 * (1.0 - progress)) + grav * 0.85
+                var line = Path()
+                line.move(to: CGPoint(x: tx, y: ty))
+                line.addLine(to: CGPoint(x: px, y: py))
+                ctx.stroke(line, with: .color(colors[k % colors.count].opacity(fade * 0.70)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                ctx.fill(Path(ellipseIn: CGRect(x: px - 1.7, y: py - 1.7, width: 3.4, height: 3.4)), with: .color(colors[k % colors.count].opacity(fade)))
+            }
+        }
+    }
+
+    /// Subtle screen-space champagne-gold stardust & ribbon sparkles during New Year's season
+    private func drawNewYearSparkleConfetti(
+        in ctx: GraphicsContext,
+        size: CGSize,
+        timeSec: Double,
+        tod: ForestTimeOfDay
+    ) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        guard w > 40, h > 40 else { return }
+        let colors: [Color] = [
+            Color(red: 1.0, green: 0.88, blue: 0.40),
+            Color(red: 0.99, green: 0.95, blue: 0.70),
+            Color(red: 0.62, green: 0.82, blue: 1.0),
+            Color(red: 0.98, green: 0.56, blue: 0.58),
+        ]
+        let baseAlpha = tod == .night ? 0.72 : 0.56
+        for i in 0..<24 {
+            let fi = Double(i)
+            let speed = 0.022 + Double(i % 4) * 0.006
+            let seedX = (fi * 0.61803398875 + 0.21).truncatingRemainder(dividingBy: 1.0)
+            let phaseY = (timeSec * speed + (fi * 0.413).truncatingRemainder(dividingBy: 1.0)).truncatingRemainder(dividingBy: 1.0)
+            let sway = sin(timeSec * 0.9 + fi * 1.9) * 18.0
+            let px = ((seedX * w + sway).truncatingRemainder(dividingBy: w) + w).truncatingRemainder(dividingBy: w)
+            let py = phaseY * (h + 24) - 12
+            let fade = min(1.0, phaseY * 6.0) * min(1.0, (1.0 - phaseY) * 5.0) * baseAlpha
+            let col = colors[i % colors.count]
+            if i % 3 == 0 {
+                // 4-point sparkling golden diamond
+                let r = 3.2 + Double(i % 2) * 1.1
+                var d = Path()
+                d.move(to: CGPoint(x: px, y: py - r))
+                d.addLine(to: CGPoint(x: px + r * 0.55, y: py))
+                d.addLine(to: CGPoint(x: px, y: py + r))
+                d.addLine(to: CGPoint(x: px - r * 0.55, y: py))
+                d.closeSubpath()
+                ctx.fill(d, with: .color(col.opacity(fade)))
+            } else {
+                var cCtx = ctx
+                cCtx.translateBy(x: px, y: py)
+                cCtx.rotate(by: .radians(timeSec * 1.4 + fi))
+                cCtx.fill(Path(roundedRect: CGRect(x: -3.2, y: -1.4, width: 6.4, height: 2.8), cornerRadius: 1.2), with: .color(col.opacity(fade)))
+            }
+        }
+    }
+
+    /// Graceful crimson plum petals + warm rising ambient sky lanterns during Spring Festival
+    private func drawSpringBlossomAndLanternDrift(
+        in ctx: GraphicsContext,
+        size: CGSize,
+        timeSec: Double,
+        tod: ForestTimeOfDay
+    ) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        guard w > 40, h > 40 else { return }
+
+        // 1. Ambient warm sky lanterns gliding serenely in the upper sky
+        let lanternOpacity = tod == .night ? 0.88 : (tod == .sunset ? 0.78 : 0.44)
+        for i in 0..<5 {
+            let fi = Double(i)
+            let cycle = (timeSec * (0.016 + Double(i % 3) * 0.004) + fi * 0.21).truncatingRemainder(dividingBy: 1.0)
+            let lx = ((fi * 0.22 + 0.09) * w + sin(timeSec * 0.35 + fi * 1.8) * 34.0 + cycle * 48.0).truncatingRemainder(dividingBy: w)
+            let ly = h * (0.48 - cycle * 0.44)
+            let fade = min(1.0, cycle * 5.0) * min(1.0, (1.0 - cycle) * 4.5) * lanternOpacity
+            let s = CGFloat(0.55 + Double(i % 3) * 0.14)
+            drawSkyLanternGlyph(in: ctx, x: lx, y: ly, scale: s, alpha: fade, timeSec: timeSec + fi)
+        }
+
+        // 2. Delicate crimson & blush plum petals + golden flecks drifting diagonally in the breeze
+        let petalColors: [Color] = [
+            Color(red: 0.94, green: 0.30, blue: 0.44),
+            Color(red: 0.99, green: 0.62, blue: 0.72),
+            Color(red: 1.00, green: 0.86, blue: 0.42),
+        ]
+        for i in 0..<22 {
+            let fi = Double(i)
+            let speed = 0.025 + Double(i % 4) * 0.006
+            let seedX = (fi * 0.61803398875 + 0.07).truncatingRemainder(dividingBy: 1.0)
+            let phaseY = (timeSec * speed + (fi * 0.317).truncatingRemainder(dividingBy: 1.0)).truncatingRemainder(dividingBy: 1.0)
+            let driftX = phaseY * 90.0 + sin(timeSec * 1.1 + fi * 1.5) * 18.0
+            let px = ((seedX * w + driftX).truncatingRemainder(dividingBy: w) + w).truncatingRemainder(dividingBy: w)
+            let py = phaseY * (h + 24) - 12
+            let fade = min(1.0, phaseY * 6.0) * min(1.0, (1.0 - phaseY) * 5.0) * (tod == .night ? 0.62 : 0.76)
+            var pCtx = ctx
+            pCtx.translateBy(x: px, y: py)
+            pCtx.rotate(by: .radians(timeSec * 1.6 + fi * 1.2))
+            pCtx.fill(Path(ellipseIn: CGRect(x: -3.6, y: -2.0, width: 7.2, height: 4.0)), with: .color(petalColors[i % petalColors.count].opacity(fade)))
+        }
     }
 }

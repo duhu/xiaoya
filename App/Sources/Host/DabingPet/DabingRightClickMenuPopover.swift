@@ -221,9 +221,15 @@ struct DabingRightClickMenuPopover: View {
                                 controller.selectOutfit("none")
                             }
                             ForEach(unlockedOutfits) { outfit in
-                                let shortName = outfit.id == "santa_suit" ? "圣诞帽"
-                                    : (outfit.id == "winter_cape" ? "冬日斗篷"
-                                       : (outfit.id == "star_crown" ? "星光皇冠" : outfit.name))
+                                let shortName: String = switch outfit.id {
+                                case "santa_suit": "圣诞帽"
+                                case "winter_cape": "冬日斗篷"
+                                case "star_crown": "星光皇冠"
+                                case "newyear_tophat": "元旦礼帽"
+                                case "fortune_tang": "福运唐装"
+                                case "spring_lion": "醒狮贺岁"
+                                default: outfit.name
+                                }
                                 optionChip(shortName, selected: controller.profile.outfitId == outfit.id) {
                                     controller.selectOutfit(outfit.id)
                                 }

@@ -174,8 +174,12 @@ struct NativeDabingPetOverlay: View {
             return 42
         }()
         let acc = controller.profile.settings.accessory
-        let accessoryHeadroom: CGFloat = (acc == .sprout || acc == .sleepCap || acc == .bow) ? 12 : 0
-        return max(8, baseClearance - accessoryHeadroom) * sf
+        let outfit = controller.profile.outfitId
+        let hasTallOutfit = (outfit == "newyear_tophat" || outfit == "spring_lion" || outfit == "santa_suit" || outfit == "star_crown" || outfit == "fortune_tang")
+        let accessoryHeadroom: CGFloat = hasTallOutfit
+            ? 16
+            : ((acc == .sprout || acc == .sleepCap || acc == .bow || acc == .lanternPin || acc == .starHeadband || acc == .plumBlossom) ? 14 : 0)
+        return max(6, baseClearance - accessoryHeadroom) * sf
     }
 
     private var showVoiceMicPill: Bool {
@@ -281,7 +285,7 @@ struct NativeDabingPetOverlay: View {
                     particles: controller.particles,
                     voiceVisualState: controller.voiceVisualState,
                     voiceLevel: controller.voiceLevel,
-                    christmasSeason: seasonalTheme.isChristmasSeason
+                    activeFestival: seasonalTheme.activeFestival
                 )
                 .frame(width: cw, height: ch)
                 .contentShape(DabingEntityHitShape(mode: controller.mode, anglePreference: controller.profile.settings.anglePreference))

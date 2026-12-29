@@ -10,6 +10,7 @@ enum ForestFruitShape: String, Codable, Equatable, Sendable {
     case pear
     case twin
     case star
+    case kumquat
 }
 
 struct ForestTreeSpecies: Identifiable, Codable, Equatable, Sendable {
@@ -38,6 +39,7 @@ struct ForestTreeSpecies: Identifiable, Codable, Equatable, Sendable {
         ForestTreeSpecies(id: "cherry", name: "红霞樱桃树", fruitName: "红霞樱桃", emoji: "🍒", snackName: "樱桃果酱饼", petalHex: "#FECDD3", fruitHex: "#BE123C", highlightHex: "#FDA4AF", leafTintHex: "#198754", shape: .twin, rare: false),
         ForestTreeSpecies(id: "starfruit", name: "星光果树", fruitName: "稀有星光果", emoji: "⭐", snackName: "星光脆酥", petalHex: "#FEF3C7", fruitHex: "#EAB308", highlightHex: "#FFFBEB", leafTintHex: "#0F766E", shape: .star, rare: true),
         ForestTreeSpecies(id: "christmas", name: "圣诞星愿树", fruitName: "圣诞星愿果", emoji: "🎄", snackName: "圣诞姜饼星", petalHex: "#FEF08A", fruitHex: "#DC2626", highlightHex: "#FDE047", leafTintHex: "#145A32", shape: .star, rare: true),
+        ForestTreeSpecies(id: "kumquat", name: "新春金桔树", fruitName: "大吉金桔", emoji: "🍊", snackName: "蜜渍金桔糖", petalHex: "#FFFBEB", fruitHex: "#F59E0B", highlightHex: "#FDE047", leafTintHex: "#166534", shape: .kumquat, rare: true),
     ]
 
     static func resolve(_ id: String) -> ForestTreeSpecies {
@@ -111,6 +113,8 @@ struct ForestScarfOption: Identifiable, Equatable, Sendable {
         ForestScarfOption(id: "pear", name: "雪梨黄", speciesId: "pear", mainHex: "#D4B038", lightHex: "#EAD06E", sparkle: false),
         ForestScarfOption(id: "cherry", name: "樱桃红", speciesId: "cherry", mainHex: "#A8284B", lightHex: "#CE4E71", sparkle: false),
         ForestScarfOption(id: "starfruit", name: "星光金", speciesId: "starfruit", mainHex: "#DFAD2C", lightHex: "#FFE382", sparkle: true),
+        ForestScarfOption(id: "crimson_gold", name: "新春福红", speciesId: nil, mainHex: "#C92A2A", lightHex: "#F4C24D", sparkle: true),
+        ForestScarfOption(id: "starry_midnight", name: "跨年星蓝", speciesId: nil, mainHex: "#243B6B", lightHex: "#7FA8E8", sparkle: true),
     ]
 
     static func resolve(_ id: String) -> ForestScarfOption {
@@ -180,6 +184,9 @@ struct ForestOutfitOption: Identifiable, Codable, Equatable, Sendable {
         ForestOutfitOption(id: "santa_suit", name: "圣诞小红帽套装", description: "圣诞红白绒毛帽 + 暖暖圣诞斗篷", ticketCost: 8, theme: "christmas", emoji: "🎅"),
         ForestOutfitOption(id: "winter_cape", name: "冬日雪花斗篷", description: "天蓝色绒边雪花小披风", ticketCost: 5, theme: "winter", emoji: "🧣"),
         ForestOutfitOption(id: "star_crown", name: "星光小皇冠", description: "闪闪发光的小学霸金色皇冠", ticketCost: 6, theme: "star", emoji: "👑"),
+        ForestOutfitOption(id: "newyear_tophat", name: "元旦星辉礼帽装", description: "午夜蓝金星小礼帽 + 暖金领结与星芒披肩，陪你跨年许愿", ticketCost: 5, theme: "newyear", emoji: "🎩"),
+        ForestOutfitOption(id: "fortune_tang", name: "福运锦袍唐装", description: "朱红镶金瓜皮小帽 + 盘扣锦领与福字玉佩，喜气拜大年", ticketCost: 6, theme: "spring", emoji: "🧧"),
+        ForestOutfitOption(id: "spring_lion", name: "新春醒狮贺岁装", description: "红金毛绒醒狮头套 + 祥云斗篷与金铃铛，新年招福纳祥", ticketCost: 8, theme: "spring", emoji: "🦁"),
     ]
 }
 
