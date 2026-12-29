@@ -340,6 +340,8 @@ final class ChineseStudyController: ObservableObject {
     @Published var isDictationSpeaking: Bool = false
     @Published var dictationReadPass: Int = 0
     @Published var pauseCountdownSeconds: Int = 0
+    /// Indices in `dictationQueue` whose audio has genuinely played (guards against silent skips).
+    @Published var spokenWordIndices: Set<Int> = []
     /// Per-question verification map: `nil` = unchecked (neutral), `true` = correct, `false` = wrong.
     @Published var gradeMarks: [String: Bool] = [:]
     @Published var isComebackSession: Bool = false
@@ -500,6 +502,8 @@ final class ChineseStudyController: ObservableObject {
     var nextExpectedVoiceDeliverySeq: Int = 1
     var isFlushingVoiceDeliveries: Bool = false
     var speechGeneration: Int = 0
+    var lastDictationStepUptime: TimeInterval = 0
+    var currentWordPresentedUptime: TimeInterval = 0
 
     init(pairing: PlatformPairingClient, homework: NativeHomeworkController? = nil) {
         self.pairing = pairing

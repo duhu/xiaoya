@@ -3010,6 +3010,10 @@ struct NativeChineseStudyOverlay: View {
                 if !item.recognizedText.isEmpty {
                     Text("纸面识别  \(XiaoyaTextSanitizer.clean(item.recognizedText))")
                 }
+                if let crossed = item.crossedOut, !crossed.isEmpty {
+                    Text(item.rechecked == true ? "已放大复核，忽略划掉「\(XiaoyaTextSanitizer.clean(crossed))」" : "已忽略划掉「\(XiaoyaTextSanitizer.clean(crossed))」")
+                        .foregroundStyle(buttonContrast.onPaper)
+                }
                 if changed {
                     Text("已手动改判")
                 } else if !item.reason.isEmpty {
@@ -3140,6 +3144,33 @@ struct NativeChineseStudyOverlay: View {
             .padding(.vertical, 13)
             .background(Color.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(ink.opacity(0.08), lineWidth: 1))
+
+            if controller.unplayedDictationWordCount > 0 {
+                let unplayedIndices = controller.unplayedDictationWordIndices
+                let preview = unplayedIndices.prefix(3).compactMap { idx in
+                    controller.dictationQueue.indices.contains(idx) ? "第\(idx + 1)词" : nil
+                }.joined(separator: "、")
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.slash.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(warmAmber)
+                    Text("有 \(unplayedIndices.count) 个词刚才尚未播报完（\(preview)\(unplayedIndices.count > 3 ? "等" : "")），可先补听再核对")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(ink)
+                    Spacer()
+                    Button {
+                        controller.jumpToFirstUnplayedWord()
+                    } label: {
+                        Label("补听未报的词", systemImage: "speaker.wave.2.fill")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: warmAmber, emphasized: true, compact: true))
+                    .xiaoyaPointerHover()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(warmAmber.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(warmAmber.opacity(0.28), lineWidth: 1))
+            }
 
             // Unified Grouped Per-Item Verification ScrollView (Words + Pinyin + Polyphones)
             // Uses eager rows instead of LazyVGrid so variable-height cards never trigger macOS

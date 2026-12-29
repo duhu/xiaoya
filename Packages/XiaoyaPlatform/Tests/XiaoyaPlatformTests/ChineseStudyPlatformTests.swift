@@ -112,6 +112,25 @@ struct ChineseStudyPlatformTests {
         #expect(try JSONDecoder().decode(ChineseStudyDictationSessionPayload.self, from: saved.payload) == payload)
         let legacy = try JSONDecoder().decode(DictationAttemptInput.self, from: Data(#"{"text":"放假","isWrong":true}"#.utf8))
         #expect(legacy.exercise == nil)
+
+        // Verify aiGrading with crossedOut/rechecked/model metadata round-trips in dictation session payload
+        let aiGradeJSON = Data(#"{"items":[{"text":"施肥","isWrong":false,"recognizedText":"施肥","errorType":"correct","reason":"","crossedOut":"飞","rechecked":true}],"totalCount":1,"wrongCount":0,"correctCount":1,"overallComment":"全部答对","modelName":"阿里百炼","modelId":"qwen4-35b-a3b"}"#.utf8)
+        let decodedGrade = try JSONDecoder().decode(ChineseStudyDictationAIGradeResponse.self, from: aiGradeJSON)
+        #expect(decodedGrade.modelId == "qwen4-35b-a3b")
+        #expect(decodedGrade.items.first?.crossedOut == "飞")
+        #expect(decodedGrade.items.first?.rechecked == true)
+        let payloadWithAI = ChineseStudyDictationSessionPayload(
+            sessionId: "sess-ai",
+            day: today,
+            lessonIds: [],
+            attempts: [DictationAttemptInput(text: "施肥", isWrong: false)],
+            aiGrading: decodedGrade
+        )
+        let encodedWithAI = try JSONEncoder().encode(payloadWithAI)
+        let decodedWithAI = try JSONDecoder().decode(ChineseStudyDictationSessionPayload.self, from: encodedWithAI)
+        #expect(decodedWithAI.aiGrading?.modelName == "阿里百炼")
+        #expect(decodedWithAI.aiGrading?.items.first?.crossedOut == "飞")
+        #expect(decodedWithAI.aiGrading?.items.first?.rechecked == true)
     }
 
     @Test("GRDBChineseStudyStore persists snapshots and FIFO outbox inside shared XiaoyaDatabase")

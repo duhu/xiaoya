@@ -465,9 +465,11 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
     public let reason: String
     public let pageIndex: Int?
     public let bbox: [Double]?
+    public let crossedOut: String?
+    public let rechecked: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case text, isWrong, recognizedText, errorType, reason, pageIndex, bbox
+        case text, isWrong, recognizedText, errorType, reason, pageIndex, bbox, crossedOut, rechecked
     }
 
     public init(
@@ -477,7 +479,9 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
         errorType: String = "correct",
         reason: String = "",
         pageIndex: Int? = nil,
-        bbox: [Double]? = nil
+        bbox: [Double]? = nil,
+        crossedOut: String? = nil,
+        rechecked: Bool? = nil
     ) {
         self.id = UUID().uuidString
         self.text = text
@@ -487,6 +491,8 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
         self.reason = reason
         self.pageIndex = pageIndex
         self.bbox = bbox
+        self.crossedOut = crossedOut
+        self.rechecked = rechecked
     }
 
     public init(from decoder: Decoder) throws {
@@ -499,6 +505,8 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
         reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
         pageIndex = try c.decodeIfPresent(Int.self, forKey: .pageIndex)
         bbox = try c.decodeIfPresent([Double].self, forKey: .bbox)
+        crossedOut = try c.decodeIfPresent(String.self, forKey: .crossedOut)
+        rechecked = try c.decodeIfPresent(Bool.self, forKey: .rechecked)
     }
 }
 
@@ -508,17 +516,29 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
     public let wrongCount: Int
     public let correctCount: Int
     public let overallComment: String
+    public let modelName: String?
+    public let modelId: String?
 
     enum CodingKeys: String, CodingKey {
-        case items, totalCount, wrongCount, correctCount, overallComment
+        case items, totalCount, wrongCount, correctCount, overallComment, modelName, modelId
     }
 
-    public init(items: [ChineseStudyDictationAIGradeItem], totalCount: Int, wrongCount: Int, correctCount: Int, overallComment: String) {
+    public init(
+        items: [ChineseStudyDictationAIGradeItem],
+        totalCount: Int,
+        wrongCount: Int,
+        correctCount: Int,
+        overallComment: String,
+        modelName: String? = nil,
+        modelId: String? = nil
+    ) {
         self.items = items
         self.totalCount = totalCount
         self.wrongCount = wrongCount
         self.correctCount = correctCount
         self.overallComment = overallComment
+        self.modelName = modelName
+        self.modelId = modelId
     }
 
     public init(from decoder: Decoder) throws {
@@ -530,6 +550,8 @@ public struct ChineseStudyDictationAIGradeResponse: Codable, Equatable, Sendable
         wrongCount = try c.decodeIfPresent(Int.self, forKey: .wrongCount) ?? wrong
         correctCount = try c.decodeIfPresent(Int.self, forKey: .correctCount) ?? max(0, decodedItems.count - wrong)
         overallComment = try c.decodeIfPresent(String.self, forKey: .overallComment) ?? ""
+        modelName = try c.decodeIfPresent(String.self, forKey: .modelName)
+        modelId = try c.decodeIfPresent(String.self, forKey: .modelId)
     }
 }
 
@@ -898,6 +920,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
     public let isComeback: Bool?
     public let kind: String?
     public let track: String?
+    public let aiGrading: ChineseStudyDictationAIGradeResponse?
 
     public init(
         sessionId: String,
@@ -906,7 +929,8 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         attempts: [ChineseStudyDictationAttemptPayload],
         isComeback: Bool? = nil,
         kind: String? = nil,
-        track: String? = nil
+        track: String? = nil,
+        aiGrading: ChineseStudyDictationAIGradeResponse? = nil
     ) {
         self.sessionId = sessionId
         self.day = day
@@ -915,6 +939,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         self.isComeback = isComeback
         self.kind = kind
         self.track = track
+        self.aiGrading = aiGrading
     }
 }
 

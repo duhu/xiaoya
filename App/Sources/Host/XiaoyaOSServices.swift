@@ -40,6 +40,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     private var playbackWatchdog: Task<Void, Never>?
     private var onLevelCallback: ((Double) -> Void)?
     private var onFinishCallback: (() -> Void)?
+    private var onInterruptedCallback: (() -> Void)?
     private var textToClip: [String: String] = [:]
     private var voiceScopeRegistry: PlatformVoiceScopeRegistry
     private let cacheDirectory: URL
@@ -74,6 +75,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
     }
 
     func stop() {
+        let interrupted = onInterruptedCallback
         let finish = onFinishCallback
         let level = onLevelCallback
         meterTimer?.cancel()
@@ -82,6 +84,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         playbackWatchdog = nil
         onLevelCallback = nil
         onFinishCallback = nil
+        onInterruptedCallback = nil
         activeSound?.stop()
         activeSound = nil
         activePlayer?.delegate = nil
@@ -99,7 +102,11 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
         level?(0)
-        finish?()
+        if let interrupted {
+            interrupted()
+        } else {
+            finish?()
+        }
     }
 
     func play(cue: DabingVoiceCue) {
@@ -189,11 +196,12 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         playbackRate: Float = 1.0,
         padLeadTailSilence: Bool = false,
         onLevel: @escaping (Double) -> Void = { _ in },
-        onFinish: @escaping () -> Void = {}
+        onFinish: @escaping () -> Void = {},
+        onInterrupted: (() -> Void)? = nil
     ) -> Bool {
         guard enabled && (bypassFocusMute || !isMutedForFocus) else {
             onLevel(0)
-            onFinish()
+            if let onInterrupted { onInterrupted() } else { onFinish() }
             return false
         }
         stop()
@@ -211,7 +219,8 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
                 playbackRate: clampedRate,
                 padLeadTailSilence: padLeadTailSilence,
                 onLevel: onLevel,
-                onFinish: onFinish
+                onFinish: onFinish,
+                onInterrupted: onInterrupted
             ) {
                 return true
             }
@@ -225,12 +234,13 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
             guard player.prepareToPlay(), player.play() else {
                 NSLog("[XiaoyaVoicePlayer] AVAudioPlayer failed prepareToPlay/play (bytes=%d)", data.count)
                 onLevel(0)
-                onFinish()
+                if let onInterrupted { onInterrupted() } else { onFinish() }
                 return false
             }
             activePlayer = player
             onLevelCallback = onLevel
             onFinishCallback = onFinish
+            onInterruptedCallback = onInterrupted
             startMeteringLoop(for: player)
             let playerId = ObjectIdentifier(player)
             let watchdogSec = max(4.0, player.duration + 3.0)
@@ -242,7 +252,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         } catch {
             NSLog("[XiaoyaVoicePlayer] AVAudioPlayer init error: %@", error.localizedDescription)
             onLevel(0)
-            onFinish()
+            if let onInterrupted { onInterrupted() } else { onFinish() }
             return false
         }
     }
@@ -301,7 +311,8 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         playbackRate: Float,
         padLeadTailSilence: Bool,
         onLevel: @escaping (Double) -> Void,
-        onFinish: @escaping () -> Void
+        onFinish: @escaping () -> Void,
+        onInterrupted: (() -> Void)? = nil
     ) -> Bool {
         do {
             let buffer = try decodePCMBuffer(from: data, padLeadTailSilence: padLeadTailSilence)
@@ -338,6 +349,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
             activePlayerNode = playerNode
             onLevelCallback = onLevel
             onFinishCallback = onFinish
+            onInterruptedCallback = onInterrupted
 
             playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -400,6 +412,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         activeEngine = nil
         onLevelCallback = nil
         onFinishCallback = nil
+        onInterruptedCallback = nil
         level?(0)
         finish?()
     }
@@ -428,12 +441,13 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         pitchMultiplier: Float = 1.0,
         volume: Float = 1.0,
         onLevel: @escaping (Double) -> Void = { _ in },
-        onFinish: @escaping () -> Void = {}
+        onFinish: @escaping () -> Void = {},
+        onInterrupted: (() -> Void)? = nil
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, enabled && (bypassFocusMute || !isMutedForFocus) else {
             onLevel(0)
-            onFinish()
+            if let onInterrupted { onInterrupted() } else { onFinish() }
             return false
         }
         stop()
@@ -446,6 +460,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         activeUtteranceId = utteranceId
         onLevelCallback = onLevel
         onFinishCallback = onFinish
+        onInterruptedCallback = onInterrupted
         startSimulatedSpeechMeteringLoop(utteranceId: utteranceId)
         let watchdogSec = max(8.0, Double(trimmed.count) * 0.45 + 4.0)
         startPlaybackWatchdog(after: .seconds(watchdogSec)) { [weak self] in
@@ -550,6 +565,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         activeUtteranceId = nil
         onLevelCallback = nil
         onFinishCallback = nil
+        onInterruptedCallback = nil
         level?(0)
         finish?()
     }
@@ -579,6 +595,7 @@ final class XiaoyaVoicePlayer: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesi
         activePlayer = nil
         onLevelCallback = nil
         onFinishCallback = nil
+        onInterruptedCallback = nil
         level?(0)
         finish?()
     }

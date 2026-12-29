@@ -103,6 +103,9 @@ extension ChineseStudyController {
         pinyinIndex = 0
         polyphoneIndex = 0
         isWordMasked = true
+        spokenWordIndices = []
+        lastDictationStepUptime = 0
+        currentWordPresentedUptime = 0
         gradeMarks = [:]
         aiDictationGrade = nil
         lastDictationReward = nil
@@ -369,6 +372,8 @@ extension ChineseStudyController {
                     var remainingExercises = exercises
                     var resolvedByText: [String: ChineseStudyDictationAIGradeItem] = [:]
                     var overallComment = ""
+                    var resolvedModelName: String? = nil
+                    var resolvedModelId: String? = nil
 
                     for (pageIdx, pageData) in pagesData.enumerated() {
                         guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
@@ -401,7 +406,9 @@ extension ChineseStudyController {
                                             errorType: item.errorType,
                                             reason: item.reason,
                                             pageIndex: pageIdx,
-                                            bbox: item.bbox
+                                            bbox: item.bbox,
+                                            crossedOut: item.crossedOut,
+                                            rechecked: item.rechecked
                                         )
                                         self.applyAIStreamEvent(.wordItem(remapped), expectedScope: expectedScope, taskId: taskId)
                                     case let .stage(stage, label, progress):
@@ -424,7 +431,9 @@ extension ChineseStudyController {
                                 errorType: item.errorType,
                                 reason: item.reason,
                                 pageIndex: pageIdx,
-                                bbox: item.bbox
+                                bbox: item.bbox,
+                                crossedOut: item.crossedOut,
+                                rechecked: item.rechecked
                             )
                             resolvedByText[item.text] = remapped
                             matchedTextsOnPage.insert(item.text)
@@ -434,6 +443,12 @@ extension ChineseStudyController {
                         remainingExercises.removeAll { matchedTextsOnPage.contains($0.text) }
                         if overallComment.isEmpty && !pageResult.overallComment.isEmpty {
                             overallComment = pageResult.overallComment
+                        }
+                        if resolvedModelName == nil, let mName = pageResult.modelName, !mName.isEmpty {
+                            resolvedModelName = mName
+                        }
+                        if resolvedModelId == nil, let mId = pageResult.modelId, !mId.isEmpty {
+                            resolvedModelId = mId
                         }
                     }
 
@@ -470,7 +485,9 @@ extension ChineseStudyController {
                         totalCount: finalItems.count,
                         wrongCount: wrongCount,
                         correctCount: correctCount,
-                        overallComment: summaryComment
+                        overallComment: summaryComment,
+                        modelName: resolvedModelName,
+                        modelId: resolvedModelId
                     )
                 }
                 guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
@@ -855,6 +872,7 @@ extension ChineseStudyController {
     /// two-pass local speech when cloud TTS is unavailable.
     func speakCurrentWord(autoAdvanceAfter: Bool) {
         guard let item = currentDictationItem else { return }
+        let wordIndex = currentIndex
         let word = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !word.isEmpty else { return }
         let spokenText = spokenDictationPrompt(for: item)
@@ -862,6 +880,7 @@ extension ChineseStudyController {
 
         speechGeneration += 1
         let gen = speechGeneration
+        currentWordPresentedUptime = ProcessInfo.processInfo.systemUptime
         speakTask?.cancel()
         autoPlayTimerTask?.cancel()
         pauseCountdownSeconds = 0
@@ -885,16 +904,25 @@ extension ChineseStudyController {
             )
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
+            let completed: Bool
             if let preparedAudio {
                 // Cloud audio already contains a natural teacher-style two-pass utterance with breath pause.
                 self.dictationReadPass = 1
+                let markHeardTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled, let self, self.speechGeneration == gen, self.isDictationSpeaking else { return }
+                    self.spokenWordIndices.insert(wordIndex)
+                }
                 let passIndicatorTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(1800))
                     guard !Task.isCancelled, let self, self.speechGeneration == gen, self.isDictationSpeaking else { return }
                     self.dictationReadPass = 2
                 }
-                defer { passIndicatorTask.cancel() }
-                await self.playSingleDictationPass(word: spokenText, preparedAudio: preparedAudio, generation: gen)
+                defer {
+                    markHeardTask.cancel()
+                    passIndicatorTask.cancel()
+                }
+                completed = await self.playSingleDictationPass(word: spokenText, preparedAudio: preparedAudio, generation: gen)
                 guard !Task.isCancelled, self.speechGeneration == gen else { return }
             } else {
                 if XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
@@ -902,19 +930,35 @@ extension ChineseStudyController {
                 }
                 // System fallback: keep explicit two-pass pause cadence.
                 self.dictationReadPass = 1
-                await self.playSingleDictationPass(word: spokenText, preparedAudio: nil, generation: gen)
+                let pass1Done = await self.playSingleDictationPass(word: spokenText, preparedAudio: nil, generation: gen)
                 guard !Task.isCancelled, self.speechGeneration == gen else { return }
+                if pass1Done {
+                    self.spokenWordIndices.insert(wordIndex)
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, self.speechGeneration == gen else { return }
-
-                self.dictationReadPass = 2
-                await self.playSingleDictationPass(word: spokenText, preparedAudio: nil, generation: gen)
-                guard !Task.isCancelled, self.speechGeneration == gen else { return }
+                    self.dictationReadPass = 2
+                    completed = await self.playSingleDictationPass(word: spokenText, preparedAudio: nil, generation: gen)
+                    guard !Task.isCancelled, self.speechGeneration == gen else { return }
+                } else {
+                    completed = false
+                }
             }
 
             self.isDictationSpeaking = false
             self.dictationReadPass = 0
+
+            guard completed else {
+                // Interrupted externally (e.g. another sound called XiaoyaVoicePlayer.stop):
+                // never auto-advance over an interrupted word!
+                if self.isAutoPlaying {
+                    self.isAutoPlaying = false
+                }
+                self.showBanner("当前词播报被临时打断，点「重读」或「开始连播」继续")
+                return
+            }
+
+            self.spokenWordIndices.insert(wordIndex)
 
             if autoAdvanceAfter && self.isAutoPlaying && self.snapshot.rules.dictationAdvanceMode == .auto {
                 self.startDynamicPauseCountdown(for: word)
@@ -1140,18 +1184,19 @@ extension ChineseStudyController {
         }
     }
 
+    @discardableResult
     func playSingleDictationPass(
         word: String,
         preparedAudio: (data: Data, playbackSpeed: Float)?,
         generation gen: Int
-    ) async {
-        guard !Task.isCancelled, speechGeneration == gen else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    ) async -> Bool {
+        guard !Task.isCancelled, speechGeneration == gen else { return false }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             var resumed = false
-            let finishOnce: @MainActor () -> Void = {
+            let resolveOnce: @MainActor (Bool) -> Void = { completed in
                 guard !resumed else { return }
                 resumed = true
-                continuation.resume()
+                continuation.resume(returning: completed)
             }
             if let preparedAudio {
                 let started = XiaoyaVoicePlayer.shared.playAudioData(
@@ -1160,10 +1205,11 @@ extension ChineseStudyController {
                     volume: 1.0,
                     playbackRate: preparedAudio.playbackSpeed,
                     padLeadTailSilence: true,
-                    onFinish: finishOnce
+                    onFinish: { resolveOnce(true) },
+                    onInterrupted: { resolveOnce(false) }
                 )
                 if !started {
-                    finishOnce()
+                    resolveOnce(false)
                 }
             } else {
                 let started = XiaoyaVoicePlayer.shared.speakSystemFallback(
@@ -1172,10 +1218,11 @@ extension ChineseStudyController {
                     rateFactor: 0.92,
                     pitchMultiplier: 1.0,
                     volume: 1.0,
-                    onFinish: finishOnce
+                    onFinish: { resolveOnce(true) },
+                    onInterrupted: { resolveOnce(false) }
                 )
                 if !started {
-                    finishOnce()
+                    resolveOnce(false)
                 }
             }
         }
@@ -1237,11 +1284,18 @@ extension ChineseStudyController {
             if audio == nil && XiaoyaOSKernel.shared.hasPlatformTTSConfigured {
                 self.showBanner("云端报读暂时超时，本次已临时切换本机读词")
             }
-            await self.playSingleDictationPass(word: sentence, preparedAudio: audio, generation: gen)
+            let completed = await self.playSingleDictationPass(word: sentence, preparedAudio: audio, generation: gen)
             guard !Task.isCancelled, self.speechGeneration == gen else { return }
 
             self.isDictationSpeaking = false
             self.dictationReadPass = 0
+
+            guard completed else {
+                if self.isAutoPlaying {
+                    self.isAutoPlaying = false
+                }
+                return
+            }
 
             if autoAdvanceAfter && self.isAutoPlaying && self.snapshot.rules.dictationAdvanceMode == .auto {
                 self.startWorkoutCountdown(seconds: 10)
@@ -1340,12 +1394,47 @@ extension ChineseStudyController {
                 return
             }
         }
-        if snapshot.rules.dictationAdvanceMode == .manual {
-            presentCurrentWorkoutItem(autoAdvanceAfter: false)
-        }
+        lastDictationStepUptime = ProcessInfo.processInfo.systemUptime
+        presentCurrentWorkoutItem(autoAdvanceAfter: false)
     }
 
-    func moveToNextWord() {
+    var unplayedDictationWordIndices: [Int] {
+        dictationQueue.indices.filter { !spokenWordIndices.contains($0) }
+    }
+
+    var unplayedDictationWordCount: Int {
+        unplayedDictationWordIndices.count
+    }
+
+    func jumpToFirstUnplayedWord() {
+        guard let firstMissing = unplayedDictationWordIndices.first else { return }
+        stopDictationPlayback()
+        dictationSection = .words
+        currentIndex = firstMissing
+        isWordMasked = true
+        dictationPhase = .speak
+        let isAuto = snapshot.rules.dictationAdvanceMode == .auto
+        isAutoPlaying = isAuto
+        presentCurrentWorkoutItem(autoAdvanceAfter: isAuto)
+    }
+
+    func moveToNextWord(fromAutoCountdown: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !fromAutoCountdown {
+            // Debounce accidental rapid double-taps on Spacebar or「下一个」.
+            if (now - lastDictationStepUptime) < 0.45 {
+                return
+            }
+            // Guard against skipping an unheard word while its TTS audio is still loading or just started.
+            if dictationSection == .words,
+               !spokenWordIndices.contains(currentIndex),
+               (now - currentWordPresentedUptime) < 1.2 {
+                showBanner("正在报读当前词，请听完再切下一个")
+                return
+            }
+        }
+        lastDictationStepUptime = now
+
         let wasAuto = isAutoPlaying && snapshot.rules.dictationAdvanceMode == .auto
         stopDictationPlayback()
         isWordMasked = true
@@ -1393,7 +1482,8 @@ extension ChineseStudyController {
         if wasAuto {
             isAutoPlaying = true
             presentCurrentWorkoutItem(autoAdvanceAfter: true)
-        } else if snapshot.rules.dictationAdvanceMode == .manual {
+        } else {
+            // Always speak the newly focused item once (even if paused in auto mode) so stepping never lands in silence.
             presentCurrentWorkoutItem(autoAdvanceAfter: false)
         }
     }
@@ -1444,7 +1534,7 @@ extension ChineseStudyController {
             }
             guard !Task.isCancelled, self.isAutoPlaying else { return }
             if !self.isAtVeryLastWorkoutItem {
-                self.moveToNextWord()
+                self.moveToNextWord(fromAutoCountdown: true)
             } else {
                 self.stopDictationPlayback()
                 self.showBanner("全部题目做完啦！点「去对答案」逐项核对吧")
@@ -1593,7 +1683,8 @@ extension ChineseStudyController {
                 },
                 isComeback: isComebackSession ? true : nil,
                 kind: submittedSessionKind,
-                track: submittedTrack
+                track: submittedTrack,
+                aiGrading: aiDictationGrade
             )
             let eventId = "dict-\(sessionId)"
             let activeScope = scope
