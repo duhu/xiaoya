@@ -1069,6 +1069,7 @@ struct LittleForestYardCanvasView: View {
         var posts = Path()
         var sides = Path()
         var caps = Path()
+        let postPitch = 34.0
         var fx = startX + 10
         while fx <= endX - 6 {
             let top = 380 + 1.7 * sin(fx * 0.078)
@@ -1087,7 +1088,7 @@ struct LittleForestYardCanvasView: View {
                 caps.addQuadCurve(to: CGPoint(x: fx - 7, y: top + 6), control: CGPoint(x: fx, y: top + 9))
                 caps.closeSubpath()
             }
-            fx += 34
+            fx += postPitch
         }
         let face = palette.fencePostFill.swiftUIColor
         ctx.fill(posts, with: .linearGradient(
@@ -1142,79 +1143,41 @@ struct LittleForestYardCanvasView: View {
             }
             return
         }
-        if festival == .newYear {
-            // New Year champagne-gold starlight wire & fluttering navy-gold celebratory pennants
-            let isLit = (tod == .night || tod == .sunset)
-            let span: Double = 68.0
-            let flagColors: [Color] = [
-                Color(red: 0.16, green: 0.29, blue: 0.56),
-                Color(red: 0.96, green: 0.78, blue: 0.26),
-                Color(red: 0.92, green: 0.36, blue: 0.38),
-                Color(red: 0.98, green: 0.93, blue: 0.72),
-            ]
-            var sx = startX + 10
-            var flagIdx = 0
-            while sx + span <= endX - 6 {
-                let ex = sx + span
-                let midX = (sx + ex) * 0.5
-                var wire = Path()
-                wire.move(to: CGPoint(x: sx, y: 391))
-                wire.addQuadCurve(to: CGPoint(x: ex, y: 391), control: CGPoint(x: midX, y: 407))
-                ctx.stroke(wire, with: .color(Color(red: 0.88, green: 0.70, blue: 0.24).opacity(0.82)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-
-                for step in 1...3 {
-                    let t = Double(step) / 4.0
-                    let inv = 1.0 - t
-                    let bx = inv * inv * sx + 2 * inv * t * midX + t * t * ex
-                    let by = inv * inv * 391.0 + 2 * inv * t * 407.0 + t * t * 391.0
-                    let sway = sin(timeSec * 2.8 + Double(flagIdx) * 0.9) * 1.8
-                    var flag = Path()
-                    flag.move(to: CGPoint(x: bx - 5.2, y: by))
-                    flag.addLine(to: CGPoint(x: bx + 5.2, y: by))
-                    flag.addLine(to: CGPoint(x: bx + sway, y: by + 11.5))
-                    flag.closeSubpath()
-                    ctx.fill(flag, with: .color(flagColors[flagIdx % flagColors.count].opacity(0.92)))
-                    if step == 2 {
-                        let pulse = 0.55 + 0.45 * sin(timeSec * 3.0 + Double(flagIdx))
-                        let glowR: CGFloat = isLit ? 9.5 : 5.5
-                        ctx.fill(
-                            Path(ellipseIn: CGRect(x: bx - Double(glowR), y: by - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
-                            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.46).opacity(isLit ? 0.50 * pulse : 0.24 * pulse), .clear]), center: CGPoint(x: bx, y: by), startRadius: 1, endRadius: glowR)
-                        )
-                        ctx.fill(Path(ellipseIn: CGRect(x: bx - 2.2, y: by - 2.2, width: 4.4, height: 4.4)), with: .color(Color(red: 1.0, green: 0.92, blue: 0.52)))
-                    }
-                    flagIdx += 1
+        if festival == .newYear || festival == .springFestival {
+            let spring = festival == .springFestival
+            let cord = spring ? Color(red: 0.66, green: 0.23, blue: 0.17) : Color(red: 0.74, green: 0.57, blue: 0.30)
+            // Center complete four-post spans, with both ends tied to pickets.
+            let span = 4 * postPitch
+            let gaps = max(0, Int((width - 16) / postPitch))
+            let first = startX + 10 + Double((gaps % 4 + 1) / 2) * postPitch
+            for index in 0..<(gaps / 4) {
+                let sx = first + Double(index) * span
+                let midX = sx + span * 0.5
+                func onCord(_ t: Double) -> CGPoint {
+                    CGPoint(x: sx + span * t, y: 387 + 40 * t * (1 - t))
                 }
-                sx += span
-            }
-            return
-        }
-        if festival == .springFestival {
-            // Festive crimson cord & swaying glowing red palace lanterns along the wooden fence
-            let isLit = (tod == .night || tod == .sunset)
-            let span: Double = 68.0
-            var sx = startX + 10
-            var lIdx = 0
-            while sx + span <= endX - 6 {
-                let ex = sx + span
-                let midX = (sx + ex) * 0.5
-                var cord = Path()
-                cord.move(to: CGPoint(x: sx, y: 390))
-                cord.addQuadCurve(to: CGPoint(x: ex, y: 390), control: CGPoint(x: midX, y: 404))
-                ctx.stroke(cord, with: .color(Color(red: 0.84, green: 0.18, blue: 0.20).opacity(0.86)), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
-
-                let lx = midX
-                let ly = 403.5
-                let sway = sin(timeSec * 2.2 + Double(lIdx) * 1.1) * 1.6
-                let pulse = 0.72 + 0.28 * sin(timeSec * 2.6 + Double(lIdx) * 0.8)
-                let glowR: CGFloat = isLit ? 15.0 : 8.5
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: lx + sway - Double(glowR), y: ly + 6 - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
-                    with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.58, blue: 0.22).opacity((isLit ? 0.48 : 0.22) * pulse), .clear]), center: CGPoint(x: lx + sway, y: ly + 6), startRadius: 1, endRadius: glowR)
+                var rope = Path()
+                rope.move(to: onCord(0))
+                rope.addQuadCurve(to: onCord(1), control: CGPoint(x: midX, y: 407))
+                ctx.stroke(rope, with: .color(cord.opacity(0.86)), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+                if !spring {
+                    let blue = Color(red: 0.24, green: 0.43, blue: 0.60)
+                    let gold = Color(red: 0.94, green: 0.73, blue: 0.35)
+                    for (t, color) in [(0.34, blue), (0.66, gold)] {
+                        let pin = onCord(t)
+                        let flutter = sin(timeSec * 1.65 + pin.x * 0.025) * 1.1
+                        var flag = Path()
+                        flag.move(to: onCord(t - 5 / span))
+                        flag.addLine(to: onCord(t + 5 / span))
+                        flag.addLine(to: CGPoint(x: pin.x + flutter, y: pin.y + 10))
+                        flag.closeSubpath()
+                        ctx.fill(flag, with: .color(color.opacity(tod == .night ? 0.78 : 0.96)))
+                    }
+                }
+                drawPaperLantern(
+                    in: ctx, hook: onCord(0.5), scale: spring ? 0.40 : 0.34,
+                    spring: spring, lit: tod.isLanternLit, timeSec: timeSec, phase: sx * 0.01
                 )
-                drawMiniRedLantern(in: ctx, x: lx + sway, y: ly + 5.5, scale: 0.72)
-                lIdx += 1
-                sx += span
             }
             return
         }
@@ -1327,29 +1290,19 @@ struct LittleForestYardCanvasView: View {
         ctx.stroke(grain, with: .color(wood.oak.opacity(0.45)), lineWidth: 1)
         handrail(y: 12, front: true)
 
-        // Festive lanterns or starlight bulbs perched on bridge corner posts
+        // The garden lamps already mark the other two corners.
         if festival == .springFestival || festival == .newYear {
-            let isLit = (tod == .night || tod == .sunset)
-            for (idx, px) in [-72.0, 72.0].enumerated() {
-                for ry in [-24.0, 12.0] {
-                    let topY = ry - 27.0
-                    let pulse = 0.65 + 0.35 * sin(timeSec * 2.6 + Double(idx) * 1.4)
-                    if festival == .springFestival {
-                        let glowR: CGFloat = isLit ? 14 : 8
-                        ctx.fill(
-                            Path(ellipseIn: CGRect(x: px - Double(glowR), y: topY - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
-                            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.62, blue: 0.24).opacity((isLit ? 0.50 : 0.24) * pulse), .clear]), center: CGPoint(x: px, y: topY), startRadius: 1, endRadius: glowR)
-                        )
-                        drawMiniRedLantern(in: ctx, x: px, y: topY - 2, scale: 0.68)
-                    } else {
-                        let glowR: CGFloat = isLit ? 12 : 7
-                        ctx.fill(
-                            Path(ellipseIn: CGRect(x: px - Double(glowR), y: topY - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
-                            with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.46).opacity((isLit ? 0.52 : 0.28) * pulse), .clear]), center: CGPoint(x: px, y: topY), startRadius: 1, endRadius: glowR)
-                        )
-                        ctx.fill(Path(ellipseIn: CGRect(x: px - 3.6, y: topY - 3.6, width: 7.2, height: 7.2)), with: .color(Color(red: 1.0, green: 0.90, blue: 0.44)))
-                    }
-                }
+            for (side, railY) in [(-1.0, 12.0), (1.0, -24.0)] {
+                let hook = CGPoint(x: side * 90, y: railY - 39)
+                var arm = Path()
+                arm.move(to: CGPoint(x: side * 72, y: railY - 26))
+                arm.addQuadCurve(to: hook, control: CGPoint(x: side * 72, y: railY - 46))
+                ctx.stroke(arm, with: .color(wood.indigo), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                ctx.stroke(arm.offsetBy(dx: 0, dy: -0.6), with: .color(wood.birch), lineWidth: 1.1)
+                drawPaperLantern(
+                    in: ctx, hook: hook, scale: 0.58, spring: festival == .springFestival,
+                    lit: tod.isLanternLit, timeSec: timeSec, phase: side * 0.8
+                )
             }
         }
     }
@@ -1703,7 +1656,10 @@ struct LittleForestYardCanvasView: View {
         ctx.fill(stem, with: .linearGradient(Gradient(colors: [paint.blue, paint.indigo, paint.indigo]), startPoint: CGPoint(x: -3, y: 0), endPoint: CGPoint(x: 3, y: 0)))
         ctx.fill(Path(roundedRect: CGRect(x: -6, y: -3, width: 12, height: 6), cornerRadius: 2), with: .color(paint.indigo))
         if festive {
-            drawMiniRedLantern(in: ctx, x: 0, y: -36, scale: 1.05)
+            var fixture = ctx
+            fixture.translateBy(x: 0, y: -37)
+            fixture.scaleBy(x: 0.61, y: 0.61)
+            drawPaperShade(in: fixture, spring: true, lit: palette.timeOfDay.isLanternLit)
             return
         }
 
@@ -1846,7 +1802,11 @@ struct LittleForestYardCanvasView: View {
         ctx.stroke(underside, with: .color(paint.bark.opacity(0.28)), style: StrokeStyle(lineWidth: 15, lineJoin: .round))
 
         if festival != .springFestival {
-            drawYardWindow(ctx, rect: CGRect(x: 44, y: -64, width: 22, height: 22), corner: 11, lit: tod.isLanternLit, paint: paint)
+            let windows = festival == .newYear ? [-55.0, 55.0] : [55.0]
+            for x in windows {
+                let y: CGFloat = festival == .newYear ? -47 : -64
+                drawYardWindow(ctx, rect: CGRect(x: x - 11, y: y, width: 22, height: 22), corner: 11, lit: tod.isLanternLit, paint: paint)
+            }
         }
         var door = Path()
         door.move(to: CGPoint(x: -35, y: 8))
@@ -1878,6 +1838,18 @@ struct LittleForestYardCanvasView: View {
         ridge.addLine(to: CGPoint(x: -6, y: -154))
         ridge.addLine(to: CGPoint(x: 88, y: -86))
         ctx.stroke(ridge, with: .color(paint.cream.opacity(0.45)), style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
+
+        if festival == .newYear || festival == .springFestival {
+            if tod.isLanternLit {
+                // A low light from inside, confined to the doorway and the mat.
+                var threshold = ctx
+                threshold.clip(to: door)
+                yardWash(threshold, x: 0, y: 10, rx: 54, ry: 57, color: NewYearTrim.light.opacity(0.65))
+                yardWash(ctx, x: 0, y: 12, rx: 70, ry: 36, color: NewYearTrim.light.opacity(0.48))
+            }
+            drawNewYearDoorway(in: ctx, spring: festival == .springFestival, lit: tod.isLanternLit, timeSec: timeSec)
+            return
+        }
 
         let plate = Path(roundedRect: CGRect(x: -28, y: -107, width: 56, height: 18), cornerRadius: 8)
         ctx.fill(plate, with: .color(paint.cream))
@@ -1918,92 +1890,139 @@ struct LittleForestYardCanvasView: View {
             ctx.fill(bowL, with: .color(Color(red: 0.86, green: 0.19, blue: 0.22)))
             ctx.fill(bowR, with: .color(Color(red: 0.86, green: 0.19, blue: 0.22)))
             ctx.fill(Path(ellipseIn: CGRect(x: wx - 2.2, y: wy - 12.2, width: 4.4, height: 4.4)), with: .color(Color(red: 0.98, green: 0.83, blue: 0.30)))
-        } else if festival == .newYear {
-            // Festive New Year starlight bunting draped across the blue roof eaves + glowing 2027 plaque
-            let colors: [Color] = [
-                Color(red: 0.99, green: 0.84, blue: 0.32),
-                Color(red: 0.16, green: 0.29, blue: 0.56),
-                Color(red: 0.94, green: 0.36, blue: 0.38),
-                Color(red: 0.99, green: 0.92, blue: 0.58),
-            ]
-            var wire = Path()
-            wire.move(to: CGPoint(x: -76, y: -86))
-            wire.addQuadCurve(to: CGPoint(x: 74, y: -86), control: CGPoint(x: 0, y: -70))
-            ctx.stroke(wire, with: .color(Color(red: 0.96, green: 0.80, blue: 0.30)), lineWidth: 1.5)
-            for k in 0..<7 {
-                let t = Double(k + 1) / 8.0
-                let inv = 1.0 - t
-                let fx = inv * inv * -76.0 + 2 * inv * t * 0.0 + t * t * 74.0
-                let fy = inv * inv * -86.0 + 2 * inv * t * -70.0 + t * t * -86.0
-                let sway = sin(timeSec * 3.0 + Double(k)) * 1.4
-                var pennant = Path()
-                pennant.move(to: CGPoint(x: fx - 6.0, y: fy))
-                pennant.addLine(to: CGPoint(x: fx + 6.0, y: fy))
-                pennant.addLine(to: CGPoint(x: fx + sway, y: fy + 12.5))
-                pennant.closeSubpath()
-                ctx.fill(pennant, with: .color(colors[k % colors.count]))
-            }
-            // Golden New Year star medallion next to door
-            let badge = Path(roundedRect: CGRect(x: -66, y: -74, width: 28, height: 18), cornerRadius: 5)
-            ctx.fill(badge, with: .color(Color(red: 0.16, green: 0.28, blue: 0.54)))
-            ctx.stroke(badge, with: .color(Color(red: 0.99, green: 0.84, blue: 0.32)), lineWidth: 1.3)
-            var yrCtx = ctx
-            yrCtx.translateBy(x: -52, y: -65)
-            yrCtx.scaleBy(x: 0.76, y: 0.76)
-            yrCtx.draw(Text("2027").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.44)), at: .zero)
-        } else if festival == .springFestival {
-            // Traditional crimson Spring Festival couplets flanking the arched door + golden diamond 福 plaque + pair of red lanterns
-            let cRed = Color(red: 0.84, green: 0.16, blue: 0.18)
-            let cGold = Color(red: 0.98, green: 0.83, blue: 0.32)
-            // Left & right vertical couplet scrolls
-            for cx in [-48.0, 48.0] {
-                let scroll = Path(roundedRect: CGRect(x: cx - 6.5, y: -58, width: 13, height: 56), cornerRadius: 2.5)
-                ctx.fill(scroll, with: .color(cRed))
-                ctx.stroke(scroll, with: .color(cGold), lineWidth: 1.0)
-                // Delicate golden calligraphy brush marks
-                for row in 0..<4 {
-                    let ry = -49.0 + Double(row) * 12.0
-                    var mark = Path()
-                    mark.move(to: CGPoint(x: cx - 3.2, y: ry))
-                    mark.addLine(to: CGPoint(x: cx + 3.2, y: ry + 1.2))
-                    mark.move(to: CGPoint(x: cx, y: ry - 2.6))
-                    mark.addLine(to: CGPoint(x: cx - 1.2, y: ry + 3.2))
-                    ctx.stroke(mark, with: .color(cGold.opacity(0.92)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+        }
+    }
+
+    private func drawNewYearDoorway(in ctx: GraphicsContext, spring: Bool, lit: Bool, timeSec: Double) {
+        typealias Trim = NewYearTrim
+        let frame = spring ? Trim.lacquer : Trim.ink
+        let lettering = spring ? Trim.straw : Color.white
+        let plate = Path(roundedRect: CGRect(x: -34, y: -107, width: 68, height: 20), cornerRadius: 8)
+        ctx.fill(plate.offsetBy(dx: 0, dy: 2), with: .color(Trim.bronze.opacity(0.4)))
+        ctx.fill(plate, with: .color(frame))
+        ctx.stroke(plate, with: .color(Trim.gold), lineWidth: 1.5)
+        ctx.draw(Text("大饼家").font(.system(size: 14, weight: .bold)).foregroundStyle(lettering), at: CGPoint(x: 0, y: -97))
+        for x in [-28.0, 28.0] {
+            ctx.fill(Path(ellipseIn: CGRect(x: x - 1.5, y: -98.5, width: 3, height: 3)), with: .color(Trim.gold))
+        }
+
+        var crest = ctx
+        crest.translateBy(x: -5, y: -120)
+        if spring {
+            var tile = crest
+            tile.rotate(by: .degrees(45))
+            let diamond = Path(roundedRect: CGRect(x: -8.4, y: -8.4, width: 16.8, height: 16.8), cornerRadius: 1.3)
+            tile.fill(diamond, with: .color(Trim.silk))
+            tile.stroke(diamond, with: .color(Trim.gold), lineWidth: 1)
+            crest.draw(Text("福").font(.system(size: 13, weight: .heavy)).foregroundStyle(Trim.straw), at: .zero)
+            for (x, line) in [(53.0, "春归小院"), (-53.0, "福满人家")] {
+                let scroll = Path(roundedRect: CGRect(x: x - 9, y: -68, width: 18, height: 65), cornerRadius: 2)
+                ctx.fill(scroll.offsetBy(dx: 1, dy: 1.6), with: .color(Trim.bronze.opacity(0.42)))
+                ctx.fill(scroll, with: .linearGradient(
+                    Gradient(colors: [Trim.lacquer, Trim.silk, Trim.lacquer]),
+                    startPoint: CGPoint(x: x, y: -68), endPoint: CGPoint(x: x, y: -3)
+                ))
+                ctx.stroke(scroll, with: .color(Trim.gold), lineWidth: 1.2)
+                for (i, glyph) in line.enumerated() {
+                    let text = Text(String(glyph)).font(.system(size: 13, weight: .bold)).foregroundStyle(Trim.straw)
+                    ctx.draw(text, at: CGPoint(x: x, y: -58 + Double(i) * 15))
                 }
             }
-            // Horizontal banner (横批) above doorway
-            let banner = Path(roundedRect: CGRect(x: -28, y: -88, width: 56, height: 13), cornerRadius: 2.5)
-            ctx.fill(banner, with: .color(cRed))
-            ctx.stroke(banner, with: .color(cGold), lineWidth: 1.0)
-            var bTxtCtx = ctx
-            bTxtCtx.translateBy(x: 0, y: -81.5)
-            bTxtCtx.scaleBy(x: 0.72, y: 0.72)
-            bTxtCtx.draw(Text("万事顺意").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(cGold), at: .zero)
-
-            // Auspicious diamond 福 plaque perched neatly at roof gable peak
-            var fuDiamond = Path()
-            fuDiamond.move(to: CGPoint(x: -6, y: -131))
-            fuDiamond.addLine(to: CGPoint(x: 6, y: -119))
-            fuDiamond.addLine(to: CGPoint(x: -6, y: -107))
-            fuDiamond.addLine(to: CGPoint(x: -18, y: -119))
-            fuDiamond.closeSubpath()
-            ctx.fill(fuDiamond, with: .color(cRed))
-            ctx.stroke(fuDiamond, with: .color(cGold), lineWidth: 1.2)
-            var fuTxtCtx = ctx
-            fuTxtCtx.translateBy(x: -6, y: -119)
-            fuTxtCtx.scaleBy(x: 0.84, y: 0.84)
-            fuTxtCtx.draw(Text("福").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(cGold), at: .zero)
-
-            // Pair of swaying glowing red palace lanterns hung under left & right roof eaves
-            let sway = sin(timeSec * 2.4) * 2.2
-            for lx in [-78.0, 74.0] {
-                let glowR: CGFloat = tod.isLanternLit ? 22 : 12
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: lx + sway - Double(glowR), y: -71 - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
-                    with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.60, blue: 0.24).opacity(tod.isLanternLit ? 0.52 : 0.24), .clear]), center: CGPoint(x: lx + sway, y: -71), startRadius: 2, endRadius: glowR)
-                )
-                drawMiniRedLantern(in: ctx, x: lx + sway, y: -71, scale: 1.0)
+        } else {
+            if lit { yardWash(crest, x: 0, y: 0, rx: 24, ry: 24, color: Trim.light.opacity(0.52)) }
+            var star = Path()
+            for i in 0..<10 {
+                let angle = Double(i) * .pi / 5 - .pi / 2
+                let r = i.isMultiple(of: 2) ? 10.8 : 5.8
+                let tip = CGPoint(x: cos(angle) * r, y: sin(angle) * r)
+                if i == 0 { star.move(to: tip) } else { star.addLine(to: tip) }
             }
+            star.closeSubpath()
+            crest.fill(star, with: .linearGradient(Gradient(colors: [Trim.straw, Trim.gold]), startPoint: CGPoint(x: 0, y: -6), endPoint: CGPoint(x: 0, y: 7)))
+            crest.stroke(star, with: .color(Trim.bronze), style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
+        }
+        for (x, phase) in [(-88.0, 0.0), (86.0, 0.65)] {
+            drawPaperLantern(in: ctx, hook: CGPoint(x: x, y: -81), scale: 1, spring: spring, lit: lit, timeSec: timeSec, phase: phase)
+        }
+    }
+
+    // The same dyed paper and brass fittings appear at three depths in the yard.
+    private enum NewYearTrim {
+        static let ink = ForestRGBA(hex: 0x294566).swiftUIColor
+        static let lacquer = ForestRGBA(hex: 0xA32A27).swiftUIColor
+        static let silk = ForestRGBA(hex: 0xE84530).swiftUIColor
+        static let bronze = ForestRGBA(hex: 0x8C4926).swiftUIColor
+        static let gold = ForestRGBA(hex: 0xF6B643).swiftUIColor
+        static let straw = ForestRGBA(hex: 0xFFF1A8).swiftUIColor
+        static let light = ForestRGBA(hex: 0xFFAA43).swiftUIColor
+    }
+
+    private func drawPaperLantern(
+        in raw: GraphicsContext, hook: CGPoint, scale: CGFloat, spring: Bool,
+        lit: Bool, timeSec: Double, phase: Double
+    ) {
+        typealias Trim = NewYearTrim
+        let breeze = 1.68 * timeSec + phase
+        var ctx = raw
+        ctx.translateBy(x: hook.x, y: hook.y)
+        ctx.scaleBy(x: scale, y: scale)
+        let ring = Path(ellipseIn: CGRect(x: -2.8, y: -2.8, width: 5.6, height: 5.6))
+        ctx.fill(ring, with: .color(Trim.gold))
+        ctx.stroke(ring, with: .color(Trim.bronze), lineWidth: 1)
+        // Rotate around the eyelet. The two ends of the bridle stay on the brass cap.
+        ctx.rotate(by: .radians(sin(breeze) * 0.076 + sin(breeze * 0.57) * 0.024))
+        var cord = Path()
+        cord.move(to: CGPoint(x: -6, y: 15))
+        cord.addLine(to: .zero)
+        cord.addLine(to: CGPoint(x: 6, y: 15))
+        ctx.stroke(cord, with: .color(Trim.bronze), lineWidth: 1.9)
+        ctx.stroke(cord, with: .color(Trim.gold), lineWidth: 0.85)
+        ctx.translateBy(x: 0, y: 28)
+        if lit {
+            yardWash(ctx, x: 0, y: 3, rx: 64, ry: 58, color: Trim.light.opacity(0.41 + 0.025 * sin(breeze)))
+            yardWash(ctx, x: 0, y: 0, rx: 34, ry: 32, color: Trim.light.opacity(0.52))
+        }
+
+        drawPaperShade(in: ctx, spring: spring, lit: lit)
+
+        // The silk trails slightly behind the shade as the wind changes direction.
+        ctx.translateBy(x: 0, y: 15)
+        ctx.rotate(by: .radians(sin(breeze - 0.62) * 0.14))
+        var fringe = Path()
+        fringe.move(to: CGPoint(x: -1.8, y: 3))
+        fringe.addLine(to: CGPoint(x: -3.6, y: 16))
+        fringe.addQuadCurve(to: CGPoint(x: 3.6, y: 16), control: CGPoint(x: 0, y: 18))
+        fringe.addLine(to: CGPoint(x: 1.8, y: 3))
+        fringe.closeSubpath()
+        let threads = spring ? [Trim.gold, Trim.straw, Trim.gold, Trim.bronze] : [Trim.lacquer, Trim.silk, Trim.light, Trim.lacquer]
+        ctx.fill(fringe, with: .linearGradient(Gradient(colors: threads), startPoint: CGPoint(x: -3, y: 0), endPoint: CGPoint(x: 3, y: 0)))
+        let bead = Path(ellipseIn: CGRect(x: -2.8, y: -0.6, width: 5.6, height: 6))
+        ctx.fill(bead, with: .color(spring ? Trim.silk : Trim.ink))
+        ctx.stroke(bead, with: .color(Trim.gold), lineWidth: 1.1)
+    }
+
+    private func drawPaperShade(in ctx: GraphicsContext, spring: Bool, lit: Bool) {
+        typealias Trim = NewYearTrim
+        let radius: CGFloat = spring ? 17 : 15
+        let shade = Path(ellipseIn: CGRect(x: -radius, y: -14, width: radius * 2, height: 28))
+        let paper = lit
+            ? [Trim.straw, Trim.light, Trim.silk, Trim.lacquer]
+            : [ForestRGBA(hex: 0xFF9652).swiftUIColor, Trim.silk, Trim.lacquer]
+        ctx.fill(shade, with: .radialGradient(
+            Gradient(colors: paper), center: CGPoint(x: lit ? 0 : -4, y: lit ? 1 : -4),
+            startRadius: 0, endRadius: radius + 2
+        ))
+        ctx.stroke(shade, with: .color(Trim.lacquer), lineWidth: 1.2)
+        for width in [radius * 0.34, radius * 0.71] {
+            let rib = Path(ellipseIn: CGRect(x: -width, y: -13.5, width: width * 2, height: 27))
+            ctx.stroke(rib, with: .color(Trim.lacquer.opacity(0.44)), lineWidth: 1.5)
+            ctx.stroke(rib.offsetBy(dx: -0.55, dy: 0), with: .color(Trim.straw.opacity(0.55)), lineWidth: 0.9)
+        }
+        let brass = Gradient(colors: [Trim.bronze, Trim.gold, Trim.straw, Trim.gold, Trim.bronze])
+        for y in [-13.0, 13.0] {
+            let rim = Path(roundedRect: CGRect(x: -8, y: y - 2, width: 16, height: 4), cornerRadius: 1.6)
+            ctx.fill(rim, with: .linearGradient(brass, startPoint: CGPoint(x: -8, y: y), endPoint: CGPoint(x: 8, y: y)))
+            ctx.stroke(rim, with: .color(Trim.bronze), lineWidth: 0.8)
         }
     }
 
