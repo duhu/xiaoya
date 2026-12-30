@@ -1239,6 +1239,20 @@ final class NativeDabingPetController: ObservableObject {
         applyLittleForestInteraction(scarfId: snapshot.equippedScarf, outfitId: snapshot.equippedOutfit)
     }
 
+    /// Both the dashboard and the pet menu claim through the ledger before showing a reward.
+    @discardableResult
+    func claimForestQuest(_ questId: String, in growth: LittleForestStore) -> Bool {
+        guard !growth.cardPurchaseInFlight, let reward = growth.claimQuestReward(questId: questId) else { return false }
+        if let id = reward.outfitId, !id.isEmpty, id != "none",
+           growth.snapshot.outfitCatalog.contains(where: { $0.id == id }),
+           growth.equipUnlockedOutfit(id) {
+            // This is a reward, so don't also award the usual outfit-change bonus.
+            applyLittleForestInteraction(bondDelta: 3, moodDelta: 10, outfitId: id)
+        }
+        Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+        return true
+    }
+
     @discardableResult
     func selectScarf(_ style: DabingScarfStyle) -> Bool {
         let growth = XiaoyaOSKernel.shared.growth

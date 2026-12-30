@@ -5,6 +5,22 @@ import XiaoyaPlatform
 
 // MARK: - Shared desktop popover and courtyard panel
 
+struct DabingQuestBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 13, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(XiaoyaPalette.statusCoral, in: Capsule())
+            .fixedSize()
+            .accessibilityLabel("\(count) 份奇遇奖励可领取")
+    }
+}
+
 @MainActor
 struct DabingPetMenu: View {
     @ObservedObject var controller: NativeDabingPetController
@@ -12,14 +28,17 @@ struct DabingPetMenu: View {
     let accent: Color
     var yard: LittleForestYardSim? = nil
     var maxHeight: CGFloat = 530
+    var onOpenSeeds: (() -> Void)? = nil
     let onOpenShop: () -> Void
     let onDismiss: () -> Void
     @ObservedObject private var seasonalTheme = XiaoyaSeasonalTheme.shared
     @State private var pendingAccessory: DabingAccessory?
+    @State private var failedQuestId: String?
 
     #if DEBUG
     @ObservedObject private var voiceController = XiaoyaOSKernel.shared.dabingVoice
     @State private var debugVoiceText: String = ""
+    @State private var previewOutfit: ForestOutfitOption?
     #endif
 
     private var s: DabingPetSettings { controller.profile.settings }
@@ -58,13 +77,18 @@ struct DabingPetMenu: View {
                     Button {
                         controller.menuTab = tab
                     } label: {
-                        Text(tab.rawValue)
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 29)
-                            .foregroundStyle(active ? contrast : Color.primary)
-                            .background(active ? accent : .clear, in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
+                        HStack(spacing: 4) {
+                            Text(tab.rawValue)
+                            if tab == .quests, growth.claimableQuestCount > 0 {
+                                DabingQuestBadge(count: growth.claimableQuestCount)
+                            }
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 29)
+                        .foregroundStyle(active ? contrast : Color.primary)
+                        .background(active ? accent : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(active ? .isSelected : [])
@@ -78,6 +102,7 @@ struct DabingPetMenu: View {
                 switch controller.menuTab {
                 case .care: actionsTabContent
                 case .wardrobe: wardrobeContent
+                case .quests: questsContent
                 case .settings: settingsTabContent
                 }
             }
@@ -102,8 +127,125 @@ struct DabingPetMenu: View {
         case .care: yard == nil ? 266 : 329
         case .wardrobe:
             growth.snapshot.unlockedOutfits.count > 3 || growth.snapshot.unlockedScarves.count > 7 ? 411 : 368
+        case .quests: activeCampaigns.isEmpty ? 168 : 393
         case .settings: 420
         }
+    }
+
+    private var activeCampaigns: [ForestCampaignItem] {
+        growth.snapshot.campaigns.filter(\.isActive)
+    }
+
+    private var questsContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if activeCampaigns.isEmpty {
+                    VStack(spacing: 7) {
+                        Image(systemName: "sparkles").font(.system(size: 24)).foregroundStyle(textAccent)
+                        Text("暂时没有进行中的奇遇").font(.system(size: 15, weight: .semibold))
+                        Text("新活动开始后，在这里看任务、领奖励。").foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 106)
+                }
+                ForEach(activeCampaigns) { campaign in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(XiaoyaTextSanitizer.clean(campaign.title))
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(textAccent)
+                        Text([campaign.startDate, campaign.endDate].filter { !$0.isEmpty }.joined(separator: " 至 "))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                        if !campaign.subtitle.isEmpty {
+                            Text(XiaoyaTextSanitizer.clean(campaign.subtitle))
+                        }
+                    }
+                    ForEach(campaign.quests) { quest in
+                        Divider()
+                        questRow(quest)
+                    }
+                }
+                if growth.totalSeedCount > 0 {
+                    Divider()
+                    if let onOpenSeeds {
+                        Button(action: onOpenSeeds) {
+                            HStack {
+                                Label("稀有树苗 ×\(growth.totalSeedCount)", systemImage: "leaf")
+                                Spacer()
+                                Text("去种树")
+                                Image(systemName: "chevron.right")
+                            }
+                            .frame(minHeight: 28).contentShape(Rectangle())
+                            .foregroundStyle(textAccent)
+                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
+                    } else {
+                        Label("有 \(growth.totalSeedCount) 棵稀有树苗，去小森林右下角种下吧。", systemImage: "leaf")
+                            .foregroundStyle(textAccent)
+                    }
+                }
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 1)
+        }
+    }
+
+    private func questRow(_ quest: ForestQuestItem) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Text(XiaoyaTextSanitizer.clean(quest.title))
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer(minLength: 0)
+                if quest.claimed {
+                    Label("已领取", systemImage: "checkmark").foregroundStyle(.secondary).fixedSize()
+                } else if quest.claimable {
+                    Button("领奖励") {
+                        if controller.claimForestQuest(quest.id, in: growth) {
+                            failedQuestId = nil
+                            yard?.reactEnergyPulse()
+                        } else {
+                            failedQuestId = quest.id
+                        }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                    .disabled(growth.cardPurchaseInFlight)
+                    .accessibilityLabel("领取\(quest.title)的奖励")
+                    .fixedSize()
+                } else {
+                    Text("\(quest.currentValue) / \(quest.targetValue)")
+                        .monospacedDigit().foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            if !quest.description.isEmpty {
+                Text(XiaoyaTextSanitizer.clean(quest.description)).foregroundStyle(.secondary)
+            }
+            if !quest.claimed && !quest.claimable {
+                XiaoyaProgressTrack(
+                    value: Double(min(quest.currentValue, quest.targetValue)),
+                    total: Double(max(1, quest.targetValue)), accent: accent, height: 4
+                )
+            }
+            let reward = rewardText(quest.reward)
+            if !reward.isEmpty {
+                Label(reward, systemImage: "gift").foregroundStyle(quest.claimed ? Color.secondary : textAccent)
+            }
+            if failedQuestId == quest.id && quest.claimable && !quest.claimed {
+                Text("暂时没能领取，请稍后重试。").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func rewardText(_ reward: ForestQuestReward) -> String {
+        var items: [String] = []
+        if reward.fertilizer > 0 { items.append("肥料 \(reward.fertilizer) 袋") }
+        if !growth.snapshot.cardsOnly, reward.tickets > 0 { items.append("礼券 \(reward.tickets) 张") }
+        if let id = reward.outfitId, id != "none",
+           let outfit = growth.snapshot.outfitCatalog.first(where: { $0.id == id }) {
+            items.append(outfit.name)
+        }
+        if let id = reward.seedSpeciesId, !id.isEmpty {
+            items.append("\(ForestTreeSpecies.resolve(id).name)苗")
+        }
+        return XiaoyaTextSanitizer.clean(items.joined(separator: " · "))
     }
 
     private func run(_ action: DabingAction) {
@@ -183,6 +325,18 @@ struct DabingPetMenu: View {
                 wardrobePreview
                 let allOutfits = growth.snapshot.outfitCatalog.filter { $0.id != "none" }
                 let owned = allOutfits.filter { growth.snapshot.unlockedOutfits.contains($0.id) }
+                #if DEBUG
+                if yard != nil {
+                    Menu(previewOutfit.map { "DEV 试穿 · \($0.name)" } ?? "DEV 试穿") {
+                        Button("还原已穿戴") { previewOutfit = nil }
+                        ForEach(allOutfits.filter { !growth.snapshot.unlockedOutfits.contains($0.id) }) { outfit in
+                            Button(outfit.name) { previewOutfit = outfit }
+                        }
+                    }
+                    .onDisappear { previewOutfit = nil }
+                    .onChange(of: controller.profile.outfitId) { _, _ in previewOutfit = nil }
+                }
+                #endif
                 sectionTitle("已拥有的套装", "\(owned.count) / \(allOutfits.count)")
                 DabingFlowLayout {
                     optionChip("不穿", selected: currentLook.outfitId == "none" && !currentLook.showFestiveMiniCap) {
@@ -235,10 +389,15 @@ struct DabingPetMenu: View {
     }
 
     private var wardrobePreview: some View {
-        HStack(spacing: 5) {
+        #if DEBUG
+        let preview = previewOutfit
+        #else
+        let preview: ForestOutfitOption? = nil
+        #endif
+        return HStack(spacing: 5) {
             DabingSpriteCanvas(
                 timeSec: 1, mode: .rest, fetchPhase: .idle, focusActive: controller.focusActive,
-                settings: previewSettings, scarf: controller.scarfStyle, outfitId: currentLook.outfitId,
+                settings: previewSettings, scarf: controller.scarfStyle, outfitId: preview?.id ?? currentLook.outfitId,
                 flipX: false, isDragging: false, dragSwingAngle: 0, landingBounceAge: nil, pawSwatAge: nil,
                 lookOffset: .zero, actionElapsed: 0, snackFlight: nil, particles: [],
                 activeFestival: seasonalTheme.activeFestival
@@ -248,10 +407,10 @@ struct DabingPetMenu: View {
             .frame(width: 108, height: 88)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("正在穿戴")
+                Text(preview == nil ? "正在穿戴" : "仅预览")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
-                Text(outfitName)
+                Text(preview?.name ?? outfitName)
                     .font(.system(size: 15, weight: .semibold))
                 Text("\(controller.scarfStyle.name)围巾 · \(currentLook.accessory == .none ? "无配饰" : currentLook.accessory.label)")
                     .font(.system(size: 13))

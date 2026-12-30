@@ -13,8 +13,9 @@ enum DabingTrick: String, Sendable {
 }
 
 enum DabingMenuTab: String, CaseIterable {
-    case care = "互动照料"
-    case wardrobe = "我的衣橱"
+    case care = "互动"
+    case wardrobe = "衣橱"
+    case quests = "奇遇"
     case settings = "设置"
 }
 

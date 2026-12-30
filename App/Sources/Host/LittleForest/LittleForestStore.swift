@@ -287,7 +287,7 @@ final class LittleForestStore: ObservableObject {
                         targetValue: q.targetValue,
                         completed: q.completed,
                         claimed: q.claimed,
-                        claimable: q.claimable,
+                        claimable: q.claimable && !q.claimed,
                         reward: ForestQuestReward(
                             fertilizer: q.reward.fertilizer ?? 0,
                             tickets: q.reward.tickets ?? 0,
@@ -758,7 +758,7 @@ final class LittleForestStore: ObservableObject {
         snapshot.campaigns
             .filter(\.isActive)
             .flatMap(\.quests)
-            .filter(\.claimable)
+            .filter { $0.claimable && !$0.claimed }
             .count
     }
 
@@ -1041,7 +1041,7 @@ final class LittleForestStore: ObservableObject {
     @discardableResult
     func claimQuestReward(questId: String) -> ForestQuestReward? {
         for cIdx in snapshot.campaigns.indices where snapshot.campaigns[cIdx].isActive {
-            if let qIdx = snapshot.campaigns[cIdx].quests.firstIndex(where: { $0.id == questId && $0.claimable }) {
+            if let qIdx = snapshot.campaigns[cIdx].quests.firstIndex(where: { $0.id == questId && $0.claimable && !$0.claimed }) {
                 let quest = snapshot.campaigns[cIdx].quests[qIdx]
                 snapshot.campaigns[cIdx].quests[qIdx].claimed = true
                 snapshot.campaigns[cIdx].quests[qIdx].claimable = false

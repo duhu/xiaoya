@@ -22,12 +22,11 @@ struct NativeLittleForestOverlay: View {
     @ObservedObject private var seasonalTheme = XiaoyaSeasonalTheme.shared
     @State private var showBasketStrip: Bool = true
     @State private var showDabingMenu: Bool = false
-    @State private var showWardrobeSheet: Bool = false
+    @State private var showSeedBag: Bool = false
     @State private var activeZone: ForestYardZone = .yard
     @State private var pendingFruitChoice: ForestFruitInstance? = nil
     @State private var pendingSeedFeed: ForestFruitInstance? = nil
     @State private var inspectedTreeId: Int? = nil
-    @State private var pendingPurchase: ForestCardPurchase?
 
     private var isFullscreen: Bool {
         windowManager.session(for: XiaoyaBuiltInAppID.littleForest)?.isFullscreen ?? false
@@ -99,7 +98,7 @@ struct NativeLittleForestOverlay: View {
             isFullscreen: isFullscreen,
             usePaperStage: false,
             stagePadding: 0,
-            toastMessage: showWardrobeSheet ? nil : store.toastMessage,
+            toastMessage: showSeedBag ? nil : store.toastMessage,
             savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.littleForest],
             onCommitRect: { rect in
                 windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.littleForest)
@@ -115,35 +114,13 @@ struct NativeLittleForestOverlay: View {
             onClose: {
                 if showDabingMenu {
                     showDabingMenu = false
-                } else if showWardrobeSheet {
-                    showWardrobeSheet = false
+                } else if showSeedBag {
+                    showSeedBag = false
                 } else {
                     onClose()
                 }
             },
             headerTrailing: {
-                Button {
-                    showDabingMenu = false
-                    showWardrobeSheet = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("奇遇任务")
-                        if store.claimableQuestCount > 0 {
-                            Text("\(store.claimableQuestCount)")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(XiaoyaPalette.statusCoral, in: Capsule())
-                        }
-                    }
-                }
-                .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent))
-                .fixedSize()
-
                 if let onOpenGiftShop {
                     Button(action: onOpenGiftShop) {
                         HStack(spacing: 5) {
@@ -171,8 +148,8 @@ struct NativeLittleForestOverlay: View {
                 forestYardTab
             },
             overlayLayer: {
-                if showWardrobeSheet {
-                    wardrobeAndQuestsDialog
+                if showSeedBag {
+                    seedBagDialog
                 } else if let fruit = pendingFruitChoice {
                     fruitChoiceDialog(fruit)
                 } else if let seed = pendingSeedFeed {
@@ -186,8 +163,8 @@ struct NativeLittleForestOverlay: View {
         .onExitCommand {
             if showDabingMenu {
                 showDabingMenu = false
-            } else if showWardrobeSheet {
-                showWardrobeSheet = false
+            } else if showSeedBag {
+                showSeedBag = false
             } else if pendingFruitChoice != nil {
                 pendingFruitChoice = nil
             } else if pendingSeedFeed != nil {
@@ -202,17 +179,6 @@ struct NativeLittleForestOverlay: View {
         .task {
             await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
             await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
-        }
-        .alert("用卡片解锁装扮？", isPresented: Binding(
-            get: { pendingPurchase != nil },
-            set: { if !$0 { pendingPurchase = nil } }
-        ), presenting: pendingPurchase) { purchase in
-            Button("取消", role: .cancel) {}
-            Button("确认兑换") {
-                Task { await confirmPurchase(purchase) }
-            }
-        } message: { purchase in
-            Text("「\(purchase.title)」需要 \(purchase.amount) 张卡。换好后还可用 \(max(0, store.currentBalance(forCostType: "cards") - purchase.amount)) 张，之后换穿免费。")
         }
         .onAppear {
             dabingPet.syncForestWardrobe(from: store.snapshot)
@@ -256,8 +222,8 @@ struct NativeLittleForestOverlay: View {
                         }
                     },
                     onRightClickDog: {
-                        guard !showWardrobeSheet, pendingFruitChoice == nil, pendingSeedFeed == nil,
-                              inspectedTreeId == nil, pendingPurchase == nil else { return }
+                        guard !showSeedBag, pendingFruitChoice == nil, pendingSeedFeed == nil,
+                              inspectedTreeId == nil else { return }
                         presentDabingMenu(.care)
                     },
                     onDismissDrawers: {
@@ -446,10 +412,7 @@ struct NativeLittleForestOverlay: View {
 
                         HStack(spacing: 6) {
                             if store.totalSeedCount > 0 {
-                                Button {
-                                    showDabingMenu = false
-                                    showWardrobeSheet = true
-                                } label: {
+                                Button(action: openSeedBag) {
                                     Label("稀有树苗 ×\(store.totalSeedCount)", systemImage: "leaf")
                                 }
                                 .buttonStyle(XiaoyaGlassPillButtonStyle(accent: brandAccent, compact: true))
@@ -626,7 +589,7 @@ struct NativeLittleForestOverlay: View {
         return Button {
             if active { showDabingMenu = false } else { presentDabingMenu(tab) }
         } label: {
-            dockLabel(title, icon)
+            dockLabel(title, icon, badge: tab == .care ? store.claimableQuestCount : 0)
                 .foregroundStyle(active ? XiaoyaAccentContrast(accent).onFill : ink)
                 .background(active ? accent : Color.clear, in: Capsule())
         }
@@ -635,10 +598,11 @@ struct NativeLittleForestOverlay: View {
         .xiaoyaPointerHover()
     }
 
-    private func dockLabel(_ title: String, _ icon: String) -> some View {
+    private func dockLabel(_ title: String, _ icon: String, badge: Int = 0) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
             Text(title)
+            if badge > 0 { DabingQuestBadge(count: badge) }
         }
         .font(.system(size: 14, weight: .semibold))
         .frame(height: 29)
@@ -651,7 +615,7 @@ struct NativeLittleForestOverlay: View {
             DabingPetMenu(
                 controller: dabingPet, growth: store, accent: accent,
                 yard: yardSim, maxHeight: geometry.size.height - 70,
-                onOpenShop: onOpenDabingShop,
+                onOpenSeeds: openSeedBag, onOpenShop: onOpenDabingShop,
                 onDismiss: { showDabingMenu = false }
             )
             .foregroundStyle(ink)
@@ -662,31 +626,6 @@ struct NativeLittleForestOverlay: View {
             .padding(.leading, 12)
             .padding(.bottom, 59)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        }
-    }
-
-    private func offer(_ product: ForestCardPurchase.Product, cost: Int?) {
-        guard !store.cardPurchaseInFlight else { return }
-        guard let cost, let album = store.snapshot.learningCards, album.cardsOnly else {
-            store.showToast("暂时没有卡片价格，请稍后再试。")
-            return
-        }
-        guard album.wallet.available >= cost else {
-            store.showToast("还差 \(cost - album.wallet.available) 张卡，再攒一攒吧。")
-            return
-        }
-        pendingPurchase = ForestCardPurchase(product: product, amount: cost)
-    }
-
-    private func confirmPurchase(_ purchase: ForestCardPurchase) async {
-        guard await XiaoyaOSKernel.shared.redeemForestAsset(purchase) else { return }
-        switch purchase.product {
-        case .scarf(let scarf):
-            yardSim.reactScarf(scarf)
-            dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 6)
-        case .outfit:
-            yardSim.reactEnergyPulse()
-            dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 8)
         }
     }
 
@@ -1041,277 +980,54 @@ struct NativeLittleForestOverlay: View {
         }
     }
 
-    private var wardrobeAndQuestsDialog: some View {
-        let useCards = store.snapshot.cardsOnly
-        let balance = store.currentBalance(forCostType: useCards ? "cards" : "tickets")
+    private func openSeedBag() {
+        showDabingMenu = false
+        showSeedBag = true
+    }
+
+    private var seedBagDialog: some View {
+        let species = store.snapshot.seedInventory.filter { $0.value > 0 }.keys.sorted()
         return XiaoyaOverlayShell(
-            title: "奇遇任务与套装兑换",
-            subtitle: useCards ? "学习攒卡换装扮，完成任务赢树苗" : "完成学习赚取肥料与礼券，解锁装扮与稀有树苗",
-            symbol: "sparkles",
+            title: "稀有树苗",
+            subtitle: "种下后会成为桌面主树",
+            symbol: "leaf.fill",
             accent: brandAccent,
-            maxWidth: 764,
-            maxHeight: store.snapshot.campaigns.contains(where: \.isActive) || !store.snapshot.seedInventory.isEmpty ? 648 : 412,
-            stagePadding: 18,
+            maxWidth: 480,
+            maxHeight: min(416, 124 + 60 * CGFloat(max(1, species.count))),
+            stagePadding: 16,
             toastMessage: store.toastMessage,
-            closeHelp: "关闭奇遇任务",
-            onClose: { showWardrobeSheet = false },
+            closeHelp: "关闭树苗背包",
+            onClose: { showSeedBag = false },
             center: { EmptyView() },
-            trailing: {
-                HStack(spacing: 12) {
-                    Label("肥料 \(store.snapshot.fertilizerBalance) 袋", systemImage: "leaf")
-                    XiaoyaHairlineDivider(vertical: true).frame(height: 16)
-                    Label(useCards ? "可用 \(balance) 张卡" : "礼券 \(balance) 张",
-                          systemImage: useCards ? "rectangle.stack" : "ticket")
-                }
-                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(ink)
-            },
+            trailing: { EmptyView() },
             content: {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(store.snapshot.campaigns.filter(\.isActive)) { camp in
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text(XiaoyaTextSanitizer.clean(camp.title))
-                                        .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                                        .foregroundStyle(ink)
-                                    Spacer()
-                                    Text("\(camp.startDate) ~ \(camp.endDate)")
-                                        .font(.system(size: 13.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(muted)
-                                }
-                                if !camp.subtitle.isEmpty {
-                                    Text(XiaoyaTextSanitizer.clean(camp.subtitle))
-                                        .font(XiaoyaType.rounded(XiaoyaType.body))
-                                        .foregroundStyle(muted)
-                                }
-                                ForEach(camp.quests) { q in
-                                    HStack(spacing: 10) {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(XiaoyaTextSanitizer.clean(q.title))
-                                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                                .foregroundStyle(ink)
-                                            Text(XiaoyaTextSanitizer.clean(q.description))
-                                                .font(XiaoyaType.rounded(XiaoyaType.body))
-                                                .foregroundStyle(muted)
-                                            XiaoyaProgressTrack(
-                                                value: Double(min(q.currentValue, q.targetValue)),
-                                                total: Double(max(1, q.targetValue)),
-                                                accent: brandAccent,
-                                                height: 3.5
-                                            )
-                                        }
-                                        Spacer()
-                                        if q.claimed {
-                                            XiaoyaStatusBadge(text: "已领取", symbol: "checkmark", tint: muted)
-                                        } else if q.claimable {
-                                            Button("领取奖励") {
-                                                if let reward = store.claimQuestReward(questId: q.id) {
-                                                    yardSim.reactEnergyPulse()
-                                                    if let oid = reward.outfitId,
-                                                       !oid.isEmpty,
-                                                       store.snapshot.unlockedOutfits.contains(oid),
-                                                       let outfit = store.snapshot.outfitCatalog.first(where: { $0.id == oid }) {
-                                                        guard store.equipUnlockedOutfit(outfit.id) else { return }
-                                                        dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 10, outfitId: oid)
-                                                    }
-                                                }
-                                            }
-                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
-                                        } else {
-                                            Text("\(q.currentValue) / \(q.targetValue)")
-                                                .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
-                                                .monospacedDigit()
-                                                .foregroundStyle(muted)
-                                                .frame(minWidth: 60, alignment: .trailing)
-                                        }
-                                    }
-                                    .padding(.vertical, 3)
-                                }
-                            }
-                            XiaoyaHairlineDivider()
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if species.isEmpty {
+                            Text("暂时没有稀有树苗").foregroundStyle(muted)
                         }
-
-                        if !store.snapshot.seedInventory.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                XiaoyaSectionHeader(title: "稀有树苗背包", symbol: "leaf")
-                                ForEach(Array(store.snapshot.seedInventory.keys.sorted()), id: \.self) { spId in
-                                    let cnt = store.snapshot.seedInventory[spId] ?? 0
-                                    if cnt > 0 {
-                                        let sp = ForestTreeSpecies.resolve(spId)
-                                        HStack(spacing: 10) {
-                                            XiaoyaFruitGlyph(speciesId: sp.id, unlocked: true, tint: brandAccent, size: 18)
-                                                .frame(width: 28, height: 28)
-                                                .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                            VStack(alignment: .leading, spacing: 1.5) {
-                                                Text("\(sp.name)树苗 ×\(cnt)")
-                                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                                    .foregroundStyle(ink)
-                                                Text("种进小森林开启 6 阶段成长")
-                                                    .font(XiaoyaType.rounded(XiaoyaType.body))
-                                                    .foregroundStyle(muted)
-                                            }
-                                            Spacer()
-                                            Button("种进小森林") {
-                                                if store.plantSeed(speciesId: spId) != nil {
-                                                    activeZone = .plaza
-                                                    yardSim.focusOnTree(slot: 0)
-                                                    yardSim.triggerTreeGrowthFX(slot: 0, leveledUp: true)
-                                                    yardSim.reactEnergyPulse()
-                                                    showWardrobeSheet = false
-                                                    Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
-                                                }
-                                            }
-                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent))
-                                        }
-                                        .padding(.vertical, 8)
-                                    }
-                                }
-                            }
-                            XiaoyaHairlineDivider()
-                        }
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 8) {
-                                XiaoyaSectionHeader(title: "大饼套装", symbol: "tshirt")
-                                Spacer(minLength: 4)
-                                Button("打开我的衣橱") {
-                                    showWardrobeSheet = false
-                                    presentDabingMenu(.wardrobe)
+                        ForEach(species, id: \.self) { id in
+                            let tree = ForestTreeSpecies.resolve(id)
+                            HStack(spacing: 10) {
+                                XiaoyaFruitGlyph(speciesId: id, unlocked: true, tint: brandAccent, size: 20)
+                                    .frame(width: 32, height: 32)
+                                    .background(brandAccent.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+                                Text("\(tree.name) ×\(store.snapshot.seedInventory[id] ?? 0)")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(ink)
+                                Spacer()
+                                Button("种进小森林") {
+                                    guard store.plantSeed(speciesId: id) != nil else { return }
+                                    activeZone = .plaza
+                                    yardSim.focusOnTree(slot: 0)
+                                    yardSim.triggerTreeGrowthFX(slot: 0, leveledUp: true)
+                                    yardSim.reactEnergyPulse()
+                                    showSeedBag = false
+                                    Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
                                 }
                                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
-                                .disabled(dabingPet.isTransitioningForest)
-                                #if DEBUG
-                                if dabingPet.profile.outfitId != store.snapshot.equippedOutfit {
-                                    Button("还原已穿戴") {
-                                        dabingPet.applyLittleForestInteraction(outfitId: store.snapshot.equippedOutfit)
-                                        store.showToast("已还原为实际穿戴装扮")
-                                    }
-                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
-                                }
-                                #endif
                             }
-                            VStack(spacing: 0) {
-                                ForEach(store.snapshot.outfitCatalog) { outfit in
-                                    if outfit.id != store.snapshot.outfitCatalog.first?.id { XiaoyaHairlineDivider() }
-                                    let isEq = store.snapshot.equippedOutfit == outfit.id
-                                    let isUnl = store.snapshot.unlockedOutfits.contains(outfit.id)
-                                    let price = store.snapshot.learningCards?.price(for: outfit.id)
-                                    let requiredCost = store.snapshot.cardsOnly ? (price ?? Int.max) : outfit.ticketCost
-                                    let canAfford = isUnl || balance >= requiredCost
-                                    let cost = store.snapshot.cardsOnly ? price.map { "\($0) 张卡兑换" } ?? "待定价" : "\(outfit.ticketCost) 券兑换"
-                                    let btnLabel = isEq ? "已穿戴" : (isUnl ? "换上" : cost)
-                                    #if DEBUG
-                                    let isPreviewing = !isEq && dabingPet.profile.outfitId == outfit.id
-                                    #endif
-                                    HStack(spacing: 9) {
-                                        XiaoyaOutfitGlyph(outfitId: outfit.id)
-                                            .foregroundStyle(isEq ? brandAccent : muted)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 6) {
-                                                Text(XiaoyaTextSanitizer.clean(outfit.name))
-                                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                                    .foregroundStyle(ink)
-                                                #if DEBUG
-                                                if isPreviewing {
-                                                    Text("DEV 试穿中")
-                                                        .font(XiaoyaType.rounded(13, weight: .bold))
-                                                        .foregroundStyle(XiaoyaPalette.statusAmber)
-                                                        .padding(.horizontal, 7)
-                                                        .padding(.vertical, 1.5)
-                                                        .background(XiaoyaPalette.statusAmber.opacity(0.14), in: Capsule())
-                                                }
-                                                #endif
-                                            }
-                                            Text(XiaoyaTextSanitizer.clean(outfit.description))
-                                                .font(XiaoyaType.rounded(XiaoyaType.subhead))
-                                                .foregroundStyle(muted)
-                                                .lineSpacing(4)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                        Spacer(minLength: 4)
-                                        #if DEBUG
-                                        if !isEq && !isUnl {
-                                            Button(isPreviewing ? "试穿中" : "DEV 试穿") {
-                                                dabingPet.applyLittleForestInteraction(outfitId: outfit.id)
-                                                yardSim.reactEnergyPulse()
-                                                showWardrobeSheet = false
-                                                store.showToast("DEV 试穿「\(outfit.name)」中（不扣券、不入库）")
-                                            }
-                                            .buttonStyle(
-                                                XiaoyaSecondaryButtonStyle(
-                                                    accent: XiaoyaPalette.statusAmber,
-                                                    emphasized: isPreviewing,
-                                                    compact: true
-                                                )
-                                            )
-                                            .fixedSize()
-                                        }
-                                        #endif
-                                        if isEq && outfit.id == "none" {
-                                            Text("已穿戴").font(XiaoyaType.rounded(XiaoyaType.body))
-                                        } else if isEq {
-                                            Button("卸下") {
-                                                if dabingPet.selectOutfit("none") { yardSim.reactEnergyPulse() }
-                                            }
-                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
-                                            .fixedSize()
-                                        } else if store.cardPurchaseInFlight {
-                                            Text(btnLabel)
-                                                .font(XiaoyaType.rounded(XiaoyaType.body))
-                                                .foregroundStyle(muted)
-                                        } else if canAfford {
-                                            Button(btnLabel) {
-                                                if isUnl {
-                                                    if dabingPet.selectOutfit(outfit.id) { yardSim.reactEnergyPulse() }
-                                                    return
-                                                }
-                                                if store.snapshot.cardsOnly {
-                                                    offer(.outfit(outfit), cost: price)
-                                                    return
-                                                }
-                                                let res = store.buyOrEquipOutfit(outfit)
-                                                if res.equipped {
-                                                    dabingPet.applyLittleForestInteraction(
-                                                        bondDelta: res.unlockedNow ? 3 : 1,
-                                                        moodDelta: 8,
-                                                        outfitId: outfit.id
-                                                    )
-                                                    yardSim.reactEnergyPulse()
-                                                    Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
-                                                }
-                                            }
-                                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, emphasized: true))
-                                            .fixedSize()
-                                        } else {
-                                            Button {
-                                                let unit = store.snapshot.cardsOnly ? "张卡" : "张礼券"
-                                                let missing = max(1, requiredCost - balance)
-                                                store.showToast("还差 \(missing) \(unit)就能兑换「\(outfit.name)」啦，继续学习攒起来！")
-                                            } label: {
-                                                HStack(spacing: 4) {
-                                                    Image(systemName: "lock")
-                                                        .font(.system(size: 13, weight: .medium))
-                                                    Text(btnLabel)
-                                                        .font(XiaoyaType.rounded(14, weight: .medium))
-                                                }
-                                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                                .padding(.horizontal, 13)
-                                                .padding(.vertical, 7)
-                                                .background(XiaoyaPalette.subtleSurface, in: Capsule())
-                                                .overlay(
-                                                    Capsule().strokeBorder(XiaoyaPalette.hairline, lineWidth: 0.85)
-                                                )
-                                            }
-                                            .buttonStyle(.plain)
-                                            .xiaoyaPointerHover()
-                                            .fixedSize()
-                                        }
-                                    }
-                                    .padding(.vertical, 8)
-                                }
-                            }
+                            .frame(minHeight: 60)
                         }
                     }
                 }

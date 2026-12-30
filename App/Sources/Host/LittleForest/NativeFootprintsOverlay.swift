@@ -416,16 +416,10 @@ struct NativeFootprintsOverlay: View {
                                         XiaoyaStatusBadge(text: "已领奖", symbol: "checkmark", tint: muted)
                                     } else if q.claimable {
                                         Button("领奖励") {
-                                            if let reward = store.claimQuestReward(questId: q.id),
-                                               let oid = reward.outfitId,
-                                               !oid.isEmpty,
-                                               store.snapshot.unlockedOutfits.contains(oid),
-                                               let outfit = store.snapshot.outfitCatalog.first(where: { $0.id == oid }) {
-                                                guard store.equipUnlockedOutfit(outfit.id) else { return }
-                                                XiaoyaOSKernel.shared.dabing.applyLittleForestInteraction(bondDelta: 3, moodDelta: 10, outfitId: oid)
-                                            }
+                                            XiaoyaOSKernel.shared.dabing.claimForestQuest(q.id, in: store)
                                         }
                                         .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandAccent, compact: true))
+                                        .disabled(store.cardPurchaseInFlight)
                                         .fixedSize()
                                     }
                                 }
