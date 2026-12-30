@@ -462,6 +462,9 @@ struct LiquidGlassDesktopPrototypeView: View {
                     onStartFocus: { task in
                         if task.id.hasPrefix("reading-plan-paper-") {
                             openLearningResourcesQuickPaperReading(taskId: task.id)
+                        } else if task.id.hasPrefix("handwriting-check-") {
+                            openChineseStudy()
+                            chineseStudy.startHandwritingCheck()
                         } else if task.isChineseReading {
                             openChineseStudyQuickReading(taskId: task.id)
                         } else if task.isChineseDictation {

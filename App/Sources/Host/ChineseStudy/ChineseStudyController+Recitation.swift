@@ -93,6 +93,7 @@ extension ChineseStudyController {
     }
 
     func resetRecitationDraftState() {
+        recitationSessionId = UUID().uuidString
         recitationTitleMark = nil
         recitationAuthorMark = nil
         recitationLineMarks = [:]
@@ -385,7 +386,7 @@ extension ChineseStudyController {
         recitationAuthorMark = nil
         recitationLineMarks = [:]
         recitationAnnotationMarks = [:]
-        for entry in graded.items {
+        for entry in graded.items where !entry.requiresConfirmation {
             let isCorrect = !entry.isWrong
             switch entry.section {
             case "title":
@@ -478,7 +479,8 @@ extension ChineseStudyController {
         let allCorrect = (missedTotal == 0)
         let today = snapshot.day
 
-        var remoteSubmitFailed = false
+        let originalScope = scope
+        let originalId = recitationSessionId
         if scope != nil && !item.id.hasPrefix("seed-rc-") {
             do {
                 let req = ChineseRecitationSessionRequest(
@@ -489,9 +491,11 @@ extension ChineseStudyController {
                     missedTitle: missedTitle,
                     missedAuthor: missedAuthor,
                     missedAnnotationIndices: missedAnnotationIndices,
-                    annotationTotal: annotationTotal
+                    annotationTotal: annotationTotal,
+                    sessionId: originalId
                 )
                 let res = try await pairing.submitChineseRecitationSession(req)
+                guard scope == originalScope, originalId == recitationSessionId else { return }
                 if let idx = recitationItems.firstIndex(where: { $0.id == res.item.id }) {
                     recitationItems[idx] = res.item
                 }
@@ -523,7 +527,9 @@ extension ChineseStudyController {
                 }
                 return
             } catch {
-                remoteSubmitFailed = true
+                guard scope == originalScope, originalId == recitationSessionId else { return }
+                showBanner("背默尚未确认，答案已保留在当前页面，请重试提交")
+                return
             }
         }
 
@@ -531,10 +537,11 @@ extension ChineseStudyController {
         let intervals = [1, 2, 4, 7, 15]
         if let idx = recitationItems.firstIndex(where: { $0.id == item.id }) {
             var updated = recitationItems[idx]
+            let practicedToday = updated.lastReviewedDay == today.rawValue
             updated.reviewCount += 1
             updated.lastReviewedDay = today.rawValue
             if recitationMode != .listen {
-                if allCorrect {
+                if allCorrect && !practicedToday {
                     let nextStage = updated.srsStage + 1
                     updated.srsStage = nextStage
                     if nextStage >= intervals.count {
@@ -544,7 +551,7 @@ extension ChineseStudyController {
                         updated.status = "active"
                         updated.nextReviewDay = today.addingDays(intervals[nextStage]).rawValue
                     }
-                } else {
+                } else if !allCorrect {
                     updated.srsStage = 0
                     updated.status = "active"
                     updated.nextReviewDay = today.addingDays(1).rawValue
@@ -572,9 +579,7 @@ extension ChineseStudyController {
                 eventId: "chinese-recitation-\(today.rawValue)-\(item.id)"
             )
         }
-        let msg = remoteSubmitFailed
-            ? "网络同步失败，本次《\(item.title)》记录仅暂存在本机，请检查网络后重新提交"
-            : "\(noteText)，小芽能量 +\(energy)"
+        let msg = "\(noteText)，小芽能量 +\(energy)"
         lastRecitationSummary = ChineseRecitationResultSummary(
             title: item.title,
             mode: recitationMode,

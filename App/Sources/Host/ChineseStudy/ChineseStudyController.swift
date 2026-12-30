@@ -347,6 +347,13 @@ final class ChineseStudyController: ObservableObject {
     @Published var isComebackSession: Bool = false
     /// User-selected lesson IDs for free multi-lesson dictation (empty = today's scheduled plan).
     @Published var selectedDictationLessonIds: Set<String> = []
+    var activeSourceSessionId: String?
+    var lastSubmittedSessionId: String?
+    @Published var rejectedStudyAction: (eventId: String, reason: String)?
+    @Published var retryingStudyAction = false
+    private var parentWordRetry: (fields: [String?], words: [PlatformChineseStudyWordCreateEntry], eventId: String)?
+    @Published var dictationDelivery: ChineseStudyDeliveryState?
+    var recitationSessionId = UUID().uuidString
     @Published var activeSessionLessonIds: [String] = []
     @Published var activeSessionLessonTitles: [String] = []
     @Published var activeSessionIsCustomLessons: Bool = false
@@ -530,13 +537,29 @@ final class ChineseStudyController: ObservableObject {
     func setScope(_ newScope: PlatformGrowthScope?) {
         guard scope != newScope else { return }
         cancelActiveAITask()
+        stopDictationPlayback()
+        screen = .home
+        gradeMarks = [:]
+        aiDictationGrade = nil
+        dictationQueue = []
+        pinyinQueue = []
+        polyphoneQueue = []
+        lastHandwritingReward = nil
+        recitationSessionId = UUID().uuidString
         scope = newScope
+        snapshot = Self.emptySnapshot(day: Self.localToday())
         recitationItems = []
         dueRecitationIds = []
         completedRecitationTodayIds = []
         selectedRecitationId = nil
         selectedDictationLessonIds = []
         activeSessionLessonIds = []
+        activeSourceSessionId = nil
+        lastSubmittedSessionId = nil
+        parentWordRetry = nil
+        rejectedStudyAction = nil
+        retryingStudyAction = false
+        dictationDelivery = nil
         activeSessionLessonTitles = []
         activeSessionIsCustomLessons = false
         lastSubmittedDictationItems = []
@@ -600,6 +623,7 @@ final class ChineseStudyController: ObservableObject {
         if let activeScope = expectedScope {
             // Drain pending offline actions first so remote refresh never clobbers unsynced kid progress.
             _ = await pairing.syncPendingChineseStudy()
+            await refreshRejectedAction(activeScope)
             guard scope == expectedScope else { return }
             if let remoteDetail = try? await pairing.fetchChineseStudyTodayDetail(day: today, scope: activeScope) {
                 guard scope == expectedScope else { return }
@@ -633,9 +657,10 @@ final class ChineseStudyController: ObservableObject {
                 .map(\.id)
             selectedRecitationId = dueRecitationIds.first ?? starterRecs.first?.id
         }
-        if screen == .dictation && dictationPhase == .ready && !isComebackSession {
-            loadWorkout(activeDictationWorkout)
-            dictationSection = availableDictationSections.first ?? .words
+        // An open practice owns its queue and lesson IDs until the child exits.
+        if screen == .dictation && dictationPhase == .ready && !isComebackSession
+            && !activeSessionIsCustomLessons && activeFinalSprintDay == nil && availableDictationSections.isEmpty {
+            startDictation()
         }
         hasCompletedInitialLoad = true
     }
@@ -647,7 +672,8 @@ final class ChineseStudyController: ObservableObject {
     // MARK: - Derived Kid-Friendly State
 
     var todayWorkout: DictationWorkout {
-        EbbinghausScheduler.buildWorkout(
+        if let planned = snapshot.plannedWorkout { return planned }
+        return EbbinghausScheduler.buildWorkout(
             lessons: snapshot.lessons,
             words: snapshot.words + (snapshot.exerciseReviews ?? []),
             today: snapshot.day,
@@ -769,7 +795,13 @@ final class ChineseStudyController: ObservableObject {
         isMutatingParentWords = true
         defer { isMutatingParentWords = false }
 
-        if scope != nil {
+        if let owner = scope {
+            let fields: [String?] = [rawText, source.rawValue, snapshot.day.rawValue, String(pinToday),
+                                     gradeTerm, unitTag, lessonTag, wordKind, lessonId]
+            if parentWordRetry?.fields != fields || parentWordRetry?.words != entries {
+                parentWordRetry = (fields, entries, UUID().uuidString)
+            }
+            guard let eventId = parentWordRetry?.eventId else { return false }
             do {
                 let res = try await pairing.addChineseStudyParentWords(
                     rawText: rawText,
@@ -781,17 +813,23 @@ final class ChineseStudyController: ObservableObject {
                     unitTag: unitTag,
                     lessonTag: lessonTag,
                     wordKind: wordKind,
-                    lessonId: lessonId
+                    lessonId: lessonId,
+                    eventId: eventId,
+                    expectedScope: owner
                 )
+                guard scope == owner else { return false }
+                parentWordRetry = nil
                 if let savedWords = res.words {
                     for w in savedWords { upsertLocalWord(w) }
                 }
                 persistSnapshot()
                 await loadAndRefresh()
                 await homework?.refresh()
+                guard scope == owner else { return false }
                 showBanner(pinToday ? "已添加 \(res.count) 个词并加入今日默写" : "已添加 \(res.count) 个词到词库")
                 return true
             } catch {
+                guard scope == owner else { return false }
                 showBanner("添加失败：\(error.localizedDescription)")
                 return false
             }
@@ -1001,6 +1039,8 @@ final class ChineseStudyController: ObservableObject {
     }
 
     func dispatchQuickTodayDictationNow() {
+        selectedDictationLessonIds = []
+        onlyPinnedDictationMode = false
         if todayWorkout.count > 0 {
             startDictation()
         } else if snapshot.todaySession.submitted && !todaySubmittedDictationItems.isEmpty {
@@ -1411,10 +1451,42 @@ final class ChineseStudyController: ObservableObject {
 
     func submitHandwritingSelfCheck() {
         lastHandwritingReward = nil
+        let draft = snapshot.todayHandwriting
+        if let owner = scope {
+            let resolvedPaper = !draft.paperType.isEmpty ? draft.paperType : (selectedPaperType.isEmpty ? nil : selectedPaperType)
+            let payload = ChineseStudyHandwritingCheckPayload(
+                checkId: draft.checkId,
+                day: snapshot.day,
+                homeworkTypes: draft.homeworkTypes,
+                selfScores: draft.selfScores,
+                bestChars: Array(draft.bestChars.prefix(3)),
+                kidFixChar: draft.kidFixChar,
+                paperType: resolvedPaper,
+                selectedTomorrowGoal: draft.selectedTomorrowGoal
+            )
+            let eventId = "hw-\(draft.checkId)-\(UUID().uuidString.prefix(8).lowercased())"
+            do {
+                let item = ChineseStudyOutboxItem(eventId: eventId, kind: .submitHandwritingCheck,
+                                                  payload: try JSONEncoder().encode(payload))
+                try pairing.persistStudyAction(item, ownerKey: owner.ownerKey)
+            } catch {
+                showBanner("自检未保存，请保留本页并重试")
+                return
+            }
+            Task {
+                let result = try? await pairing.flushStudyAction(key: eventId, scope: owner)
+                await refreshRejectedAction(owner)
+                guard scope == owner, result?.state == .confirmed else { return }
+                if snapshot.todayHandwriting.checkId == draft.checkId { lastHandwritingReward = result?.reward }
+                await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
+                if let growth = try? await pairing.fetchGrowthSnapshot(scope: owner), scope == owner {
+                    XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growth, scope: owner)
+                }
+                await homework?.refresh()
+            }
+        }
         snapshot.todayHandwriting.selfSubmitted = true
         handwritingStep = 4
-
-        let draft = snapshot.todayHandwriting
         let record = HandwritingCheckRecord(
             id: draft.checkId,
             checkDay: snapshot.day,
@@ -1441,42 +1513,42 @@ final class ChineseStudyController: ObservableObject {
                 eventId: "chinese-handwriting-\(snapshot.day.rawValue)"
             )
             completeLinkedHomeworkIfPresent(id: "handwriting-check-\(snapshot.day.rawValue)")
-        } else {
-            let resolvedPaper = !draft.paperType.isEmpty ? draft.paperType : (selectedPaperType.isEmpty ? nil : selectedPaperType)
-            let payload = ChineseStudyHandwritingCheckPayload(
-                checkId: draft.checkId,
-                day: snapshot.day,
-                homeworkTypes: draft.homeworkTypes,
-                selfScores: draft.selfScores,
-                bestChars: Array(draft.bestChars.prefix(3)),
-                kidFixChar: draft.kidFixChar,
-                paperType: resolvedPaper,
-                selectedTomorrowGoal: draft.selectedTomorrowGoal
-            )
-            let eventId = "hw-\(draft.checkId)-\(UUID().uuidString.prefix(8).lowercased())"
-            let activeScope = scope
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    let receipt = try await self.pairing.submitChineseHandwritingCheckDirect(payload, idempotencyKey: eventId)
-                    guard self.scope == activeScope else { return }
-                    self.lastHandwritingReward = receipt
-                    await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
-                    if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
-                        guard self.scope == activeScope else { return }
-                        XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
-                    }
-                    await self.homework?.refresh()
-                } catch {
-                    self.enqueueOutbox(eventId: eventId, kind: .submitHandwritingCheck, encodable: payload)
-                }
-            }
         }
         persistSnapshot()
-        showBanner("交卷啦！已发给爸爸妈妈的小芽后台")
+        showBanner(scope == nil ? "写字自检已完成" : "自检已保存，正在同步给家长")
     }
 
-    // MARK: - Helpers (Persistence, Homework Sync, Offline Hanzi Lookup)
+    func refreshRejectedAction(_ owner: PlatformGrowthScope) async {
+        let action = try? await pairing.firstRejectedStudyAction(scope: owner)
+        guard scope == owner else { return }
+        rejectedStudyAction = action
+    }
+
+    func retryRejectedAction() async {
+        guard let owner = scope, let action = rejectedStudyAction, !retryingStudyAction else { return }
+        retryingStudyAction = true
+        defer { if scope == owner { retryingStudyAction = false } }
+        do {
+            let result = try await pairing.flushStudyAction(key: action.eventId, scope: owner, retry: true)
+            guard scope == owner else { return }
+            if let id = lastSubmittedSessionId, action.eventId == "dict-" + id {
+                dictationDelivery = result.state
+            }
+            switch result.state {
+            case .confirmed:
+                showBanner("平台已确认收到记录")
+                await loadAndRefresh()
+                await homework?.refresh()
+            case .pending: showBanner("记录仍保存在本机，等待同步")
+            case .rejected(let reason): showBanner(reason)
+            }
+            await refreshRejectedAction(owner)
+        } catch {
+            if scope == owner { showBanner("未能重试，记录仍保存在本机") }
+        }
+    }
+
+    // MARK: - Helpers (Persistence,    // MARK: - Helpers (Persistence, Homework Sync, Offline Hanzi Lookup)
 
     func persistSnapshot() {
         let copy = snapshot
@@ -1551,6 +1623,7 @@ final class ChineseStudyController: ObservableObject {
         guard saved.day != today else { return saved }
         var next = saved
         next.day = today
+        next.dictationPrompts = nil
         next.todaySession = ChineseStudyTodaySessionState(day: today)
         next.todayHandwriting = ChineseStudyHandwritingDraftState(checkDay: today)
         let practiced = Set(saved.practicedFixRecordIds)

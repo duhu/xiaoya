@@ -34,6 +34,7 @@ enum EnglishTrainingSource: Equatable, Hashable {
 enum EnglishTrainingPhase: Equatable {
     case loading
     case empty(String)
+    case creationFailed(String)
     case active
     case completed(EnglishTrainingRoundSummary)
 }
@@ -135,7 +136,37 @@ final class EnglishTrainingController: ObservableObject {
     // Internal tracking & async jobs
     private var poolCards: [EnglishTrainingWordCard] = []
     private var submittedItems: [EnglishSessionSubmitItem] = []
-    private var backendSessionId: String? = nil
+    private struct RoundRequest {
+        let id: UUID
+        let sessionKind: String
+        let wordIds: [String]?
+        let cards: [EnglishTrainingWordCard]
+        let pool: [EnglishTrainingWordCard]
+        let scope: EnglishPlanScope?
+        let promptMode: String
+    }
+
+    private struct Submission: Codable {
+        let sessionID: String
+        let items: [EnglishSessionSubmitItem]
+        let duration: Int
+        let maxStreak: Int
+        let refreshHomework: Bool
+        let quest: EnglishUnitQuestTarget?
+    }
+
+    private var roundID = UUID()
+    private var request: RoundRequest?
+    private var backendSessionId: String?
+    private var pending: [Submission] = [] {
+        didSet { pendingCount = pending.count }
+    }
+    private var syncRequest = UUID()
+    @Published private(set) var pendingCount = 0
+    @Published private(set) var syncing = false
+    @Published private(set) var syncError: String?
+    private var ownerKey: String { study.ownerKey ?? "device-local" }
+    private var pendingKey: String { "xiaoya.english.pendingTraining.v1." + ownerKey }
     private var backendReviewPlanId: String? = nil
     private var backendPlanContext: String? = nil
     private var backendSessionDay: String? = nil
@@ -153,8 +184,8 @@ final class EnglishTrainingController: ObservableObject {
     private static let bookCacheTTL: TimeInterval = 10
     private var localMistakeCounts: [String: Int] = [:]
 
-    private static let timingHistoryKey = "xiaoya.english.trainingTimings.v1"
-    private static let mistakeCountsKey = "xiaoya.english.trainingMistakes.v1"
+    private var timingHistoryKey: String { "xiaoya.english.trainingTimings.v2." + ownerKey }
+    private var mistakeCountsKey: String { "xiaoya.english.trainingMistakes.v2." + ownerKey }
 
     init(study: EnglishStudyController, pairing: PlatformPairingClient) {
         self.study = study
@@ -230,13 +261,72 @@ final class EnglishTrainingController: ObservableObject {
         autoAdvanceTask = nil
         speedLoopTask?.cancel()
         speedLoopTask = nil
-        backendCreateTask?.cancel()
-        backendCreateTask = nil
         timerTask?.cancel()
         timerTask = nil
         speedIsPlaying = false
         cancelSpeechRecording()
         study.stopSpeech()
+    }
+
+    func leaveRound() {
+        stopAllActivity()
+        roundID = UUID()
+        request = nil
+        backendCreateTask?.cancel()
+        backendCreateTask = nil
+        backendSessionId = nil
+        backendPlanContext = nil
+        backendReviewPlanId = nil
+        backendSessionDay = nil
+        activeQuestTarget = nil
+        phase = .loading
+        queue = []
+        poolCards = []
+        choiceQuestions = []
+        submittedItems = []
+        lastReward = nil
+    }
+
+    func resetScope() {
+        leaveRound()
+        invalidateBookCache()
+        source = .smartDue
+        customSessionTitle = nil
+        localMistakeCounts = [:]
+        loadLocalMistakeCounts()
+        loadLocalDailyCounts()
+        syncRequest = UUID()
+        syncing = false
+        syncError = nil
+        pending = []
+        if study.ownerKey != nil, let data = UserDefaults.standard.data(forKey: pendingKey) {
+            do {
+                pending = try JSONDecoder().decode([Submission].self, from: data)
+                syncPending()
+            } catch {
+                syncError = "无法读取本账号待同步的训练记录。"
+            }
+        }
+    }
+
+    func openActivity(
+        kind: EnglishTrainingKind, sessionKind: String, wordIds: [String]?, title: String,
+        sessionDay: String?, planContext: String? = nil, reviewPlanId: String? = nil,
+        scope: EnglishPlanScope? = nil, promptMode: String? = nil
+    ) {
+        leaveRound()
+        isChallengeMode = false
+        bossWordIds = []
+        activeKind = kind
+        customSessionTitle = title
+        backendPlanContext = planContext
+        backendReviewPlanId = reviewPlanId
+        backendSessionDay = sessionDay
+        availableTargetCount = wordIds?.count ?? 0
+        excludedThreeSkillsCount = 0
+        let prompt = promptMode ?? (kind == .listenToEn ? "en" : "zh")
+        createRound(RoundRequest(id: roundID, sessionKind: sessionKind, wordIds: wordIds,
+                                 cards: [], pool: [], scope: scope, promptMode: prompt))
     }
 
     func open(
@@ -247,8 +337,8 @@ final class EnglishTrainingController: ObservableObject {
         planContext: String? = nil,
         sessionDay: String? = nil
     ) async {
-        stopAllActivity()
-        lastReward = nil
+        leaveRound()
+        let openingID = roundID
         isChallengeMode = false
         bossWordIds = []
         comboBonusTriggered = false
@@ -268,12 +358,13 @@ final class EnglishTrainingController: ObservableObject {
                 return
             }
             let pool = mergePool(primary: explicitCards)
-            startRound(with: eligible, pool: pool, recordBackend: true)
+            startRound(with: eligible, pool: pool)
             return
         }
 
         phase = .loading
         let resolved = await loadCardsForCurrentSource()
+        guard openingID == roundID else { return }
         if resolved.targets.isEmpty {
             availableTargetCount = 0
             excludedThreeSkillsCount = 0
@@ -291,12 +382,12 @@ final class EnglishTrainingController: ObservableObject {
 
         let limit = roundSize > 0 ? roundSize : eligibleTargets.count
         let picked = pickCardsForRound(from: eligibleTargets, limit: limit)
-        startRound(with: picked, pool: resolved.pool, recordBackend: true)
+        startRound(with: picked, pool: resolved.pool)
     }
 
     func openChallenge(kind: EnglishTrainingKind) async {
-        stopAllActivity()
-        lastReward = nil
+        leaveRound()
+        let openingID = roundID
         isChallengeMode = true
         bossWordIds = []
         comboBonusTriggered = false
@@ -307,6 +398,7 @@ final class EnglishTrainingController: ObservableObject {
 
         phase = .loading
         let resolved = await loadCardsForCurrentSource()
+        guard openingID == roundID else { return }
         if resolved.targets.isEmpty {
             availableTargetCount = 0
             excludedThreeSkillsCount = 0
@@ -328,7 +420,8 @@ final class EnglishTrainingController: ObservableObject {
         )
         let bossCards = Array(wrongPool.shuffled().prefix(2))
         let bossIds = Set(bossCards.map(\.id))
-        let fillerPool = eligibleTargets.filter { !bossIds.contains($0.id) }.shuffled()
+        let bossNames = Set(bossCards.map(\.normalizedWord))
+        let fillerPool = eligibleTargets.filter { !bossNames.contains($0.normalizedWord) }.shuffled()
         let desiredRegular = max(0, 10 - bossCards.count)
         let chosenRegular = Array(fillerPool.prefix(desiredRegular))
         let roundCards = chosenRegular + bossCards
@@ -337,7 +430,7 @@ final class EnglishTrainingController: ObservableObject {
             return
         }
         bossWordIds = bossIds
-        startRound(with: roundCards, pool: mergePool(primary: roundCards + resolved.pool), recordBackend: true)
+        startRound(with: roundCards, pool: mergePool(primary: roundCards + resolved.pool))
     }
 
     func openQuestStage(
@@ -349,8 +442,8 @@ final class EnglishTrainingController: ObservableObject {
         target: EnglishUnitQuestTarget,
         title: String
     ) async {
-        stopAllActivity()
-        lastReward = nil
+        leaveRound()
+        let openingID = roundID
         isChallengeMode = false
         bossWordIds = []
         comboBonusTriggered = false
@@ -362,6 +455,7 @@ final class EnglishTrainingController: ObservableObject {
 
         phase = .loading
         let cards = await fetchWordbookCards(bookId: bookId, unitTag: unitTag)
+        guard openingID == roundID else { return }
         if cards.isEmpty {
             availableTargetCount = 0
             excludedThreeSkillsCount = 0
@@ -377,7 +471,7 @@ final class EnglishTrainingController: ObservableObject {
         }
         let cap = target.stage == 2 ? 8 : 10
         let picked = Array(eligible.shuffled().prefix(min(cap, eligible.count)))
-        startRound(with: picked, pool: mergePool(primary: cards + study.words.map(\.asTrainingCard)), recordBackend: true)
+        startRound(with: picked, pool: mergePool(primary: cards + study.words.map(\.asTrainingCard)))
     }
 
     var currentCardIsBoss: Bool {
@@ -392,7 +486,12 @@ final class EnglishTrainingController: ObservableObject {
     }
 
     func restartRound() async {
-        if isChallengeMode {
+        if let request, request.cards.isEmpty {
+            openActivity(kind: activeKind, sessionKind: request.sessionKind, wordIds: request.wordIds,
+                         title: customSessionTitle ?? activeKind.title, sessionDay: backendSessionDay,
+                         planContext: backendPlanContext, reviewPlanId: backendReviewPlanId,
+                         scope: request.scope, promptMode: request.promptMode)
+        } else if isChallengeMode {
             await openChallenge(kind: activeKind)
         } else {
             await open(kind: activeKind, reviewPlanId: backendReviewPlanId, title: customSessionTitle)
@@ -427,21 +526,60 @@ final class EnglishTrainingController: ObservableObject {
         await open(kind: activeKind)
     }
 
-    private func startRound(
-        with targets: [EnglishTrainingWordCard],
-        pool: [EnglishTrainingWordCard],
-        recordBackend: Bool
-    ) {
-        stopAllActivity()
+    private func startRound(with targets: [EnglishTrainingWordCard], pool: [EnglishTrainingWordCard]) {
+        var seen = Set<String>()
+        let cards = Array(targets.filter { seen.insert($0.normalizedWord).inserted }.prefix(200))
+        let prompt = activeKind == .listenToZh || activeKind == .listenToEn ? "en" : "zh"
+        createRound(RoundRequest(id: roundID, sessionKind: activeKind.rawValue, wordIds: cards.map(\.id),
+                                 cards: cards, pool: pool, scope: nil, promptMode: prompt))
+    }
+
+    func retryCreation() {
+        guard case .creationFailed = phase, let request else { return }
+        createRound(request)
+    }
+
+    private func createRound(_ request: RoundRequest) {
+        self.request = request
+        phase = .loading
+        let owner = ownerKey
+        backendCreateTask = Task { @MainActor [weak self] in
+            guard let self, self.roundID == request.id, !Task.isCancelled else { return }
+            do {
+                let response = try await self.pairing.createEnglishSession(
+                    kind: request.sessionKind, reviewPlanId: self.backendReviewPlanId,
+                    promptMode: request.promptMode, wordIds: request.wordIds, scope: request.scope,
+                    sessionDay: self.backendSessionDay, planContext: self.backendPlanContext,
+                    clientSessionId: request.id.uuidString
+                )
+                guard self.roundID == request.id, self.ownerKey == owner, !Task.isCancelled else { return }
+                let words = try response.verifiedWords(requested: request.wordIds, cards: request.cards)
+                let cards = words.map(\.asTrainingCard)
+                guard response.session.kind == request.sessionKind, response.session.status == "in_progress",
+                      EnglishTrainingEngine.filterCards(cards, for: self.activeKind).count == cards.count else {
+                    throw PlatformPairingError.rejected(code: "ENGLISH_SESSION_MISMATCH", message: "本轮题型已变化，请刷新后重试。")
+                }
+                let bosses = Set(request.cards.filter { self.bossWordIds.contains($0.id) }.map(\.normalizedWord))
+                self.bossWordIds = Set(cards.filter { bosses.contains($0.normalizedWord) }.map(\.id))
+                self.backendSessionId = response.session.id
+                self.activateRound(with: cards, pool: self.mergePool(primary: cards + request.pool))
+            } catch {
+                guard self.roundID == request.id, self.ownerKey == owner, !Task.isCancelled else { return }
+                self.phase = .creationFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func activateRound(with targets: [EnglishTrainingWordCard], pool: [EnglishTrainingWordCard]) {
         queue = targets
         poolCards = pool
+        comboBonusTriggered = false
         currentIndex = 0
         currentStreak = 0
         maxStreak = 0
         correctCount = 0
         wrongCardIds = []
         submittedItems = []
-        backendSessionId = nil
         roundStartedAt = Date()
         elapsedSeconds = 0
         lastRoundComparison = nil
@@ -451,7 +589,7 @@ final class EnglishTrainingController: ObservableObject {
             choiceQuestions = EnglishTrainingEngine.buildChoiceQuestions(
                 targets: targets,
                 pool: pool,
-                optionCount: 4
+                optionCount: request?.sessionKind.hasPrefix("quick_") == true ? 3 : 4
             )
         } else {
             choiceQuestions = []
@@ -463,10 +601,6 @@ final class EnglishTrainingController: ObservableObject {
         phase = .active
         startRoundTimer()
         prepareCurrentItem()
-
-        if recordBackend {
-            spawnBackendSessionCreation(kind: activeKind, cards: targets)
-        }
     }
 
     private func prepareCurrentItem() {
@@ -595,6 +729,7 @@ final class EnglishTrainingController: ObservableObject {
     }
 
     private func fetchWordbookCards(bookId: String, unitTag: String) async -> [EnglishTrainingWordCard] {
+        let owner = ownerKey
         let cacheKey = "\(bookId)|\(unitTag)"
         if let hit = cachedBookEntries[cacheKey],
            !hit.cards.isEmpty,
@@ -626,10 +761,12 @@ final class EnglishTrainingController: ObservableObject {
                     break
                 }
             }
+            guard ownerKey == owner else { return [] }
             cachedBookEntries[cacheKey] = (fetchedAt: Date(), cards: collected)
             return collected
         } catch {
-            return study.catalogWords.map(\.asTrainingCard)
+            if ownerKey == owner { study.showBanner("加载所选词书失败，请重试。") }
+            return []
         }
     }
 
@@ -670,6 +807,8 @@ final class EnglishTrainingController: ObservableObject {
     // MARK: - Recording Outcomes & Round Progression
 
     private func recordOutcome(card: EnglishTrainingWordCard, isCorrect: Bool, selectedOption: String? = nil) {
+        // Retrying a miss is practice. Keep the first attempt as the single graded answer.
+        guard submittedItems.last?.wordId != card.id else { return }
         let attempts: Int? = (activeKind == .speakCloze && speakAttemptCount > 0) ? speakAttemptCount : nil
         let failed: [String]? = (activeKind == .speakCloze && !speakFailedTranscripts.isEmpty) ? speakFailedTranscripts : nil
         submittedItems.append(
@@ -709,6 +848,7 @@ final class EnglishTrainingController: ObservableObject {
         autoAdvanceTask?.cancel()
         autoAdvanceTask = nil
         guard phase == .active else { return }
+        guard activeKind == .speedListen || submittedItems.last?.wordId == currentCard?.id else { return }
         if currentIndex < queue.count - 1 {
             currentIndex += 1
             prepareCurrentItem()
@@ -727,6 +867,7 @@ final class EnglishTrainingController: ObservableObject {
     }
 
     func finishRound() {
+        guard phase == .active, let sessionID = backendSessionId, !queue.isEmpty else { return }
         stopAllActivity()
         let duration = max(1, Int(Date().timeIntervalSince(roundStartedAt)))
         elapsedSeconds = duration
@@ -751,6 +892,10 @@ final class EnglishTrainingController: ObservableObject {
             maxStreak = max(maxStreak, corr)
         }
 
+        guard submittedItems.map(\.wordId) == queue.map(\.id) else {
+            study.showBanner("本轮仍有未完成的题，请继续作答。")
+            return
+        }
         let wrongSet = Set(wrongCardIds)
         let wrongCards = queue.filter { wrongSet.contains($0.id) }
         let summary = EnglishTrainingEngine.makeSummary(
@@ -769,27 +914,22 @@ final class EnglishTrainingController: ObservableObject {
             durationSec: duration
         )
         incrementLocalDailyCount(for: activeKind)
-        if let quest = activeQuestTarget {
-            activeQuestTarget = nil
-            let passPct = queue.isEmpty ? 0 : (correctCount * 100) / queue.count
-            if passPct >= 60 {
-                study.recordQuestStageCleared(bookCode: quest.bookCode, unitTag: quest.unitTag, stage: quest.stage)
-            }
-        }
+        pending.append(Submission(
+            sessionID: sessionID, items: submittedItems, duration: duration, maxStreak: maxStreak,
+            refreshHomework: backendPlanContext != nil || backendReviewPlanId != nil, quest: activeQuestTarget
+        ))
+        activeQuestTarget = nil
+        savePending()
         if soundEffectsEnabled {
             EnglishTrainingSoundFX.shared.playVictory()
         }
-        submitBackendSession(durationSec: duration)
+        syncPending()
     }
 
     // MARK: - 1. 单词自检 (Self Check)
 
     func selfCheckKnow() {
         guard activeKind == .selfCheck, phase == .active, let card = currentCard else { return }
-        guard !selfCheckRevealed else {
-            advanceToNext()
-            return
-        }
         recordOutcome(card: card, isCorrect: true)
         advanceToNext()
     }
@@ -802,6 +942,7 @@ final class EnglishTrainingController: ObservableObject {
             recordOutcome(card: card, isCorrect: false)
             study.speakWord(card.word)
         } else {
+            recordOutcome(card: card, isCorrect: false)
             advanceToNext()
         }
     }
@@ -1561,88 +1702,72 @@ final class EnglishTrainingController: ObservableObject {
         return false
     }
 
-    // MARK: - Backend Silent Sync & Local Daily Counter
+    // MARK: - Frozen submissions, retried with the original session ID even after leaving the round
 
-    private func spawnBackendSessionCreation(kind: EnglishTrainingKind, cards: [EnglishTrainingWordCard]) {
-        backendCreateTask?.cancel()
-        let reviewPlanId = backendReviewPlanId
-        let planContext = backendPlanContext
-        let sessionDay = backendSessionDay
-        let wordIds = cards.map(\.id)
-        let scopePayload: EnglishPlanScope?
-        if planContext != nil {
-            scopePayload = nil
+    private func savePending() {
+        guard study.ownerKey != nil else { return }
+        if pending.isEmpty {
+            UserDefaults.standard.removeObject(forKey: pendingKey)
+        } else if let encoded = try? JSONEncoder().encode(pending) {
+            UserDefaults.standard.set(encoded, forKey: pendingKey)
         } else {
-            switch source {
-            case let .wordbook(_, bookCode, _, unitTag):
-                scopePayload = EnglishPlanScope(
-                    book: bookCode,
-                    units: unitTag.isEmpty ? nil : [unitTag],
-                    orderMode: "random",
-                    limit: cards.count,
-                    includeMastered: true
-                )
-            default:
-                scopePayload = nil
-            }
-        }
-
-        backendCreateTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let res = try await self.pairing.createEnglishSession(
-                    kind: kind.rawValue,
-                    reviewPlanId: reviewPlanId,
-                    promptMode: (kind == .listenToZh || kind == .listenToEn) ? "en" : "zh",
-                    wordIds: scopePayload == nil ? wordIds : nil,
-                    scope: scopePayload,
-                    sessionDay: sessionDay,
-                    planContext: planContext
-                )
-                guard !Task.isCancelled else { return }
-                self.backendSessionId = res.session.id
-            } catch {
-                // Silent fallback: local training continues seamlessly even offline or on older server.
-            }
+            syncError = "待同步记录暂时无法保存到本机，请在退出前重试。"
         }
     }
 
-    private func submitBackendSession(durationSec: Int) {
-        guard !submittedItems.isEmpty else { return }
-        let itemsToSend = submittedItems
-        let shouldRefreshHomework = backendPlanContext != nil
-        let createTask = backendCreateTask
-        let capturedMaxStreak = maxStreak
+    func syncPending() {
+        guard !syncing, !pending.isEmpty else { return }
+        syncing = true
+        syncError = nil
+        let token = syncRequest
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if self.backendSessionId == nil, let createTask {
-                await createTask.value
-            }
-            guard let sid = self.backendSessionId else { return }
-            if let res = try? await self.pairing.submitEnglishSession(
-                sessionId: sid,
-                items: itemsToSend,
-                durationSec: durationSec,
-                maxStreak: capturedMaxStreak
-            ) {
-                self.lastReward = res.reward
-                await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
-            }
-            await self.study.refreshAll()
-            if shouldRefreshHomework {
-                await self.study.homework?.refresh()
+            defer { if self.syncRequest == token { self.syncing = false } }
+            var tried = Set<String>()
+            while self.syncRequest == token, let item = self.pending.first(where: { !tried.contains($0.sessionID) }) {
+                tried.insert(item.sessionID)
+                do {
+                    let response = try await self.pairing.submitEnglishSession(
+                        sessionId: item.sessionID, items: item.items, durationSec: item.duration, maxStreak: item.maxStreak
+                    )
+                    guard self.syncRequest == token else { return }
+                    let session = response.session
+                    guard session.id == item.sessionID, session.status == "completed",
+                          session.wordIds == item.items.map(\.wordId) else {
+                        throw PlatformPairingError.rejected(code: "ENGLISH_SESSION_MISMATCH", message: "本轮回执词表不一致，请重试。")
+                    }
+                    if self.backendSessionId == session.id { self.lastReward = response.reward }
+                    if let quest = item.quest, session.correctCount * 100 >= item.items.count * 60 {
+                        self.study.recordQuestStageCleared(bookCode: quest.bookCode, unitTag: quest.unitTag, stage: quest.stage)
+                    }
+                    self.pending.removeAll { $0.sessionID == item.sessionID }
+                    self.savePending()
+                    await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
+                    guard self.syncRequest == token else { return }
+                    await self.study.refreshAll()
+                    guard self.syncRequest == token else { return }
+                    if item.refreshHomework {
+                        await self.study.homework?.refresh()
+                        if self.syncRequest == token, self.study.englishCalendar != nil {
+                            await self.study.loadEnglishCalendar(startDay: self.study.calendarStartDay)
+                        }
+                    }
+                } catch {
+                    guard self.syncRequest == token else { return }
+                    self.syncError = error.localizedDescription
+                }
             }
         }
     }
 
-    private static func todayKeyPrefix() -> String {
+    private func todayKeyPrefix() -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        return "xiaoya.english.trainDaily.\(f.string(from: Date()))."
+        return "xiaoya.english.trainDaily.\(ownerKey).\(f.string(from: Date()))."
     }
 
     private func loadLocalDailyCounts() {
-        let prefix = Self.todayKeyPrefix()
+        let prefix = todayKeyPrefix()
         var map: [EnglishTrainingKind: Int] = [:]
         for kind in EnglishTrainingKind.allCases {
             map[kind] = UserDefaults.standard.integer(forKey: prefix + kind.rawValue)
@@ -1653,7 +1778,7 @@ final class EnglishTrainingController: ObservableObject {
     private func incrementLocalDailyCount(for kind: EnglishTrainingKind) {
         let next = (localDailyCounts[kind] ?? 0) + 1
         localDailyCounts[kind] = next
-        UserDefaults.standard.set(next, forKey: Self.todayKeyPrefix() + kind.rawValue)
+        UserDefaults.standard.set(next, forKey: todayKeyPrefix() + kind.rawValue)
     }
 
     private func startRoundTimer() {
@@ -1668,7 +1793,7 @@ final class EnglishTrainingController: ObservableObject {
     }
 
     private func loadLocalMistakeCounts() {
-        if let saved = UserDefaults.standard.dictionary(forKey: Self.mistakeCountsKey) as? [String: Int] {
+        if let saved = UserDefaults.standard.dictionary(forKey: mistakeCountsKey) as? [String: Int] {
             localMistakeCounts = saved
         }
     }
@@ -1677,7 +1802,7 @@ final class EnglishTrainingController: ObservableObject {
         let key = card.normalizedWord.lowercased()
         guard !key.isEmpty else { return }
         localMistakeCounts[key] = (localMistakeCounts[key] ?? 0) + 1
-        UserDefaults.standard.set(localMistakeCounts, forKey: Self.mistakeCountsKey)
+        UserDefaults.standard.set(localMistakeCounts, forKey: mistakeCountsKey)
     }
 
     private func timingBucketKey(kind: EnglishTrainingKind, total: Int) -> String {
@@ -1685,7 +1810,7 @@ final class EnglishTrainingController: ObservableObject {
     }
 
     private func loadTimingHistory() -> [String: [EnglishTrainingRoundTimingRecord]] {
-        guard let data = UserDefaults.standard.data(forKey: Self.timingHistoryKey),
+        guard let data = UserDefaults.standard.data(forKey: timingHistoryKey),
               let decoded = try? JSONDecoder().decode([String: [EnglishTrainingRoundTimingRecord]].self, from: data) else {
             return [:]
         }
@@ -1716,7 +1841,7 @@ final class EnglishTrainingController: ObservableObject {
         }
         history[key] = bucket
         if let encoded = try? JSONEncoder().encode(history) {
-            UserDefaults.standard.set(encoded, forKey: Self.timingHistoryKey)
+            UserDefaults.standard.set(encoded, forKey: timingHistoryKey)
         }
 
         lastRoundComparison = EnglishTrainingTimingComparison(

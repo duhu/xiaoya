@@ -6,7 +6,7 @@ import XiaoyaCore
 import XiaoyaDeskCapture
 import XiaoyaPlatform
 
-struct EnglishUnitQuestTarget: Equatable, Sendable {
+struct EnglishUnitQuestTarget: Codable, Equatable, Sendable {
     let bookCode: String
     let unitTag: String
     let stage: Int // 1 = 识词, 2 = 拼搭, 3 = 默写
@@ -139,6 +139,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     private let pairing: PlatformPairingClient
     weak var homework: NativeHomeworkController?
     private var scope: PlatformGrowthScope?
+    var ownerKey: String? { scope?.ownerKey }
+    private var practiceRequest = UUID()
+    private var gradingTask: Task<Void, Never>?
+    private var gradingRequest = UUID()
+    private var photoIds: [String]?
+    private var questSessionId: String?
+    private var questOwner: String?
     private var pitchPlayer: PitchPreservedEnglishPlayer?
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var splitTask: Task<Void, Never>?
@@ -149,7 +156,15 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     private var imageLoadingURLs: Set<String> = []
     private var phonicsAudioCache: [String: Data] = [:]
 
-    @Published var screen: EnglishStudyScreen = .today
+    @Published var screen: EnglishStudyScreen = .today {
+        didSet {
+            guard oldValue != screen else { return }
+            practiceRequest = UUID()
+            if oldValue == .dictation { resetDictation() }
+            if oldValue == .recognitionCheck { recognitionSession = nil }
+            if case .training = oldValue { training.leaveRound() }
+        }
+    }
     @Published var isLoading: Bool = false
     @Published var statusBanner: String? = nil
     @Published var snapshot: EnglishTodaySnapshot? = nil
@@ -207,8 +222,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var dictationSession: EnglishSession? = nil
     @Published var dictationQueue: [EnglishWordItem] = []
     @Published var dictationIndex: Int = 0
-    @Published var dictationSkippedIds: Set<String> = []
-    @Published var dictationResults: [String: String] = [:] // wordId -> "correct" | "wrong"
+    @Published private(set) var draft = EnglishDictationDraft()
+    var unattemptedCount: Int { dictationQueue.count - draft.attempted.count }
+    var canSubmitDictation: Bool {
+        guard let session = dictationSession, dictationPhase == .checking,
+              !isSubmittingDictation, !isGradingDictationPhoto else { return false }
+        return draft.answers(for: session.wordIds) != nil
+    }
     @Published var dictationSummary: EnglishDictationSummary? = nil
     @Published var isSubmittingDictation: Bool = false
 
@@ -233,7 +253,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var selectedQuestBookCode: String = ""
     @Published var activeDictationQuest: EnglishUnitQuestTarget? = nil
 
-    private static let questStampsDefaultsKey = "xiaoya.english.questStamps.v1"
+    // Legacy v1 stamps had no account identity and cannot be assigned to a child safely.
+    private var questStampsDefaultsKey: String? { ownerKey.map { "xiaoya.english.questStamps.v2." + $0 } }
 
     // Quick Quiz (legacy review-plan compatibility routed into EnglishTrainingController)
     lazy var training: EnglishTrainingController = EnglishTrainingController(study: self, pairing: pairing)
@@ -250,15 +271,16 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     private func loadQuestStamps() {
-        if let raw = UserDefaults.standard.data(forKey: Self.questStampsDefaultsKey),
+        questStampsMap = [:]
+        if let key = questStampsDefaultsKey, let raw = UserDefaults.standard.data(forKey: key),
            let decoded = try? JSONDecoder().decode([String: [Int]].self, from: raw) {
             questStampsMap = decoded
         }
     }
 
     private func saveQuestStamps() {
-        if let encoded = try? JSONEncoder().encode(questStampsMap) {
-            UserDefaults.standard.set(encoded, forKey: Self.questStampsDefaultsKey)
+        if let key = questStampsDefaultsKey, let encoded = try? JSONEncoder().encode(questStampsMap) {
+            UserDefaults.standard.set(encoded, forKey: key)
         }
     }
 
@@ -276,7 +298,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func recordQuestStageCleared(bookCode: String, unitTag: String, stage: Int) {
-        guard (1...3).contains(stage) else { return }
+        guard ownerKey != nil, (1...3).contains(stage) else { return }
         let key = questKey(bookCode: bookCode, unitTag: unitTag)
         var current = Set(questStampsMap[key] ?? [])
         let wasCleared = current.count == 3
@@ -295,7 +317,6 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         stopSpeech()
         let target = EnglishUnitQuestTarget(bookCode: book.code, unitTag: unit.unitTag, stage: stage)
         if stage == 3 {
-            activeDictationQuest = target
             let scope = EnglishPlanScope(
                 book: book.code,
                 units: [unit.unitTag],
@@ -307,7 +328,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 await startDictation(
                     kind: "dictation_once",
                     scope: scope,
-                    title: "寻宝第 3 关 · \(book.code) \(unit.unitTag)"
+                    title: "寻宝第 3 关 · \(book.code) \(unit.unitTag)",
+                    quest: target
                 )
             }
         } else {
@@ -379,27 +401,47 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     var todayStudyActivities: [EnglishStudyActivity] {
-        snapshot?.studyActivities ?? snapshot?.calendarToday?.studyActivities ?? []
+        snapshot?.availableActivities ?? []
     }
 
     var todayStudySummary: EnglishStudySummary? {
-        snapshot?.studySummary ?? snapshot?.calendarToday?.studySummary
+        snapshot?.availableSummary
     }
 
     var todayPendingTaskCount: Int {
-        if let summary = todayStudySummary, summary.totalSteps > 0 {
-            return summary.pendingSteps
+        todayStudyActivities.filter { !$0.isCompleted && $0.canLaunch }.count
+    }
+
+    var paperActivities: [EnglishStudyActivity] {
+        todayStudyActivities.filter { $0.isPaperDictation && !$0.isCompleted && $0.canLaunch }
+    }
+
+    func startTodayPaperDictation() async {
+        guard let activity = paperActivities.first else {
+            showBanner("今日没有待完成的纸上默写")
+            return
         }
-        guard let snap = snapshot else { return 0 }
-        let pPending = snap.todayPlans.filter { !($0.completedToday ?? false) }.count
-        let rPending = snap.todayReviewPlans.filter { $0.status != "completed" && !($0.completedToday ?? false) }.count
-        let sum = pPending + rPending
-        return sum > 0 ? sum : (snap.counts.due > 0 ? 1 : 0)
+        await startStudyActivity(activity)
     }
 
     func setScope(_ newScope: PlatformGrowthScope?) {
         guard scope != newScope else { return }
+        cleanupOnClose()
+        catalogLoadTask?.cancel()
         scope = newScope
+        screen = .today
+        loadQuestStamps()
+        training.resetScope()
+        englishCalendar = nil
+        isLoadingCalendar = false
+        isLoading = false
+        selectedQuestBookCode = ""
+        selectedWordId = nil
+        selectedWordIdsForFirstLearn = []
+        selectedCatalogKey = "WRONG"
+        selectedUnitTag = ""
+        extractedPhotoWords = []
+        statusBanner = nil
         snapshot = nil
         words = []
         wordbooks = []
@@ -412,22 +454,25 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func refreshAll() async {
+        let currentOwner = ownerKey
         isLoading = true
-        defer { isLoading = false }
+        defer { if ownerKey == currentOwner { isLoading = false } }
         training.invalidateBookCache()
         do {
             async let todayTask = pairing.fetchEnglishToday()
             async let wordsTask = pairing.fetchEnglishWords()
             let today = try await todayTask
             let allWords = try await wordsTask
+            guard currentOwner == ownerKey else { return }
             snapshot = today
             words = allWords
             if let booksFromToday = today.wordbooks, !booksFromToday.isEmpty {
                 wordbooks = booksFromToday
             } else if let fetchedBooks = try? await pairing.fetchEnglishWordbooks() {
+                guard currentOwner == ownerKey else { return }
                 wordbooks = fetchedBooks
             }
-            dictationPromptMode = today.settings.defaultPromptMode
+            if dictationPhase == .setup { dictationPromptMode = today.settings.defaultPromptMode }
             if selectedCatalogKey == "WRONG", wrongOrLearningCount == 0, let firstBook = wordbooks.first {
                 selectedCatalogKey = "BOOK:\(firstBook.id)"
             }
@@ -483,6 +528,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         let query = wordbankSearch.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if let book = activeWordbook {
+            let currentOwner = ownerKey
             isLoadingCatalog = true
             defer { isLoadingCatalog = false }
             do {
@@ -495,10 +541,12 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     limit: catalogPageSize,
                     offset: catalogOffset
                 )
+                guard currentOwner == ownerKey, !Task.isCancelled else { return }
                 catalogWords = res.entries.map(\.asWordItem)
                 catalogTotal = res.total
                 catalogCustomCount = res.customCount ?? catalogWords.filter { $0.isCustomAdded == true }.count
             } catch {
+                guard currentOwner == ownerKey, !Task.isCancelled else { return }
                 showBanner("加载词书失败：\(error.localizedDescription)")
             }
         } else {
@@ -758,12 +806,16 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func loadEnglishCalendar(startDay: String? = nil, days: Int = 28) async {
+        let currentOwner = ownerKey
         isLoadingCalendar = true
-        defer { isLoadingCalendar = false }
+        defer { if currentOwner == ownerKey { isLoadingCalendar = false } }
         calendarStartDay = startDay
         do {
-            englishCalendar = try await pairing.fetchEnglishCalendar(startDay: startDay, days: days)
+            let calendar = try await pairing.fetchEnglishCalendar(startDay: startDay, days: days)
+            guard currentOwner == ownerKey, calendarStartDay == startDay else { return }
+            englishCalendar = calendar
         } catch {
+            guard currentOwner == ownerKey else { return }
             showBanner("加载英文日历失败：\(error.localizedDescription)")
         }
     }
@@ -864,27 +916,26 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
-    func startRecognitionCheck(wordIds: [String], title: String = "三会词听读认打卡", sessionDay: String? = nil) async {
+    func startRecognitionCheck(wordIds: [String], title: String = "三会词听读认打卡", sessionDay: String? = nil, planContext: String? = nil) async {
         stopSpeech()
         guard !wordIds.isEmpty else {
             showBanner("当前没有可打卡的三会词")
             return
         }
+        let request = UUID()
+        practiceRequest = request
+        let ids = Array(wordIds.prefix(40))
         do {
-            let scope = EnglishPlanScope(wordIds: wordIds, includeMastered: true)
             let res = try await pairing.createEnglishSession(
-                kind: "recognition_check",
-                promptMode: "en",
-                scope: scope,
-                sessionDay: sessionDay
+                kind: "recognition_check", promptMode: "en", wordIds: ids,
+                sessionDay: sessionDay, planContext: planContext, clientSessionId: request.uuidString
             )
-            guard !res.words.isEmpty else {
-                showBanner("当前没有可打卡的三会词")
-                return
-            }
+            guard practiceRequest == request else { return }
+            let ordered = try res.verifiedWords(requested: ids)
+            isSubmittingRecognition = false
             recognitionTitle = title
             recognitionSession = res.session
-            recognitionWords = res.words
+            recognitionWords = ordered
             recognitionIndex = 0
             recognitionStep = .listenPickMeaning
             recognitionListenPicked = nil
@@ -910,10 +961,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             recognitionChoicesByWordId = choicesMap
             screen = .recognitionCheck
-            if let first = res.words.first {
+            if let first = ordered.first {
                 speakWord(first.word)
             }
         } catch {
+            guard practiceRequest == request else { return }
             showBanner("启动三会打卡失败：\(error.localizedDescription)")
         }
     }
@@ -929,7 +981,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func completeRecognitionCurrentWord(canReadAloud: Bool) {
-        guard recognitionStep == .readAloudSelfCheck, recognitionIndex < recognitionWords.count else { return }
+        guard !isSubmittingRecognition, recognitionStep == .readAloudSelfCheck, recognitionIndex < recognitionWords.count else { return }
         let word = recognitionWords[recognitionIndex]
         let passed = recognitionListenCorrect && canReadAloud
         recognitionResults[word.id] = passed ? "correct" : "wrong"
@@ -947,10 +999,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func submitRecognitionCheck() async {
         guard let session = recognitionSession, !isSubmittingRecognition else { return }
         isSubmittingRecognition = true
-        defer { isSubmittingRecognition = false }
-        let items = recognitionWords.map { w in
-            EnglishSessionSubmitItem(wordId: w.id, result: recognitionResults[w.id] ?? "wrong")
+        defer { if recognitionSession?.id == session.id { isSubmittingRecognition = false } }
+        let items = recognitionWords.compactMap { word in
+            recognitionResults[word.id].map { EnglishSessionSubmitItem(wordId: word.id, result: $0) }
         }
+        guard items.count == recognitionWords.count else { return }
         let duration = max(0, Int(Date().timeIntervalSince(recognitionStartedAt)))
         do {
             let res = try await pairing.submitEnglishSession(
@@ -958,6 +1011,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 items: items,
                 durationSec: duration
             )
+            guard recognitionSession?.id == session.id else { return }
             let wrongList = recognitionWords.filter { recognitionResults[$0.id] == "wrong" }
             recognitionSummary = EnglishRecognitionSummary(
                 total: recognitionWords.count,
@@ -975,6 +1029,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             await homework?.refresh()
         } catch {
+            guard recognitionSession?.id == session.id else { return }
             showBanner("提交三会打卡失败：\(error.localizedDescription)")
         }
     }
@@ -1364,70 +1419,48 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     // MARK: - Unified Today Study Activities & Paper Dictation
 
     func startStudyActivity(_ activity: EnglishStudyActivity) async {
-        let targetIds = activity.remainingWordIds.isEmpty ? activity.wordIds : activity.remainingWordIds
-        guard !targetIds.isEmpty else {
+        let ids = activity.launchWordIds
+        guard activity.canLaunch else {
             showBanner("该项今日学习暂无待练词汇")
             return
         }
-        let dayStr = snapshot?.day ?? Self.todayDayKeyString
+        let day = snapshot?.day ?? Self.todayDayKeyString
         let label = "今日学习 · \(activity.title)"
-
+        let context: String? = activity.isPlan ? nil : "calendar_stage"
+        if let quick = EnglishQuickQuizMode(rawValue: activity.sessionKind) {
+            await startQuickQuiz(mode: quick, reviewPlanId: activity.reviewPlanId, title: label,
+                                 ids: ids, sessionDay: day, promptMode: activity.promptMode)
+            return
+        }
         switch activity.mode {
         case "dictation":
             await startDictation(
-                kind: "dictation_daily",
-                wordIds: targetIds,
-                title: label,
-                sessionDay: dayStr,
-                planContext: "calendar_stage"
+                kind: activity.sessionKind, planId: activity.planId, reviewPlanId: activity.reviewPlanId,
+                wordIds: activity.usesLegacyPlanQueue ? nil : ids, title: label,
+                promptModeOverride: activity.promptMode, sessionDay: day, planContext: context
             )
         case "recognition":
-            await startRecognitionCheck(
-                wordIds: targetIds,
-                title: label,
-                sessionDay: dayStr
-            )
+            await startRecognitionCheck(wordIds: ids, title: label, sessionDay: day, planContext: context)
         case "en_to_zh", "zh_to_en", "listen_to_en":
-            let kind: EnglishTrainingKind = {
-                switch activity.mode {
-                case "zh_to_en": return .zhToEn
-                case "listen_to_en": return .listenToEn
-                default: return .enToZh
-                }
-            }()
-            var lookup: [String: EnglishWordItem] = [:]
-            for w in words { lookup[w.id] = w }
-            for w in (snapshot?.dueWords ?? []) { lookup[w.id] = w }
-            for w in (snapshot?.threeSkillsDueWords ?? []) { lookup[w.id] = w }
-            for w in catalogWords { if lookup[w.id] == nil { lookup[w.id] = w } }
-            var cards = targetIds.compactMap { lookup[$0]?.asTrainingCard }
-            if cards.count < targetIds.count, let fresh = try? await pairing.fetchEnglishWords() {
-                words = fresh
-                for w in fresh { lookup[w.id] = w }
-                cards = targetIds.compactMap { lookup[$0]?.asTrainingCard }
-            }
-            guard !cards.isEmpty else {
-                showBanner("找不到该项对应的词条，请先点击刷新重试")
+            guard let kind = EnglishTrainingKind(rawValue: activity.sessionKind) else {
+                showBanner("当前版本暂不支持此学习方式")
                 return
             }
-            openTraining(
-                kind,
-                explicitCards: cards,
-                title: label,
-                planContext: "calendar_stage",
-                sessionDay: dayStr
-            )
+            screen = .training(kind)
+            training.openActivity(kind: kind, sessionKind: activity.sessionKind, wordIds: ids,
+                                  title: label, sessionDay: day, planContext: context)
         default:
-            await startDictation(kind: "dictation_daily", wordIds: targetIds, title: label, sessionDay: dayStr, planContext: "calendar_stage")
+            showBanner("当前版本暂不支持此学习方式")
         }
     }
 
     func startPrimaryTodayTask() async {
-        if let nextActivity = todayStudyActivities.first(where: { !$0.isCompleted }) ?? todayStudyActivities.first {
-            await startStudyActivity(nextActivity)
+        let available = todayStudyActivities.filter { $0.canLaunch }
+        guard let next = available.first(where: { !$0.isCompleted }) ?? available.first else {
+            showBanner("今日学习清单已清空")
             return
         }
-        await startDictation(title: "今日待默写", planContext: "calendar_stage")
+        await startStudyActivity(next)
     }
 
     func startDictation(
@@ -1439,9 +1472,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         title: String? = nil,
         promptModeOverride: String? = nil,
         sessionDay: String? = nil,
-        planContext: String? = nil
+        planContext: String? = nil,
+        quest: EnglishUnitQuestTarget? = nil
     ) async {
-        stopSpeech()
+        resetDictation()
+        let request = practiceRequest
         let effectivePrompt = (promptModeOverride == "en" || promptModeOverride == "zh")
             ? promptModeOverride!
             : dictationPromptMode
@@ -1455,25 +1490,46 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 wordIds: wordIds,
                 scope: scope,
                 sessionDay: sessionDay,
-                planContext: planContext
+                planContext: planContext,
+                clientSessionId: request.uuidString
             )
+            guard practiceRequest == request else { return }
+            let ordered = try res.verifiedWords(requested: wordIds)
+            activeDictationQuest = quest
+            questSessionId = quest == nil ? nil : res.session.id
+            questOwner = ownerKey
             activeSessionTitle = title ?? "今日纸上默写"
+            dictationPromptMode = res.session.promptMode
             dictationSession = res.session
-            dictationQueue = res.words
+            dictationQueue = ordered
             dictationIndex = 0
-            dictationSkippedIds = []
-            dictationResults = [:]
-            dictationSummary = nil
-            clearDictationPhotoGrading()
+            lastAdvanceTime = .distantPast
             dictationStartedAt = Date()
             dictationPhase = .writing
             screen = .dictation
-            if let first = res.words.first {
+            if let first = ordered.first {
                 speakDictationPrompt(for: first)
             }
         } catch {
+            guard practiceRequest == request else { return }
             showBanner(error.localizedDescription)
         }
+    }
+
+    func resetDictation() {
+        stopSpeech()
+        practiceRequest = UUID()
+        activeDictationQuest = nil
+        questSessionId = nil
+        questOwner = nil
+        dictationSession = nil
+        dictationQueue = []
+        dictationIndex = 0
+        draft = EnglishDictationDraft()
+        dictationSummary = nil
+        dictationPhase = .setup
+        isSubmittingDictation = false
+        clearDictationPhotoGrading()
     }
 
     func advanceDictation(markSkipped: Bool) {
@@ -1483,10 +1539,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         lastAdvanceTime = now
 
         let curr = dictationQueue[dictationIndex]
-        if markSkipped {
-            dictationSkippedIds.insert(curr.id)
-            dictationResults[curr.id] = "wrong"
-        }
+        draft.advance(curr.id, skipped: markSkipped)
         if dictationIndex < dictationQueue.count - 1 {
             dictationIndex += 1
             speakDictationPrompt(for: dictationQueue[dictationIndex])
@@ -1496,33 +1549,39 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func enterDictationCheck() {
+        guard dictationPhase == .writing else { return }
         stopSpeech()
-        for word in dictationQueue {
-            if dictationResults[word.id] == nil {
-                dictationResults[word.id] = dictationSkippedIds.contains(word.id) ? "wrong" : "correct"
-            }
-        }
         dictationPhase = .checking
     }
 
+    func continueDictation() {
+        guard dictationPhase == .checking,
+              let next = dictationQueue.firstIndex(where: { !draft.attempted.contains($0.id) }) else { return }
+        dictationIndex = next
+        lastAdvanceTime = .distantPast
+        dictationPhase = .writing
+        speakDictationPrompt(for: dictationQueue[next])
+    }
+
+    func markDictation(_ id: String, wrong: Bool) {
+        guard dictationPhase == .checking, !isSubmittingDictation else { return }
+        draft.mark(id, wrong: wrong)
+    }
+
     func submitDictation() async {
-        guard let session = dictationSession, !isSubmittingDictation else { return }
+        guard canSubmitDictation, let session = dictationSession, let items = draft.answers(for: session.wordIds) else { return }
         isSubmittingDictation = true
-        defer { isSubmittingDictation = false }
-        let items = dictationQueue.map { w in
-            EnglishSessionSubmitItem(
-                wordId: w.id,
-                result: dictationResults[w.id] ?? "correct"
-            )
-        }
+        defer { if dictationSession?.id == session.id { isSubmittingDictation = false } }
         let duration = max(0, Int(Date().timeIntervalSince(dictationStartedAt)))
         do {
             let res = try await pairing.submitEnglishSession(
                 sessionId: session.id,
                 items: items,
-                durationSec: duration
+                durationSec: duration,
+                photoIds: photoIds
             )
-            let wrongList = dictationQueue.filter { dictationResults[$0.id] == "wrong" }
+            guard dictationSession?.id == session.id, res.session.id == session.id else { return }
+            let wrongList = dictationQueue.filter { draft.results[$0.id] == "wrong" }
             dictationSummary = EnglishDictationSummary(
                 total: dictationQueue.count,
                 correct: res.session.correctCount,
@@ -1531,7 +1590,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 wrongWords: wrongList,
                 reward: res.reward
             )
-            if let quest = activeDictationQuest, quest.stage == 3 {
+            if let quest = activeDictationQuest, quest.stage == 3, questOwner == ownerKey, questSessionId == session.id,
+               res.session.wordIds == session.wordIds, res.session.status == "completed" {
                 activeDictationQuest = nil
                 let passBar = max(1, (dictationQueue.count + 1) / 2)
                 if res.session.correctCount >= passBar {
@@ -1547,6 +1607,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             await homework?.refresh()
         } catch {
+            guard dictationSession?.id == session.id else { return }
             showBanner("提交失败：\(error.localizedDescription)")
         }
     }
@@ -1556,7 +1617,21 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         return ExamCastRelayConfiguration(baseURL: creds.baseURL, bearerToken: creds.bearerToken, title: title)
     }
 
+    func cancelPhotoAnalysis() {
+        gradingRequest = UUID()
+        gradingTask?.cancel()
+        gradingTask = nil
+        photoExtractTask?.cancel()
+        photoExtractTask = nil
+        isExtractingPhotoWords = false
+        if isGradingDictationPhoto { dictationPhotoError = "已停止分析，可重试或手动核对" }
+        isGradingDictationPhoto = false
+    }
+
     func clearDictationPhotoGrading() {
+        cancelPhotoAnalysis()
+        draft.clearSuggestions()
+        photoIds = nil
         dictationPhotoPages = []
         dictationAIGradeItems = [:]
         dictationAIOverallComment = nil
@@ -1568,7 +1643,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func openPhotoGradingWorkbench() {
-        guard !dictationQueue.isEmpty else { return }
+        guard dictationPhase == .checking, !isSubmittingDictation, unattemptedCount == 0,
+              !dictationQueue.isEmpty else { return }
         stopSpeech()
         photoWorkbenchPurpose = .dictationGrading
         photoWorkbenchController.aiGradingVisual = nil
@@ -1602,9 +1678,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func dismissPhotoGradingWorkbench() {
-        photoExtractTask?.cancel()
-        photoExtractTask = nil
-        isExtractingPhotoWords = false
+        cancelPhotoAnalysis()
         isShowingPhotoWorkbench = false
         photoWorkbenchController.activeCaptureMode = nil
         photoWorkbenchController.aiGradingVisual = nil
@@ -1644,8 +1718,10 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         photoExtractTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isExtractingPhotoWords = false
-                self.photoExtractTask = nil
+                if !Task.isCancelled {
+                    self.isExtractingPhotoWords = false
+                    self.photoExtractTask = nil
+                }
             }
             do {
                 let res = try await self.pairing.extractEnglishWordsFromImages(imagesData: [photo.jpegData])
@@ -1677,6 +1753,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             } catch is CancellationError {
                 return
             } catch {
+                guard !Task.isCancelled else { return }
                 self.photoExtractError = error.localizedDescription
                 if var state = self.photoWorkbenchController.aiGradingVisual {
                     state.isScanning = false
@@ -1689,63 +1766,88 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func handleWorkbenchCapturedPages(_ photos: [XiaoyaDeskCapturedPhoto]) {
-        let pages = Array(photos.prefix(Self.maxDictationPhotoPages))
-        guard !pages.isEmpty, !dictationQueue.isEmpty else { return }
-        let pagesData = pages.map(\.jpegData)
-        dictationPhotoPages = pagesData
+        guard isShowingPhotoWorkbench, photoWorkbenchPurpose == .dictationGrading else { return }
+        startPhotoAnalysis(pages: photos.map(\.jpegData))
+    }
+
+    func regradeDictationPhotos() {
+        startPhotoAnalysis(pages: dictationPhotoPages)
+    }
+
+    private func startPhotoAnalysis(pages: [Data]) {
+        guard let session = dictationSession, dictationPhase == .checking, !isSubmittingDictation,
+              !pages.isEmpty, !dictationQueue.isEmpty, unattemptedCount == 0 else { return }
+        guard pages.count <= Self.maxDictationPhotoPages else {
+            showBanner("单次英语默写最多支持 \(Self.maxDictationPhotoPages) 页，请调整后再试。")
+            return
+        }
+        cancelPhotoAnalysis()
+        let request = gradingRequest
+        let owner = ownerKey
+        draft.clearSuggestions()
+        photoIds = nil
+        dictationAIGradeItems = [:]
+        dictationAIOverallComment = nil
+        dictationPhotoPages = pages
         dictationPhotoError = nil
         isGradingDictationPhoto = true
-
-        photoWorkbenchController.activeCaptureMode = nil
-        var initial = ChineseAIGradingVisualState.initial(mode: .gradeDictation, pagesData: pagesData)
-        initial.stageLabel = pagesData.count > 1
-            ? "小芽正在跨 \(pagesData.count) 页识别手写英文…"
-            : "小芽正在逐词识别手写英文…"
-        initial.progress = 0.25
-        photoWorkbenchController.aiGradingVisual = initial
-
+        if isShowingPhotoWorkbench {
+            photoWorkbenchController.activeCaptureMode = nil
+            var initial = ChineseAIGradingVisualState.initial(mode: .gradeDictation, pagesData: pages)
+            initial.stageLabel = "小芽正在识别 \(pages.count) 页手写英文…"
+            initial.progress = 0.25
+            photoWorkbenchController.aiGradingVisual = initial
+        }
         let targets = dictationQueue.map {
             EnglishDictationAIGradeTarget(id: $0.id, word: $0.word, zh: $0.zhSummary)
         }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.isGradingDictationPhoto = false }
-            do {
-                let res = try await self.pairing.gradeEnglishDictationFromImages(
-                    imagesData: pagesData,
-                    targetWords: targets
-                )
-                var byId: [String: EnglishDictationAIGradeItem] = [:]
-                var mappedItems: [ChineseStudyDictationAIGradeItem] = []
-                var correctCount = 0
-                for item in res.items {
-                    byId[item.id] = item
-                    self.dictationResults[item.id] = item.isWrong ? "wrong" : "correct"
-                    if !item.isWrong { correctCount += 1 }
-                    mappedItems.append(
-                        ChineseStudyDictationAIGradeItem(
-                            text: item.word,
-                            isWrong: item.isWrong,
-                            recognizedText: item.recognizedText,
-                            errorType: item.errorType.isEmpty ? "correct" : item.errorType,
-                            reason: item.reason,
-                            pageIndex: item.pageIndex,
-                            bbox: item.bbox
-                        )
-                    )
+        gradingTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            @MainActor func current() -> Bool {
+                !Task.isCancelled && self.gradingRequest == request && self.dictationSession?.id == session.id
+                    && self.ownerKey == owner && self.dictationPhase == .checking
+            }
+            defer {
+                if current() {
+                    self.isGradingDictationPhoto = false
+                    self.gradingTask = nil
                 }
-                self.dictationAIGradeItems = byId
-                self.dictationAIOverallComment = res.overallComment
+            }
+            do {
+                let response = try await self.pairing.gradeEnglishDictationFromImages(imagesData: pages, targetWords: targets)
+                guard current() else { return }
+                let decisions = response.decisions(for: targets, pageCount: pages.count)
+                if let ids = response.photoIds, !ids.isEmpty {
+                    guard ids.count == pages.count, !ids.contains(""), Set(ids).count == ids.count else {
+                        throw PlatformPairingError.rejected(code: "ENGLISH_PHOTO_MISMATCH", message: "照片归档页数异常，请重新识别。")
+                    }
+                    self.photoIds = ids
+                }
+                self.draft.applySuggestions(decisions)
+                self.dictationAIGradeItems = decisions
+                let pending = targets.count - decisions.count
+                let comment = pending > 0 ? "还有 \(pending) 词需要人工核对" : response.overallComment
+                self.dictationAIOverallComment = comment
                 if var state = self.photoWorkbenchController.aiGradingVisual {
                     state.isScanning = false
                     state.isComplete = true
                     state.progress = 1.0
-                    state.gradedWords = mappedItems
-                    state.overallComment = res.overallComment
-                    state.stageLabel = "批改完成：对 \(correctCount)/\(res.items.count) 词"
+                    state.gradedWords = targets.map { target in
+                        let item = decisions[target.id]
+                        return ChineseStudyDictationAIGradeItem(
+                            text: target.word, isWrong: item?.isWrong == true,
+                            recognizedText: item?.recognizedText ?? "",
+                            errorType: item?.errorType ?? "needs_review",
+                            reason: item?.reason ?? "未能可靠识别，请对照原图核对",
+                            pageIndex: item?.pageIndex, bbox: item?.bbox, needsReview: item == nil
+                        )
+                    }
+                    state.overallComment = comment
+                    state.stageLabel = "已识别 \(decisions.count)/\(targets.count) 词 · 待核对 \(pending) 词"
                     self.photoWorkbenchController.aiGradingVisual = state
                 }
             } catch {
+                guard current() else { return }
                 self.dictationPhotoError = error.localizedDescription
                 if var state = self.photoWorkbenchController.aiGradingVisual {
                     state.isScanning = false
@@ -1754,42 +1856,6 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     self.photoWorkbenchController.aiGradingVisual = state
                 }
             }
-        }
-    }
-
-    func addAndGradeDictationPhoto(_ jpegData: Data) async {
-        guard !dictationQueue.isEmpty, !isGradingDictationPhoto else { return }
-        guard dictationPhotoPages.count < Self.maxDictationPhotoPages else {
-            dictationPhotoError = "单次英文默写最多支持 \(Self.maxDictationPhotoPages) 页照片。"
-            return
-        }
-        dictationPhotoPages.append(jpegData)
-        await regradeDictationPhotos()
-    }
-
-    func regradeDictationPhotos() async {
-        guard !dictationQueue.isEmpty, !dictationPhotoPages.isEmpty, !isGradingDictationPhoto else { return }
-        isGradingDictationPhoto = true
-        dictationPhotoError = nil
-        defer { isGradingDictationPhoto = false }
-
-        let targets = dictationQueue.map {
-            EnglishDictationAIGradeTarget(id: $0.id, word: $0.word, zh: $0.zhSummary)
-        }
-        do {
-            let res = try await pairing.gradeEnglishDictationFromImages(
-                imagesData: dictationPhotoPages,
-                targetWords: targets
-            )
-            var byId: [String: EnglishDictationAIGradeItem] = [:]
-            for item in res.items {
-                byId[item.id] = item
-                dictationResults[item.id] = item.isWrong ? "wrong" : "correct"
-            }
-            dictationAIGradeItems = byId
-            dictationAIOverallComment = res.overallComment
-        } catch {
-            dictationPhotoError = error.localizedDescription
         }
     }
 
@@ -1821,41 +1887,33 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         mode: EnglishQuickQuizMode? = nil,
         reviewPlanId: String? = nil,
         scope: EnglishPlanScope? = nil,
-        title: String? = nil
+        title: String? = nil,
+        ids: [String]? = nil,
+        sessionDay: String? = nil,
+        promptMode: String? = nil
     ) async {
         stopSpeech()
-        let targetMode = mode ?? .enToZh
-        let targetKind: EnglishTrainingKind = targetMode == .zhAudioToEn ? .listenToZh : .enToZh
-        screen = .training(targetKind)
-
-        if reviewPlanId != nil || scope != nil {
-            do {
-                let res = try await pairing.createEnglishSession(
-                    kind: targetMode.rawValue,
-                    reviewPlanId: reviewPlanId,
-                    promptMode: targetMode == .zhAudioToEn ? "en" : "zh",
-                    scope: scope
-                )
-                let cards = res.words.map(\.asTrainingCard)
-                await training.open(
-                    kind: targetKind,
-                    explicitCards: cards,
-                    reviewPlanId: reviewPlanId,
-                    title: title ?? targetKind.title
-                )
-                return
-            } catch {
-                showBanner(error.localizedDescription)
-            }
-        }
-        await training.open(kind: targetKind, reviewPlanId: reviewPlanId, title: title)
+        let mode = mode ?? .enToZh
+        let kind: EnglishTrainingKind = mode == .zhAudioToEn ? .listenToEn : .enToZh
+        screen = .training(kind)
+        training.openActivity(
+            kind: kind, sessionKind: mode.rawValue, wordIds: ids, title: title ?? mode.title,
+            sessionDay: sessionDay, reviewPlanId: reviewPlanId, scope: scope, promptMode: promptMode
+        )
     }
 
     // MARK: - Lifecycle
 
     func cleanupOnClose() {
-        training.stopAllActivity()
-        stopSpeech()
+        training.leaveRound()
+        dismissPhotoGradingWorkbench()
+        resetDictation()
+        recognitionSession = nil
+        recognitionWords = []
+        recognitionResults = [:]
+        recognitionChoicesByWordId = [:]
+        recognitionSummary = nil
+        screen = .today
     }
 
     func windowDidBecomeActive(route: String?, restoredFromBackground: Bool) {
@@ -1877,8 +1935,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func windowWillTerminate(reason: XiaoyaTerminationReason) {
-        training.stopAllActivity()
-        stopSpeech()
+        cleanupOnClose()
     }
 
     func windowHandleEscapeKey() -> Bool {
@@ -2018,7 +2075,7 @@ final class PitchPreservedEnglishPlayer {
                     }
                 }
                 self.activeFinish = finishOnce
-                playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
+                playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
                     Task { @MainActor [weak self] in
                         if self?.playerNode === playerNode {
                             self?.activeFinish = nil

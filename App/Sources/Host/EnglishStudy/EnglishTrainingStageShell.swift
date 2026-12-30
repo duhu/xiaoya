@@ -33,6 +33,20 @@ struct EnglishTrainingStageShell: View {
                 .padding(.vertical, 72)
                 .xiaoyaPaperCard(cornerRadius: 20, padding: 26)
 
+            case let .creationFailed(message):
+                VStack(spacing: 14) {
+                    Text("本轮尚未开始")
+                        .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
+                    Text(message)
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .multilineTextAlignment(.center)
+                    Button("重试本轮") { training.retryCreation() }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 56)
+                .xiaoyaPaperCard(cornerRadius: 20, padding: 26)
+
             case let .empty(message):
                 VStack(spacing: 14) {
                     Image(systemName: training.activeKind.symbol)
@@ -133,7 +147,8 @@ struct EnglishTrainingStageShell: View {
                 Button {
                     Task { await training.changeRoundSize(count) }
                 } label: {
-                    let allLabel = training.availableTargetCount > 0 ? "全部(\(training.availableTargetCount))" : "全部"
+                    let allLabel = training.availableTargetCount > 200 ? "最多 200 词"
+                        : (training.availableTargetCount > 0 ? "全部(\(training.availableTargetCount))" : "全部")
                     Text(count == 0 ? allLabel : "\(count)词")
                         .font(XiaoyaType.rounded(XiaoyaType.floor, weight: active ? .semibold : .medium))
                         .monospacedDigit()
@@ -978,6 +993,31 @@ struct EnglishSourcePickerButton: View {
             Task { await training.changeSource(next) }
         } else {
             training.source = next
+        }
+    }
+}
+
+struct EnglishTrainingSyncStatus: View {
+    @ObservedObject var training: EnglishTrainingController
+    let accent: Color
+
+    var body: some View {
+        if training.pendingCount > 0 || training.syncError != nil {
+            HStack(spacing: 12) {
+                if training.syncing { ProgressView().controlSize(.small) }
+                Text(training.syncing ? "正在保存 \(training.pendingCount) 轮训练…" : "有 \(training.pendingCount) 轮训练待同步")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                if let error = training.syncError {
+                    Text(error).lineLimit(2).foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
+                Spacer()
+                if !training.syncing && training.pendingCount > 0 {
+                    Button("重试同步") { training.syncPending() }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                }
+            }
+            .padding(12)
+            .background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 }

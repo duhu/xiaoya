@@ -132,7 +132,7 @@ struct NativeEnglishStudyOverlay: View {
                         controller.stopSpeech()
                         controller.training.stopAllActivity()
                         if controller.screen == .dictation {
-                            controller.dictationPhase = .setup
+                            controller.resetDictation()
                         } else if controller.screen == .recognitionCheck {
                             controller.screen = .calendar
                         } else if controller.training.isChallengeMode {
@@ -172,6 +172,7 @@ struct NativeEnglishStudyOverlay: View {
                             initialMode: .extractWords,
                             brandGreen: accent,
                             customModeTitle: "英语拍照识词",
+                            onExternalCancel: { controller.cancelPhotoAnalysis() },
                             onExternalExtractPhoto: { photo in
                                 controller.handleWorkbenchExtractedWordPhoto(photo)
                             },
@@ -197,6 +198,9 @@ struct NativeEnglishStudyOverlay: View {
                             initialMode: .gradeDictation,
                             brandGreen: accent,
                             customModeTitle: "英语默写拍照批改",
+                            externalPageLimit: EnglishStudyController.maxDictationPhotoPages,
+                            initialPageData: controller.dictationPhotoPages,
+                            onExternalCancel: { controller.cancelPhotoAnalysis() },
                             onExternalDictationPages: { photos in
                                 controller.handleWorkbenchCapturedPages(photos)
                             },
@@ -208,7 +212,8 @@ struct NativeEnglishStudyOverlay: View {
                     }
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
-                        Group {
+                        VStack(alignment: .leading, spacing: 12) {
+                            EnglishTrainingSyncStatus(training: controller.training, accent: accent)
                             switch controller.screen {
                             case .today:
                                 todayView
@@ -261,7 +266,7 @@ struct NativeEnglishStudyOverlay: View {
         let c = controller.counts
         let activities = controller.todayStudyActivities
         let summary = controller.todayStudySummary
-        let nextPending = activities.first(where: { !$0.isCompleted })
+        let nextPending = activities.first(where: { !$0.isCompleted && $0.canLaunch })
 
         return VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .bottom) {
@@ -640,7 +645,7 @@ struct NativeEnglishStudyOverlay: View {
                 }
             } else {
                 Task {
-                    await controller.startDictation(title: "今日待默写")
+                    await controller.startTodayPaperDictation()
                 }
             }
         case let .merged(sources):
@@ -711,7 +716,7 @@ struct NativeEnglishStudyOverlay: View {
 
                 if controller.counts.due > 0 {
                     Button("开始纸上默写") {
-                        Task { await controller.startDictation(title: todaySlots.first?.title ?? "今日待默写") }
+                        Task { await controller.startTodayPaperDictation() }
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
                 } else {
@@ -855,9 +860,9 @@ struct NativeEnglishStudyOverlay: View {
 
     private func activitySymbol(for mode: String) -> String {
         switch mode {
-        case "en_to_zh": return "text.book.closed"
+        case "en_to_zh", "quick_zh": return "text.book.closed"
         case "zh_to_en": return "character.book.closed"
-        case "listen_to_en": return "ear.and.waveform"
+        case "listen_to_en", "quick_en": return "ear.and.waveform"
         case "recognition": return "headphones"
         default: return "pencil.and.outline"
         }
@@ -970,8 +975,8 @@ private struct EnglishStudyGroupedSidebar: View {
                 id: EnglishStudyScreen.dictation.sidebarId,
                 title: "纸上默写",
                 symbol: "pencil.and.outline",
-                badgeCount: controller.counts.wrong,
-                badgeIsWarning: controller.counts.wrong > 0
+                badgeCount: controller.paperActivities.reduce(0) { $0 + $1.remainingCount },
+                badgeIsWarning: false
             ),
         ]
     }

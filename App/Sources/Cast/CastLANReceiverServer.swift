@@ -84,12 +84,17 @@ final class CastLANReceiverServer: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "cn.pang.xiaoya.cast.lan-server", qos: .userInitiated)
     private var listener: NWListener?
+    private var listenerRequest = UUID()
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private let port: UInt16
+    // The network queue and the main actor both retire sessions. A queued frame
+    // must still belong to the active sender when it reaches the display.
+    private let sessionLock = NSLock()
+    private var activeSession: UUID?
 
     var onStateChanged: (@Sendable (Bool, String) -> Void)?
-    var onFrameReceived: (@Sendable (Data, String) -> Void)?
-    var onClientDisconnected: (@Sendable () -> Void)?
+    var onFrameReceived: (@Sendable (Data, String, UUID) -> Void)?
+    var onClientDisconnected: (@Sendable (UUID) -> Void)?
 
     init(port: UInt16 = CastLANReceiverServer.defaultPort) {
         self.port = port
@@ -97,53 +102,83 @@ final class CastLANReceiverServer: @unchecked Sendable {
 
     var listenPort: UInt16 { port }
 
+    func isCurrentSession(_ id: UUID) -> Bool {
+        sessionLock.withLock { activeSession == id }
+    }
+
+    @discardableResult
+    func disconnect(session id: UUID? = nil) -> Bool {
+        sessionLock.withLock {
+            guard let current = activeSession, id == nil || id == current else { return false }
+            activeSession = nil
+            return true
+        }
+    }
+
     func start(address: String) {
         queue.async { [weak self] in
             guard let self else { return }
             if self.listener != nil { return }
-            guard let nwPort = NWEndpoint.Port(rawValue: self.port), let ip = IPv4Address(address) else {
-                self.onStateChanged?(false, "局域网地址或端口无效")
-                return
-            }
-            do {
-                let params = NWParameters.tcp
-                params.allowLocalEndpointReuse = true
-                params.requiredLocalEndpoint = .hostPort(host: .ipv4(ip), port: nwPort)
-                let listener = try NWListener(using: params)
-                listener.stateUpdateHandler = { [weak self, weak listener] state in
-                    guard let self, let listener, self.listener === listener else { return }
-                    switch state {
-                    case .ready:
-                        self.onStateChanged?(true, "局域网接收就绪 (:\(self.port))")
-                    case let .failed(err):
-                        self.stopOnQueue()
-                        self.onStateChanged?(false, "局域网服务启动失败：\(err.localizedDescription)")
-                    default:
-                        break
-                    }
-                }
-                listener.newConnectionHandler = { [weak self, weak listener] connection in
-                    guard let self, let listener, self.listener === listener else {
-                        connection.cancel()
+            self.listenerRequest = UUID()
+            self.startOnQueue(address: address, retries: 3)
+        }
+    }
+
+    private func startOnQueue(address: String, retries: Int) {
+        let request = listenerRequest
+        guard let nwPort = NWEndpoint.Port(rawValue: self.port), let ip = IPv4Address(address) else {
+            self.onStateChanged?(false, "局域网地址或端口无效")
+            return
+        }
+        do {
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            params.requiredLocalEndpoint = .hostPort(host: .ipv4(ip), port: nwPort)
+            let listener = try NWListener(using: params)
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let self, let listener, self.listener === listener else { return }
+                switch state {
+                case .ready:
+                    self.onStateChanged?(true, "局域网接收就绪 (:\(self.port))")
+                case let .failed(err):
+                    self.stopOnQueue()
+                    // A rapid source switch can race the previous listener releasing this port.
+                    if case .posix(.EADDRINUSE) = err, retries > 0 {
+                        self.queue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
+                            guard let self, self.listenerRequest == request, self.listener == nil else { return }
+                            self.startOnQueue(address: address, retries: retries - 1)
+                        }
                         return
                     }
-                    self.handleConnection(connection)
+                    self.onStateChanged?(false, "局域网服务启动失败：\(err.localizedDescription)")
+                default:
+                    break
                 }
-                self.listener = listener
-                listener.start(queue: self.queue)
-            } catch {
-                self.onStateChanged?(false, "无法监听端口 \(self.port)：\(error.localizedDescription)")
             }
+            listener.newConnectionHandler = { [weak self, weak listener] connection in
+                guard let self, let listener, self.listener === listener else {
+                    connection.cancel()
+                    return
+                }
+                self.handleConnection(connection)
+            }
+            self.listener = listener
+            listener.start(queue: self.queue)
+        } catch {
+            self.onStateChanged?(false, "无法监听端口 \(self.port)：\(error.localizedDescription)")
         }
     }
 
     func stop() {
+        disconnect()
         queue.async { [weak self] in
+            self?.listenerRequest = UUID()
             self?.stopOnQueue()
         }
     }
 
     private func stopOnQueue() {
+        disconnect()
         listener?.cancel()
         listener = nil
         for connection in connections.values {
@@ -251,18 +286,36 @@ final class CastLANReceiverServer: @unchecked Sendable {
             let payload = "{\"ok\":true,\"receiver\":\"小芽学习屏\",\"port\":\(port)}"
             sendResponse(on: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(payload.utf8))
 
-        case ("POST", "/api/cast/frame"):
+        case ("POST", "/api/cast/start"):
+            let id = UUID()
+            let previous = sessionLock.withLock {
+                let previous = activeSession
+                activeSession = id
+                return previous
+            }
+            if let previous { onClientDisconnected?(previous) }
+            let result = #"{"sessionId":"\#(id.uuidString)"}"#
+            sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data(result.utf8))
+
+        case ("POST", "/api/cast/frame"), ("POST", "/api/cast/disconnect"):
+            guard let field = headers["x-cast-session"], let id = UUID(uuidString: field),
+                  path == "/api/cast/frame" ? isCurrentSession(id) : disconnect(session: id) else {
+                let closed = #"{"ok":false,"error":"SESSION_CLOSED"}"#
+                sendResponse(on: connection, status: "410 Gone", contentType: "application/json", body: Data(closed.utf8))
+                return
+            }
+            if path == "/api/cast/disconnect" {
+                onClientDisconnected?(id)
+                sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data(#"{"ok":true}"#.utf8))
+                return
+            }
             guard !body.isEmpty else {
                 sendResponse(on: connection, status: "400 Bad Request", contentType: "application/json", body: Data("{\"ok\":false,\"error\":\"Empty frame\"}".utf8))
                 return
             }
             let rawDevice = headers["x-device-name"]?.removingPercentEncoding ?? "Android 手机"
             let deviceName = rawDevice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Android 手机" : rawDevice
-            onFrameReceived?(body, deviceName)
-            sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true}".utf8))
-
-        case ("POST", "/api/cast/disconnect"):
-            onClientDisconnected?()
+            onFrameReceived?(body, deviceName, id)
             sendResponse(on: connection, status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true}".utf8))
 
         default:
@@ -365,47 +418,100 @@ final class CastLANReceiverServer: @unchecked Sendable {
 
             let liveStream = null;
             let liveTimer = null;
-            let sending = false;
+            let generation = 0;
+            let sessionId = null;
 
             function setStatus(msg) { statusEl.textContent = msg; }
 
-            async function sendBlob(blob) {
-              const res = await fetch('/api/cast/frame', {
-                method: 'POST',
-                headers: { 'Content-Type': blob.type || 'image/jpeg', 'X-Device-Name': deviceName },
-                body: blob
-              });
-              return res.ok;
+            function disconnect(id) {
+              if (!id) return;
+              fetch('/api/cast/disconnect', {
+                method: 'POST', headers: { 'X-Cast-Session': id }, keepalive: true
+              }).catch(() => {});
+            }
+
+            function stopLive(notifyServer, message = '已停止投屏') {
+              generation++;
+              if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+              if (liveStream) { liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
+              video.srcObject = null;
+              if (notifyServer) disconnect(sessionId);
+              sessionId = null;
+              if (previewEl.src) URL.revokeObjectURL(previewEl.src);
+              previewEl.removeAttribute('src');
+              previewEl.style.display = 'none';
+              liveBtn.textContent = '开启实时展台 / 镜头推流';
+              stopBtn.style.display = 'none';
+              setStatus(message);
+            }
+
+            // Handshake only after an explicit user action. An old timer may never reconnect.
+            async function connect(token) {
+              const res = await fetch('/api/cast/start', { method: 'POST' });
+              if (!res.ok) throw new Error('无法连接学习屏');
+              const {sessionId: id} = await res.json();
+              if (token !== generation) { disconnect(id); return false; }
+              if (!id) throw new Error('连接已失效');
+              sessionId = id;
+              return true;
+            }
+
+            async function sendBlob(blob, token) {
+              if (token !== generation || !sessionId) return false;
+              try {
+                const res = await fetch('/api/cast/frame', {
+                  method: 'POST',
+                  headers: { 'Content-Type': blob.type || 'image/jpeg', 'X-Device-Name': deviceName, 'X-Cast-Session': sessionId },
+                  body: blob
+                });
+                if (token !== generation) return false;
+                if (res.status === 410) {
+                  stopLive(false, '学习屏已断开投屏，可重新选择图片或开启实时展台');
+                  return false;
+                }
+                if (!res.ok) throw new Error();
+                return true;
+              } catch {
+                if (token === generation) stopLive(true, '连接已中断，请检查 Wi-Fi 后重新投屏');
+                return false;
+              }
             }
 
             async function handleImageFile(file) {
               if (!file) return;
-              stopLive(false);
-              setStatus('正在压缩并发送到小芽大屏…');
+              stopLive(true, '正在压缩并发送到小芽大屏…');
+              const token = generation;
               const url = URL.createObjectURL(file);
               const img = new Image();
-              img.onload = () => {
-                const maxSide = 1600;
-                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+              try {
+                img.src = url;
+                await img.decode();
+                if (token !== generation) return;
+                const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
                 canvas.width = Math.round(img.width * scale);
                 canvas.height = Math.round(img.height * scale);
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                canvas.toBlob(async (blob) => {
-                  URL.revokeObjectURL(url);
-                  if (!blob) return;
-                  previewEl.src = URL.createObjectURL(blob);
-                  previewEl.style.display = 'block';
-                  stopBtn.style.display = 'flex';
-                  const ok = await sendBlob(blob);
-                  setStatus(ok ? '已投送到小芽学习屏' : '发送失败，请检查 Wi-Fi');
-                }, 'image/jpeg', 0.86);
-              };
-              img.src = url;
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+                if (token !== generation) return;
+                if (!blob) throw new Error('图片编码失败');
+                if (!await connect(token)) return;
+                previewEl.src = URL.createObjectURL(blob);
+                previewEl.style.display = 'block';
+                stopBtn.style.display = 'flex';
+                if (await sendBlob(blob, token) && token === generation) setStatus('已投送到小芽学习屏');
+              } catch {
+                if (token === generation) stopLive(true, '图片发送失败，请重新选择');
+              } finally {
+                URL.revokeObjectURL(url);
+              }
             }
 
-            camInput.addEventListener('change', (e) => handleImageFile(e.target.files[0]));
-            imgInput.addEventListener('change', (e) => handleImageFile(e.target.files[0]));
+            for (const input of [camInput, imgInput]) {
+              input.addEventListener('change', e => {
+                handleImageFile(e.target.files[0]);
+                e.target.value = '';
+              });
+            }
 
             liveBtn.addEventListener('click', async () => {
               if (liveStream) { stopLive(true); return; }
@@ -413,44 +519,38 @@ final class CastLANReceiverServer: @unchecked Sendable {
                 setStatus('当前浏览器在 HTTP 局域网下未开放实时摄像头，请直接点上方「拍作业上大屏」或「选相册」');
                 return;
               }
+              stopLive(true, '正在开启镜头…');
+              const token = generation;
               try {
-                liveStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
-                video.srcObject = liveStream;
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+                if (token !== generation) { stream.getTracks().forEach(t => t.stop()); return; }
+                liveStream = stream;
+                video.srcObject = stream;
                 await video.play();
+                if (token !== generation || !await connect(token)) return;
                 liveBtn.textContent = '⏹ 停止实时推流';
                 stopBtn.style.display = 'flex';
                 setStatus('实时画面推流中…');
+                let sending = false;
                 liveTimer = setInterval(() => {
-                  if (sending || video.videoWidth === 0) return;
+                  if (token !== generation || sending || video.videoWidth === 0) return;
                   sending = true;
-                  const maxW = 1280;
-                  const s = Math.min(1, maxW / video.videoWidth);
+                  const s = Math.min(1, 1280 / video.videoWidth);
                   canvas.width = Math.round(video.videoWidth * s);
                   canvas.height = Math.round(video.videoHeight * s);
                   canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-                  canvas.toBlob(async (blob) => {
-                    if (blob) { await sendBlob(blob).catch(() => {}); }
+                  canvas.toBlob(async blob => {
+                    if (blob) await sendBlob(blob, token);
                     sending = false;
                   }, 'image/jpeg', 0.72);
                 }, 140);
               } catch (err) {
-                setStatus('无法开启实时镜头：' + err.message);
+                if (token === generation) stopLive(true, '无法开启实时镜头：' + err.message);
               }
             });
 
-            async function stopLive(notifyServer) {
-              if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
-              if (liveStream) { liveStream.getTracks().forEach(t => t.stop()); liveStream = null; }
-              liveBtn.textContent = '开启实时展台 / 镜头推流';
-              if (notifyServer) {
-                previewEl.style.display = 'none';
-                stopBtn.style.display = 'none';
-                await fetch('/api/cast/disconnect', { method: 'POST' }).catch(() => {});
-                setStatus('已停止投屏');
-              }
-            }
-
             stopBtn.addEventListener('click', () => stopLive(true));
+            window.addEventListener('pagehide', () => stopLive(true));
           </script>
         </body>
         </html>

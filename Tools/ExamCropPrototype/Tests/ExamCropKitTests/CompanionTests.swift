@@ -497,7 +497,10 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         onUsage: { _ in },
         onStatusMessage: { statusLog.append($0) }
     )
-    try? await Task.sleep(nanoseconds: 140_000_000)
+    for _ in 0..<250 {
+        if controller.turns.count == 2 && controller.turns.last?.isStreaming == false { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
 
     #expect(controller.activeRouteOrigin == .fallbackDirectOpenAI)
     #expect(controller.turns.count == 2)
@@ -515,7 +518,10 @@ private func makeSyntheticExamCGImage(width: Int, height: Int, variant: Int = 0)
         onUsage: { _ in },
         onStatusMessage: { _ in }
     )
-    try? await Task.sleep(nanoseconds: 140_000_000)
+    for _ in 0..<250 {
+        if controller.turns.count == 4 && controller.turns.last?.isStreaming == false { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(counter.platformCalls == 1)
     #expect(counter.directCalls == 2)
     #expect(controller.activeRouteOrigin == .directOpenAI)

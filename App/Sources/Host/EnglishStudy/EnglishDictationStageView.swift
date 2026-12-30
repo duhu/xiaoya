@@ -52,16 +52,18 @@ struct EnglishDictationStageView: View {
             .padding(4)
             .background(XiaoyaPalette.subtleSurface, in: Capsule())
 
-            Text(controller.counts.due > 0 ? "今日待默写 \(controller.counts.due) 词 · 自动播报 \(controller.settings.ttsRepeats) 遍 · 空格下一题 · → 不会 · R 键重播" : "今日待默写已清空 · 也可从「全部词库」挑单元开默")
+            let due = controller.paperActivities.reduce(0) { $0 + $1.remainingCount }
+            Text(due > 0 ? "今日待默写 \(due) 词 · 自动播报 \(controller.settings.ttsRepeats) 遍 · 空格下一题 · → 不会 · R 键重播" : "今日待默写已清空 · 也可从「全部词库」挑单元开默")
                 .font(XiaoyaType.rounded(XiaoyaType.caption))
                 .foregroundStyle(XiaoyaPalette.secondaryInk)
 
-            let hasTodayTask = controller.counts.due > 0
-                || !(controller.snapshot?.todayPlans.isEmpty ?? true)
-                || !(controller.snapshot?.todayReviewPlans.isEmpty ?? true)
-            if hasTodayTask {
+            if let activity = controller.paperActivities.first {
+                if let mode = activity.promptMode, activity.isPlan {
+                    Text("本计划按指定模式播报\(mode == "en" ? "英文" : "中文")")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption))
+                }
                 Button {
-                    Task { await controller.startPrimaryTodayTask() }
+                    Task { await controller.startTodayPaperDictation() }
                 } label: {
                     Label("开始纸上默写", systemImage: "pencil.and.outline")
                 }
@@ -182,7 +184,7 @@ struct EnglishDictationStageView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("排查对答案")
+                    Text("核对答案")
                         .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                         .foregroundStyle(XiaoyaPalette.ink)
                     Text(
@@ -198,7 +200,7 @@ struct EnglishDictationStageView: View {
                     openPhotoCapture()
                 } label: {
                     Label(
-                        controller.dictationPhotoPages.isEmpty ? "拍照批改 (AI)" : "补拍下一页",
+                        controller.dictationPhotoPages.isEmpty ? "拍照批改 (AI)" : "补拍或换页",
                         systemImage: "camera.fill"
                     )
                 }
@@ -206,14 +208,26 @@ struct EnglishDictationStageView: View {
                 .disabled(
                     controller.isGradingDictationPhoto
                     || controller.isSubmittingDictation
-                    || controller.dictationPhotoPages.count >= EnglishStudyController.maxDictationPhotoPages
+                    || controller.unattemptedCount > 0
                 )
 
                 Button(controller.isSubmittingDictation ? "提交中..." : "提交默写结果") {
                     Task { await controller.submitDictation() }
                 }
                 .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                .disabled(controller.isSubmittingDictation || controller.isGradingDictationPhoto)
+                .disabled(!controller.canSubmitDictation)
+            }
+
+            if controller.unattemptedCount > 0 {
+                HStack {
+                    Text("还有 \(controller.unattemptedCount) 题未完成，答完后再提交。现在退出，今日任务将保留。")
+                    Spacer()
+                    Button("继续默写") { controller.continueDictation() }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                }
+            } else if controller.draft.results.count < controller.dictationQueue.count {
+                Text("请核对剩余 \(controller.dictationQueue.count - controller.draft.results.count) 题，逐题选择写对或写错。")
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
             }
 
             if controller.isGradingDictationPhoto || controller.dictationPhotoError != nil || !controller.dictationAIGradeItems.isEmpty || !controller.dictationPhotoPages.isEmpty {
@@ -222,87 +236,14 @@ struct EnglishDictationStageView: View {
 
             VStack(spacing: 0) {
                 ForEach(Array(controller.dictationQueue.enumerated()), id: \.element.id) { idx, word in
-                    let isSkipped = controller.dictationSkippedIds.contains(word.id)
-                    let isWrong = controller.dictationResults[word.id] == "wrong"
-                    HStack(spacing: 14) {
-                        Text(String(format: "%02d", idx + 1))
-                            .font(XiaoyaType.mono(XiaoyaType.body, weight: .semibold))
-                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                            .frame(width: 32, alignment: .leading)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 8) {
-                                EnglishWordWithSyllablesView(
-                                    word: word.word,
-                                    chunks: word.displayChunks,
-                                    accent: accent,
-                                    wordFontSize: XiaoyaType.sectionTitle,
-                                    syllableSize: .mini
-                                )
-                                if isSkipped {
-                                    Text("已标不会")
-                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                                        .foregroundStyle(XiaoyaPalette.statusCoral)
-                                }
-                            }
-                            Text("\(word.phoneticUs) · \(word.primaryPos) \(word.zhSummary)")
-                                .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
-                            if let ai = controller.dictationAIGradeItems[word.id] {
-                                HStack(spacing: 6) {
-                                    Text("AI 识别：\(ai.recognizedText)")
-                                        .font(XiaoyaType.mono(XiaoyaType.caption, weight: .medium))
-                                        .foregroundStyle(ai.isWrong ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
-                                    if ai.isWrong && !ai.reason.isEmpty {
-                                        Text("· \(ai.reason)")
-                                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                                            .foregroundStyle(XiaoyaPalette.statusCoral)
-                                    }
-                                    if let pageIdx = ai.pageIndex, controller.dictationPhotoPages.count > 1 {
-                                        Text("· 第 \(pageIdx + 1) 页")
-                                            .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer()
-
-                        Button {
-                            controller.speakWord(word.word)
-                        } label: {
-                            Image(systemName: "speaker.wave.2")
-                        }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-
-                        HStack(spacing: 0) {
-                            Button("写对") {
-                                controller.dictationResults[word.id] = "correct"
-                            }
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: !isWrong ? .semibold : .medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .foregroundStyle(!isWrong ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
-                            .background(!isWrong ? accent.opacity(0.14) : .clear)
-
-                            Button("写错") {
-                                controller.dictationResults[word.id] = "wrong"
-                            }
-                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: isWrong ? .semibold : .medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .foregroundStyle(isWrong ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
-                            .background(isWrong ? XiaoyaPalette.statusCoral.opacity(0.13) : .clear)
-                        }
-                        .buttonStyle(PlainDictationButtonStyle())
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1)
-                        )
+                    if controller.draft.attempted.contains(word.id) {
+                        checkedRow(index: idx, word: word)
+                    } else {
+                        Text("\(idx + 1)　未完成 · 继续默写后核对")
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
                     }
-                    .padding(.vertical, 12)
                     if idx < controller.dictationQueue.count - 1 {
                         XiaoyaHairlineDivider()
                     }
@@ -310,6 +251,95 @@ struct EnglishDictationStageView: View {
             }
             .xiaoyaPaperCard(cornerRadius: 18, padding: 20)
         }
+    }
+
+    private func checkedRow(index idx: Int, word: EnglishWordItem) -> some View {
+        let isSkipped = controller.draft.skipped.contains(word.id)
+        let isWrong = controller.draft.results[word.id] == "wrong"
+        let isCorrect = controller.draft.results[word.id] == "correct"
+        return HStack(spacing: 14) {
+            Text(String(format: "%02d", idx + 1))
+                .font(XiaoyaType.mono(XiaoyaType.body, weight: .semibold))
+                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                .frame(width: 32, alignment: .leading)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    EnglishWordWithSyllablesView(
+                        word: word.word,
+                        chunks: word.displayChunks,
+                        accent: accent,
+                        wordFontSize: XiaoyaType.sectionTitle,
+                        syllableSize: .mini
+                    )
+                    if !isWrong && !isCorrect {
+                        Text("待核对").foregroundStyle(XiaoyaPalette.statusAmber)
+                    }
+                    if isSkipped {
+                        Text("已标不会")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                    }
+                }
+                Text("\(word.phoneticUs) · \(word.primaryPos) \(word.zhSummary)")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                if let ai = controller.dictationAIGradeItems[word.id] {
+                    HStack(spacing: 6) {
+                        Text("AI 识别：\(ai.recognizedText)")
+                            .font(XiaoyaType.mono(XiaoyaType.caption, weight: .medium))
+                            .foregroundStyle(ai.isWrong == true ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
+                        if ai.isWrong == true && !ai.reason.isEmpty {
+                            Text("· \(ai.reason)")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.statusCoral)
+                        }
+                        if let pageIdx = ai.pageIndex, controller.dictationPhotoPages.count > 1 {
+                            Text("· 第 \(pageIdx + 1) 页")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                                .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                        }
+                    }
+                }
+            }
+
+            Spacer()
+
+            Button {
+                controller.speakWord(word.word)
+            } label: {
+                Image(systemName: "speaker.wave.2")
+            }
+            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+
+            HStack(spacing: 0) {
+                Button("写对") {
+                    controller.markDictation(word.id, wrong: false)
+                }
+                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: isCorrect ? .semibold : .medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(isCorrect ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                .background(isCorrect ? accent.opacity(0.14) : .clear)
+
+                Button("写错") {
+                    controller.markDictation(word.id, wrong: true)
+                }
+                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: isWrong ? .semibold : .medium))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .foregroundStyle(isWrong ? XiaoyaPalette.statusCoral : XiaoyaPalette.secondaryInk)
+                .background(isWrong ? XiaoyaPalette.statusCoral.opacity(0.13) : .clear)
+            }
+            .buttonStyle(PlainDictationButtonStyle())
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(XiaoyaPalette.strongHairline, lineWidth: 1)
+            )
+        }
+        .padding(.vertical, 12)
+        .disabled(controller.isSubmittingDictation)
     }
 
     private var completedView: some View {
@@ -360,6 +390,7 @@ struct EnglishDictationStageView: View {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak controller] event in
             guard let controller else { return event }
             guard controller.screen == .dictation, controller.dictationPhase == .writing else { return event }
+            guard !event.isARepeat else { return nil }
             if event.keyCode == 49 { // Space
                 Task { @MainActor in controller.advanceDictation(markSkipped: false) }
                 return nil
@@ -415,8 +446,8 @@ struct EnglishDictationStageView: View {
                     .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
                     .foregroundStyle(XiaoyaPalette.statusCoral)
                     .lineLimit(2)
-            } else if !controller.dictationAIGradeItems.isEmpty {
-                let wrongCount = controller.dictationAIGradeItems.values.filter(\.isWrong).count
+            } else if controller.dictationAIOverallComment != nil {
+                let wrongCount = controller.dictationAIGradeItems.values.filter { $0.isWrong == true }.count
                 let rightCount = controller.dictationAIGradeItems.count - wrongCount
                 VStack(alignment: .leading, spacing: 2) {
                     Text("AI 已识别 \(controller.dictationAIGradeItems.count)/\(controller.dictationQueue.count) 词 · 对 \(rightCount) · 错 \(wrongCount)（核对无误后点右侧提交）")
@@ -433,10 +464,10 @@ struct EnglishDictationStageView: View {
 
             Spacer()
 
-            if !controller.isGradingDictationPhoto && !controller.dictationPhotoPages.isEmpty {
+            if !controller.isSubmittingDictation && !controller.isGradingDictationPhoto && !controller.dictationPhotoPages.isEmpty {
                 if controller.dictationPhotoError != nil {
                     Button("重试识别") {
-                        Task { await controller.regradeDictationPhotos() }
+                        controller.regradeDictationPhotos()
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 }

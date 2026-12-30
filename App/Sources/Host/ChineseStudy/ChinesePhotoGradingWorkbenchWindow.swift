@@ -14,6 +14,9 @@ struct ChinesePhotoGradingWorkbenchView: View {
     let initialMode: ChineseStudyCaptureMode
     let brandGreen: Color
     var customModeTitle: String? = nil
+    var externalPageLimit: Int? = nil
+    var initialPageData: [Data] = []
+    var onExternalCancel: (() -> Void)? = nil
     var onExternalDictationPages: (([XiaoyaDeskCapturedPhoto]) -> Void)? = nil
     var onExternalExtractPhoto: ((XiaoyaDeskCapturedPhoto) -> Void)? = nil
     var externalRightReportContent: (() -> AnyView)? = nil
@@ -42,10 +45,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
     @State private var showRawReasoning: Bool = false
     @State private var castSetupTask: Task<Void, Never>? = nil
     @State private var queuedDictationPages: [XiaoyaDeskCapturedPhoto] = []
+    @State private var replacingPageIndex: Int? = nil
+    @State private var restoredPages = false
     @State private var previewingQueuedPageIndex: Int? = nil
 
     private var maxDictationPages: Int {
-        activeMode == .gradeDictation ? 12 : 4
+        externalPageLimit ?? (activeMode == .gradeDictation ? 12 : 4)
     }
 
     private let canvasBG = Color(red: 0.957, green: 0.953, blue: 0.933)
@@ -85,6 +90,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
+            if !restoredPages, isMultiPageGradingMode, !initialPageData.isEmpty {
+                restoredPages = true
+                restoreQueue(initialPageData)
+            }
             wireCastCallbacks()
             installViewfinderKeyMonitor()
             if !isShowingGrading {
@@ -122,6 +131,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
         .onChange(of: activeMode) { _, _ in
             queuedDictationPages = []
+            replacingPageIndex = nil
             previewingQueuedPageIndex = nil
             captureErrorHint = nil
         }
@@ -169,7 +179,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     .background(brandGreen.opacity(0.09), in: Capsule())
 
                     Button("停止分析") {
-                        controller.cancelActiveAITask()
+                        cancelAnalysis()
                     }
                     .buttonStyle(ChineseSoftPillButtonStyle(tint: muted))
                 } else {
@@ -633,7 +643,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         } label: {
                             Label(
                                 isMultiPageGradingMode
-                                    ? (queuedDictationPages.isEmpty ? "拍下第 1 页" : "加拍第 \(queuedDictationPages.count + 1) 页")
+                                    ? capturePageLabel
                                     : "定格并打分",
                                 systemImage: "camera.fill"
                             )
@@ -651,7 +661,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                         } label: {
                             Label(
                                 isMultiPageGradingMode
-                                    ? (queuedDictationPages.isEmpty ? "拍下第 1 页" : "加拍第 \(queuedDictationPages.count + 1) 页")
+                                    ? capturePageLabel
                                     : "摄像头拍照",
                                 systemImage: "camera.fill"
                             )
@@ -1228,6 +1238,23 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
     }
 
+    private func queueInstructions(count: Int) -> some View {
+        Text(count == 0
+                 ? "在左侧拍照、手机扫码传图或选图，拍完第 1 页后可继续拍第 2 页，传齐后点下方确认批改"
+                 : (count < maxDictationPages
+                    ? "已就绪 \(count) 页；如果还写到了下一页，直接翻页在左侧继续拍或用手机传，传齐后点下方开始批改"
+                    : "已达到单次最多 \(maxDictationPages) 页，核对顺序无误后点击下方开始批改"))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(ink)
+                .lineSpacing(4)
+    }
+
+    private var capturePageLabel: String {
+        if let index = replacingPageIndex { return "替换第 \(index + 1) 页" }
+        if queuedDictationPages.count >= maxDictationPages { return "已达 \(maxDictationPages) 页" }
+        return queuedDictationPages.isEmpty ? "拍下第 1 页" : "加拍第 \(queuedDictationPages.count + 1) 页"
+    }
+
     private var dictationMultiPageQueuePane: some View {
         let count = queuedDictationPages.count
         return VStack(alignment: .leading, spacing: 16) {
@@ -1244,20 +1271,23 @@ struct ChinesePhotoGradingWorkbenchView: View {
                     .background((count > 0 ? brandGreen : muted).opacity(0.11), in: Capsule())
             }
 
-            Text(count == 0
-                 ? "在左侧拍照、手机扫码传图或选图，拍完第 1 页后可继续拍第 2 页，传齐后点下方确认批改"
-                 : (count < maxDictationPages
-                    ? "已就绪 \(count) 页；如果还写到了下一页，直接翻页在左侧继续拍或用手机传，传齐后点下方开始批改"
-                    : "已达到单次最多 \(maxDictationPages) 页，核对顺序无误后点击下方开始批改"))
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
+            if let index = replacingPageIndex {
+                HStack {
+                    Text("下一张照片将替换第 \(index + 1) 页，其余页面保持原顺序。")
+                    Button("取消替换") { replacingPageIndex = nil }
+                }
                 .foregroundStyle(ink)
-                .lineSpacing(4)
+            } else {
+                queueInstructions(count: count)
+            }
 
             if queuedDictationPages.isEmpty {
                 VStack(spacing: 12) {
                     featureHintRow(icon: "doc.on.doc.fill", title: "支持连续多页逐张批改（最多 \(maxDictationPages) 页）", detail: "拍完第 1 页可继续拍下一页；提交后逐张送审，改完一张马上出来一张")
                     if activeMode == .gradeRecitation {
                         featureHintRow(icon: "text.badge.checkmark", title: "标题、作者、正文与注释全量严格核对", detail: "正文逐字查错别字和漏字，注释须意思准确且无错别字；点击错项自动跳到对应页面定位")
+                    } else if onExternalDictationPages != nil {
+                        featureHintRow(icon: "text.badge.checkmark", title: "按题号核对手写英文", detail: "请保留每题编号，拍清单词和页边。无法识别的项目需要人工核对。")
                     } else {
                         featureHintRow(icon: "text.badge.checkmark", title: "跨页逐题核对，不漏判后页答案", detail: "AI 会综合全部页面核对词语、注音和多音字，点击错题自动跳到对应页面定位")
                     }
@@ -1332,6 +1362,16 @@ struct ChinesePhotoGradingWorkbenchView: View {
                                 }
 
                                 Button {
+                                    replacingPageIndex = replacingPageIndex == idx ? nil : idx
+                                    previewingQueuedPageIndex = nil
+                                    captureErrorHint = nil
+                                } label: {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                }
+                                .buttonStyle(XiaoyaIconButtonStyle(size: 28, tint: brandGreen, circular: false))
+                                .help("替换第 \(idx + 1) 页")
+
+                                Button {
                                     removeQueuedDictationPage(at: idx)
                                 } label: {
                                     Image(systemName: "trash")
@@ -1353,6 +1393,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 HStack(spacing: 10) {
                     Button("清空重拍") {
                         queuedDictationPages = []
+                        replacingPageIndex = nil
                         previewingQueuedPageIndex = nil
                         captureErrorHint = nil
                     }
@@ -1366,6 +1407,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
+                    .disabled(replacingPageIndex != nil)
                     .xiaoyaPointerHover()
                 }
             }
@@ -1620,7 +1662,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
         let urls = isMultiPageGradingMode ? panel.urls : (panel.url.map { [$0] } ?? [])
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, canImport(count: urls.count) else { return }
         for url in urls {
             guard let data = try? Data(contentsOf: url),
                   let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else {
@@ -1638,6 +1680,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
             handleIncomingImage(cg, source: "剪贴板图片")
         } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
             let targets = isMultiPageGradingMode ? urls : Array(urls.prefix(1))
+            guard canImport(count: targets.count) else { return }
             var added = false
             for url in targets {
                 if let data = try? Data(contentsOf: url),
@@ -1654,13 +1697,26 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
     }
 
+    private func canImport(count: Int) -> Bool {
+        guard isMultiPageGradingMode else { return true }
+        if replacingPageIndex != nil && count != 1 {
+            captureErrorHint = "替换单页时，请只选一张图片。"
+            return false
+        }
+        if replacingPageIndex == nil && count + queuedDictationPages.count > maxDictationPages {
+            captureErrorHint = "最多 \(maxDictationPages) 页，本次未添加，请减少所选图片。"
+            return false
+        }
+        return true
+    }
+
     private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        let targets = isMultiPageGradingMode ? Array(providers.prefix(maxDictationPages)) : Array(providers.prefix(1))
+        let targets = isMultiPageGradingMode ? providers : Array(providers.prefix(1))
         let usable = targets.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
                 || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
         }
-        guard !usable.isEmpty else { return false }
+        guard !usable.isEmpty, canImport(count: usable.count) else { return false }
 
         final class OrderedDropCollector: @unchecked Sendable {
             private let lock = NSLock()
@@ -1738,9 +1794,10 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private func handleIncomingImage(_ cg: CGImage, source: String) {
+        guard !isShowingGrading else { return }
         captureErrorHint = nil
         if isMultiPageGradingMode {
-            guard queuedDictationPages.count < maxDictationPages else {
+            guard replacingPageIndex != nil || queuedDictationPages.count < maxDictationPages else {
                 captureErrorHint = "单次默写批改最多支持 \(maxDictationPages) 页，请先删除不需要的页面或直接开始批改。"
                 return
             }
@@ -1759,7 +1816,12 @@ struct ChinesePhotoGradingWorkbenchView: View {
                 mimeType: "image/jpeg",
                 sourceLabel: source.isEmpty ? "书桌照片" : source
             )
-            queuedDictationPages.append(photo)
+            if let index = replacingPageIndex, queuedDictationPages.indices.contains(index) {
+                queuedDictationPages[index] = photo
+                replacingPageIndex = nil
+            } else {
+                queuedDictationPages.append(photo)
+            }
             previewingQueuedPageIndex = nil
             if cameraEngine.isFrozen {
                 cameraEngine.setFrozen(false)
@@ -1784,6 +1846,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
         let target = index + delta
         guard queuedDictationPages.indices.contains(index),
               queuedDictationPages.indices.contains(target) else { return }
+        replacingPageIndex = nil
         queuedDictationPages.swapAt(index, target)
         if previewingQueuedPageIndex == index {
             previewingQueuedPageIndex = target
@@ -1794,6 +1857,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     private func removeQueuedDictationPage(at index: Int) {
         guard queuedDictationPages.indices.contains(index) else { return }
+        replacingPageIndex = nil
         queuedDictationPages.remove(at: index)
         captureErrorHint = nil
         if let pIdx = previewingQueuedPageIndex {
@@ -1806,7 +1870,7 @@ struct ChinesePhotoGradingWorkbenchView: View {
     }
 
     private func startQueuedDictationGrading() {
-        guard !queuedDictationPages.isEmpty else { return }
+        guard !queuedDictationPages.isEmpty, replacingPageIndex == nil, !isShowingGrading else { return }
         captureErrorHint = nil
         previewingQueuedPageIndex = nil
         castSetupTask?.cancel()
@@ -1824,21 +1888,34 @@ struct ChinesePhotoGradingWorkbenchView: View {
         }
     }
 
+    private func cancelAnalysis() {
+        onExternalCancel?()
+        controller.cancelActiveAITask()
+    }
+
+    @discardableResult
+    private func restoreQueue(_ pages: [Data]) -> Bool {
+        var restored: [XiaoyaDeskCapturedPhoto] = []
+        for (idx, data) in pages.enumerated() {
+            guard pages.count <= maxDictationPages,
+                  let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) else {
+                captureErrorHint = "无法恢复全部页面，请返回核对，或重新拍摄所有页面。"
+                return false
+            }
+            restored.append(XiaoyaDeskCapturedPhoto(
+                image: cg, jpegData: data, mimeType: "image/jpeg", sourceLabel: "已拍第 \(idx + 1) 页"
+            ))
+        }
+        queuedDictationPages = restored
+        return true
+    }
+
     private func appendNextDictationPage() {
         let targetMode: ChineseStudyCaptureMode = (activeMode == .gradeRecitation) ? .gradeRecitation : .gradeDictation
         if queuedDictationPages.isEmpty, let existingPages = controller.aiGradingVisual?.pageImages {
-            for (idx, data) in existingPages.prefix(maxDictationPages).enumerated() {
-                if let cg = ExamDeskCameraAnalysis.decodeUprightCGImage(from: data) {
-                    queuedDictationPages.append(XiaoyaDeskCapturedPhoto(
-                        image: cg,
-                        jpegData: data,
-                        mimeType: "image/jpeg",
-                        sourceLabel: "已拍第 \(idx + 1) 页"
-                    ))
-                }
-            }
+            guard restoreQueue(existingPages) else { return }
         }
-        controller.cancelActiveAITask()
+        cancelAnalysis()
         controller.activeCaptureMode = targetMode
         previewingQueuedPageIndex = nil
         captureErrorHint = nil
@@ -1883,10 +1960,11 @@ struct ChinesePhotoGradingWorkbenchView: View {
 
     private func restartCapture() {
         let currentMode = activeMode
-        controller.cancelActiveAITask()
+        cancelAnalysis()
         controller.activeCaptureMode = currentMode
         stagedImage = nil
         queuedDictationPages = []
+        replacingPageIndex = nil
         previewingQueuedPageIndex = nil
         roiNormRect = nil
         selectedDimKey = nil

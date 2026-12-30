@@ -5,6 +5,18 @@ import XiaoyaCore
 
 @Suite("Durable growth and study transactions")
 struct GrowthTransactionTests {
+    @Test("Queued focus sessions preserve the local study day")
+    func focusStudyDay() throws {
+        let instant = "2026-12-29T23:15:00Z"
+        let date = try #require(ISO8601DateFormatter().date(from: instant))
+        let old = PlatformGrowthSyncEvent(eventId: "1", kind: "focus_session", sourceAppId: "os.focus",
+                                          createdAt: instant, payload: [:])
+        #expect(old.payload["sessionDate"] == PlatformHomeworkTask.localDay(date))
+        let known = PlatformGrowthSyncEvent(eventId: "2", kind: "focus_session", sourceAppId: "os.focus",
+                                            createdAt: instant, payload: ["sessionDate": "2026-12-30"])
+        #expect(known.payload["sessionDate"] == "2026-12-30")
+    }
+
     @Test("Migration retains more than 200 events and a new device can drain the same account")
     func growthBacklogSurvives() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "xiaoya-growth-" + UUID().uuidString)

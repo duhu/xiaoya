@@ -60,7 +60,17 @@ public struct PlatformGrowthSyncEvent: Codable, Equatable, Sendable {
         self.kind = kind
         self.sourceAppId = sourceAppId
         self.createdAt = createdAt
-        self.payload = payload
+        // Old queued focus events predate the explicit study day. Use their
+        // local event time, not the UTC prefix or the day they reach the server.
+        var resolved = payload
+        if kind == "focus_session", resolved["sessionDate"] == nil, let createdAt,
+           let date = ISO8601DateFormatter().date(from: createdAt) {
+            let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+            if let year = parts.year, let month = parts.month, let day = parts.day {
+                resolved["sessionDate"] = String(format: "%04d-%02d-%02d", year, month, day)
+            }
+        }
+        self.payload = resolved
     }
 }
 

@@ -658,6 +658,17 @@ public final class ExamDeskCameraEngine: ObservableObject {
 
     private static let lastCameraDefaultsKey = "xiaoya.examStudio.lastCameraId.v1"
 
+    // A connected camera or an authorization grant is not a request to start it.
+    // Unstarted studios may receive a USB sender before the local camera is requested.
+    private enum CaptureIntent: Equatable {
+        case idle, requested(UUID), paused
+    }
+    private var captureIntent = CaptureIntent.idle
+    private var wantsLocalCamera: Bool {
+        if case .requested = captureIntent { return true }
+        return false
+    }
+
     private let bridge = CaptureBridge()
     private let usbFrameQueue = DispatchQueue(label: "cn.pang.xiaoya.exam-studio.usb-frame", qos: .userInitiated)
     private let usbAnalysisQueue = DispatchQueue(label: "cn.pang.xiaoya.exam-studio.usb-vision", qos: .utility)
@@ -689,6 +700,10 @@ public final class ExamDeskCameraEngine: ObservableObject {
     // MARK: - Lifecycle & Permissions
 
     public func startIfAuthorized() {
+        let request = CaptureIntent.requested(UUID())
+        captureIntent = request
+        isProcessingUSBFrame = false
+        isAnalyzingUSB = false
         authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
         switch authorizationStatus {
         case .authorized:
@@ -699,8 +714,9 @@ public final class ExamDeskCameraEngine: ObservableObject {
         case .notDetermined:
             statusMessage = "正在请求摄像头访问权限…"
             Task { @MainActor [weak self] in
+                guard self?.captureIntent == request else { return }
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
-                guard let self else { return }
+                guard let self, self.captureIntent == request else { return }
                 self.authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
                 if granted {
                     self.refreshDevicesAsync(autoSelectIfNeeded: true) { [weak self] in
@@ -720,6 +736,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     public func stop() {
+        captureIntent = .paused
         deviceDiscoveryTask?.cancel()
         deviceDiscoveryTask = nil
         usbWatchdogTask?.cancel()
@@ -730,6 +747,17 @@ public final class ExamDeskCameraEngine: ObservableObject {
         isRefocusing = false
         frozenRawImage = nil
         latestUSBAndroidRawImage = nil
+        isUsingUSBAndroidDesk = false
+        isWaitingForRemoteShutter = false
+        isProcessingUSBFrame = false
+        isAnalyzingUSB = false
+        lastUSBFrameAt = nil
+        usbAndroidDeviceInfo = nil
+        devices.removeAll { $0.id == Self.usbAndroidDeviceId }
+        if selectedDeviceId == Self.usbAndroidDeviceId { selectedDeviceId = nil }
+        previewImage = nil
+        detectedQuad = nil
+        resolutionLabel = ""
         bridge.clearLatestRawImage()
         bridge.stopSession()
         isRunning = false
@@ -767,8 +795,10 @@ public final class ExamDeskCameraEngine: ObservableObject {
         }
 
         devices = mapped
+        guard captureIntent != .paused else { return }
 
         guard !mapped.isEmpty else {
+            isRunning = false
             selectedDeviceId = nil
             statusMessage = "未检测到摄像头（可插 USB 摄像头 / 连接 Android USB 机位 / 手机扫码）"
             return
@@ -811,7 +841,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
 
         isUsingUSBAndroidDesk = false
         UserDefaults.standard.set(id, forKey: Self.lastCameraDefaultsKey)
-        if restartIfRunning && authorizationStatus == .authorized {
+        if restartIfRunning && wantsLocalCamera && authorizationStatus == .authorized {
             startCurrentDevice()
         }
     }
@@ -821,6 +851,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
     /// Ingests live preview frames from a connected Android USB `/desk` camera into the unified stage pipeline.
     /// Heavy CoreImage rotation/downscale runs off the main thread with backpressure dropping so UI stays 120fps.
     public func receiveUSBAndroidLiveFrame(_ cgImage: CGImage, deviceName: String, resolution: String, now: Date = Date()) {
+        let request = captureIntent
+        guard request != .paused else { return }
         let wasConnected = (usbAndroidDeviceInfo != nil)
         let devInfo = ExamDeskCameraDeviceInfo(
             id: Self.usbAndroidDeviceId,
@@ -870,7 +902,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
                 maxLongEdge: 1280
             )
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.captureIntent == request else { return }
                 self.isProcessingUSBFrame = false
                 guard self.isUsingUSBAndroidDesk, !self.isFrozen, let transformed else {
                     if shouldAnalyze { self.isAnalyzingUSB = false }
@@ -884,7 +916,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
                         let score = ExamDeskCameraAnalysis.computeSharpnessScore(for: transformed, roi: roi)
                         let level = ExamDeskCameraAnalysis.classifySharpness(score: score)
                         Task { @MainActor [weak self] in
-                            guard let self else { return }
+                            guard let self, self.captureIntent == request else { return }
                             self.isAnalyzingUSB = false
                             guard self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
                             self.detectedQuad = quad
@@ -916,10 +948,9 @@ public final class ExamDeskCameraEngine: ObservableObject {
         usbWatchdogTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard let self, self.usbAndroidDeviceInfo != nil else { break }
+                guard !Task.isCancelled, let self, self.usbAndroidDeviceInfo != nil else { return }
                 _ = self.checkUSBHeartbeat()
             }
-            self?.usbWatchdogTask = nil
         }
     }
 
@@ -938,7 +969,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
         refreshDevices(autoSelectIfNeeded: false)
         if wasActive {
             if let fallback = devices.first {
-                selectDevice(id: fallback.id, restartIfRunning: authorizationStatus == .authorized)
+                isRunning = false
+                selectDevice(id: fallback.id, restartIfRunning: wantsLocalCamera)
             } else {
                 isRunning = false
                 previewImage = nil
@@ -960,6 +992,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
         force: Bool = false
     ) -> CaptureOutcome {
         isWaitingForRemoteShutter = false
+        guard captureIntent != .paused else { return .unavailable("摄像头已暂停") }
         guard let uprightImage = Self.decodeUprightCGImage(from: jpegData) else {
             return .unavailable("无法解码手机传回的高清图片，请重试。")
         }
@@ -1127,6 +1160,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
     }
 
     public func captureSnapshot(force: Bool = false, applyROI: Bool = true) -> CaptureOutcome {
+        guard captureIntent != .paused else { return .unavailable("摄像头已暂停") }
         if isFrozen, let frozen = frozenRawImage {
             let deviceName = devices.first(where: { $0.id == selectedDeviceId })?.name ?? "工作台摄像头"
             return finalizeCapturedRawImage(frozen, deviceName: deviceName, force: force, applyROI: applyROI)
@@ -1207,7 +1241,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
     // MARK: - Private Session Plumbing
 
     private func startCurrentDevice() {
-        guard authorizationStatus == .authorized else { return }
+        guard wantsLocalCamera, authorizationStatus == .authorized, !isUsingUSBAndroidDesk else { return }
+        let request = captureIntent
         guard let id = selectedDeviceId ?? devices.first?.id else {
             errorMessage = nil
             statusMessage = "未检测到可用摄像头"
@@ -1223,7 +1258,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
 
         bridge.onPreviewFrame = { [weak self] frame in
             Task { @MainActor [weak self] in
-                guard let self, !self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
+                guard let self, self.captureIntent == request, self.selectedDeviceId == id,
+                      !self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
                 self.previewImage = frame.previewImage
                 if let res = frame.resolutionLabel {
                     self.resolutionLabel = res
@@ -1238,7 +1274,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
 
         bridge.onAnalysisUpdate = { [weak self] quad, score, level in
             Task { @MainActor [weak self] in
-                guard let self, !self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
+                guard let self, self.captureIntent == request, self.selectedDeviceId == id,
+                      !self.isUsingUSBAndroidDesk, !self.isFrozen else { return }
                 self.detectedQuad = quad
                 self.sharpnessScore = score
                 self.sharpnessLevel = level
@@ -1247,7 +1284,8 @@ public final class ExamDeskCameraEngine: ObservableObject {
 
         bridge.onError = { [weak self] msg in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.captureIntent == request, self.selectedDeviceId == id,
+                      !self.isUsingUSBAndroidDesk else { return }
                 self.errorMessage = msg
                 self.isRunning = false
                 self.statusMessage = "摄像头异常"
@@ -1264,10 +1302,11 @@ public final class ExamDeskCameraEngine: ObservableObject {
                 guard let self else { return }
                 let hadExternal = self.devices.contains(where: { $0.priority == 0 })
                 self.refreshDevicesAsync(autoSelectIfNeeded: true) { [weak self] in
-                    guard let self else { return }
-                    // If an external desk camera was just plugged in while using built-in, auto-prefer external!
+                    guard let self, self.wantsLocalCamera, !self.isUsingUSBAndroidDesk else { return }
                     if !hadExternal, let newExternal = self.devices.first(where: { $0.priority == 0 }) {
-                        self.selectDevice(id: newExternal.id, restartIfRunning: self.authorizationStatus == .authorized)
+                        self.selectDevice(id: newExternal.id)
+                    } else if !self.isRunning {
+                        self.startCurrentDevice()
                     }
                 }
             }
@@ -1277,7 +1316,7 @@ public final class ExamDeskCameraEngine: ObservableObject {
                 guard let self else { return }
                 self.refreshDevicesAsync(autoSelectIfNeeded: true) { [weak self] in
                     guard let self else { return }
-                    if self.isRunning, self.selectedDeviceId != nil {
+                    if self.wantsLocalCamera, !self.isRunning, self.selectedDeviceId != nil {
                         self.startCurrentDevice()
                     }
                 }

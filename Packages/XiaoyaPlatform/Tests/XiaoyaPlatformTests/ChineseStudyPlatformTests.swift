@@ -48,7 +48,11 @@ struct ChineseStudyPlatformTests {
             .appendingPathComponent("Fixtures/dictation-sheet-11.json")
         let sheet = try JSONDecoder().decode(Sheet.self, from: Data(contentsOf: file))
         let result = sheet.response
-        let marks = try result.validatedMarks(targetWords: sheet.targetWords, exercises: sheet.exercises)
+        var marks = try result.validatedMarks(targetWords: sheet.targetWords, exercises: sheet.exercises)
+        let missing = try #require(result.items.first { $0.recognizedText == "未写" })
+        #expect(marks[missing.text] == nil)
+        // The user confirms the blank on the physical sheet before submitting.
+        marks[missing.text] = false
         let expected = [true, true, false, true, false, false, false, false, true, true, false]
         let keys = sheet.targetWords + sheet.exercises.map(\.text)
         #expect(keys.count == 11)
@@ -134,6 +138,35 @@ struct ChineseStudyPlatformTests {
         #expect(decodedWithAI.aiGrading?.modelName == "阿里百炼")
         #expect(decodedWithAI.aiGrading?.items.first?.crossedOut == "飞")
         #expect(decodedWithAI.aiGrading?.items.first?.rechecked == true)
+    }
+
+    @Test("Server day includes overdue lessons and typed reviews, and empty differs from missing")
+    func assignedWorkout() throws {
+        let old = DictationLesson(id: "overdue", lessonNo: 1, title: "第一课", scheduledDay: today.addingDays(-1))
+        let next = DictationLesson(id: "next", lessonNo: 18, title: "下一课", scheduledDay: today)
+        var snapshot = ChineseStudyLocalSnapshot(day: today, lessons: [old, next])
+        #expect(snapshot.plannedWorkout == nil)
+        #expect(snapshot.scheduledWordLessons == [next])
+        snapshot.dictationPrompts = []
+        #expect(snapshot.plannedWorkout?.count == 0 && snapshot.scheduledWordLessons.isEmpty)
+        snapshot.dictationPrompts = [
+            TodayDictationPrompt(text: "蓝天", lessonId: old.id, isPinned: true, isLessonAssignment: true),
+            TodayDictationPrompt(text: "白云", lessonId: next.id, isPinned: true)
+        ]
+        #expect(snapshot.scheduledWordLessons == [old])
+        let py = LessonPinyinItem(char: "草", word: "小草", pinyin: "cǎo")
+        let exercise = DictationExercise.pinyin(item: py)
+        snapshot.dictationPrompts = [
+            TodayDictationPrompt(text: "蓝天", lessonId: old.id),
+            TodayDictationPrompt(text: exercise.text, lessonId: next.id, isReview: true, exercise: exercise)
+        ]
+        let store = GRDBChineseStudyStore(database: try XiaoyaDatabase.openInMemory())
+        try store.saveSnapshot(snapshot, ownerKey: "A")
+        let cached = try #require(try store.loadSnapshot(ownerKey: "A"))
+        #expect(cached.scheduledWordLessons == [old])
+        #expect(cached.plannedWorkout?.words.map(\.text) == ["蓝天"])
+        #expect(cached.plannedWorkout?.pinyin == [py])
+        #expect(cached.plannedWorkout?.totalReviewCount == 1)
     }
 
     @Test("GRDBChineseStudyStore persists snapshots and FIFO outbox inside shared XiaoyaDatabase")
@@ -239,6 +272,29 @@ struct ChineseStudyPlatformTests {
         #expect(receivedKeys.current.last == "evt-fix-1")
         let afterDrain = try GRDBChineseStudyStore(database: db).pendingOutbox(ownerKey: scope.ownerKey)
         #expect(afterDrain.isEmpty)
+
+        let session = ChineseStudyDictationSessionPayload(sessionId: "saved", day: today, lessonIds: [],
+            attempts: [.init(text: "蓝天", isWrong: false)])
+        try client.persistChineseDictation(session, ownerKey: scope.ownerKey)
+        let store = GRDBChineseStudyStore(database: db)
+        #expect(try store.deliveryState(eventId: "dict-saved", ownerKey: scope.ownerKey) == .pending)
+        statusBox.modify { $0 = 413 }
+        let failed = try await client.flushChineseDictation(sessionId: "saved", scope: scope)
+        guard case .rejected(let reason) = failed.state else {
+            Issue.record("Rejected payload lost")
+            return
+        }
+        #expect(reason.contains("413"))
+        let restored = try GRDBChineseStudyStore(database: db).firstRejected(ownerKey: scope.ownerKey)
+        #expect(restored?.eventId == "dict-saved")
+        #expect(restored?.reason == reason)
+        #expect(try store.firstRejected(ownerKey: "other-child") == nil)
+        #expect(try store.pendingOutbox(ownerKey: scope.ownerKey).isEmpty)
+        statusBox.modify { $0 = 200 }
+        let delivered = try await client.flushChineseDictation(sessionId: "saved", scope: scope, retry: true)
+        #expect(delivered.state == .confirmed)
+        #expect(try store.firstRejected(ownerKey: scope.ownerKey) == nil)
+        #expect(receivedKeys.current.suffix(2) == ["dict-saved", "dict-saved"])
     }
 
     @Test("Offline addWords outbox persists across fetch and defensive DTOs tolerate missing optional fields")

@@ -749,7 +749,9 @@ public struct DictationLesson: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct TodayDictationPrompt: Equatable, Sendable {
+public struct TodayDictationPrompt: Codable, Equatable, Sendable {
+    public let isLessonAssignment: Bool?
+    public let exercise: DictationExercise?
     public let text: String
     public let poolWordId: String?
     public let lessonId: String?
@@ -767,8 +769,12 @@ public struct TodayDictationPrompt: Equatable, Sendable {
         isReview: Bool = false,
         isPinned: Bool = false,
         bucket: DictationPromptBucket? = nil,
-        reason: String = ""
+        reason: String = "",
+        exercise: DictationExercise? = nil,
+        isLessonAssignment: Bool? = nil
     ) {
+        self.isLessonAssignment = isLessonAssignment
+        self.exercise = exercise
         self.text = text
         self.poolWordId = poolWordId
         self.lessonId = lessonId

@@ -83,6 +83,7 @@ final class HomeworkPraiseService: ObservableObject {
 
     private var claimLedger = HomeworkDailyBonusClaimLedger()
     private var currentOwnerKey: String?
+    private var presentationID = UUID()
     private var prewarmSignature: String?
     private var prewarmTask: Task<HomeworkPraiseGenerationResult, Never>?
     private var pendingOverlayCelebration: HomeworkPendingAllClearInput?
@@ -102,6 +103,7 @@ final class HomeworkPraiseService: ObservableObject {
         cancelPrewarm()
         pendingOverlayCelebration = nil
         activeCelebration = nil
+        presentationID = UUID()
         currentOwnerKey = nextKey
         loadFromDisk(for: nextKey)
     }
@@ -225,6 +227,9 @@ final class HomeworkPraiseService: ObservableObject {
     // MARK: - Private Presentation & Reward Settlement
 
     private func presentCelebrationNow(input: HomeworkPendingAllClearInput) async {
+        let request = UUID()
+        presentationID = request
+        let owner = currentOwnerKey
         let day = input.day
         let firstDabingMega = input.isPreview
             ? !records.contains { $0.day == day }
@@ -256,6 +261,7 @@ final class HomeworkPraiseService: ObservableObject {
         } else {
             generation = await generateRainbowPraise(for: context)
         }
+        guard owner == currentOwnerKey, presentationID == request, !Task.isCancelled else { return }
         prewarmTask = nil
         prewarmSignature = nil
 
@@ -309,7 +315,7 @@ final class HomeworkPraiseService: ObservableObject {
         )
 
         records = HomeworkPraiseCatalog.upsertDailyRecord(record, into: records)
-        saveToDisk(for: currentOwnerKey)
+        saveToDisk(for: owner)
 
         withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
             activeCelebration = HomeworkAllClearCelebrationState(
@@ -327,7 +333,7 @@ final class HomeworkPraiseService: ObservableObject {
            !voice.isFollowUpListeningOrRecognizing {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(360))
-                guard self.activeCelebration?.record.day == day else { return }
+                guard self.presentationID == request, self.activeCelebration?.record.day == day else { return }
                 voice.speakProactive(
                     record.praiseText,
                     emotion: .happy,

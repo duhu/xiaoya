@@ -199,9 +199,7 @@ extension ChineseStudyController {
     }
 
     func startMissedLessonDictation(_ lessonId: String) {
-        selectedDictationLessonIds = [lessonId]
-        onlyPinnedDictationMode = false
-        startDictation()
+        startCatchUpDictation(forLessonId: lessonId)
     }
 
     var activeDictationWorkout: DictationWorkout {
@@ -235,12 +233,7 @@ extension ChineseStudyController {
         )
     }
 
-    /// Scheduled word-list lessons for today that are still `pending` (e.g. when child submitted a custom lesson earlier).
-    var pendingTodayScheduledWordLessons: [DictationLesson] {
-        snapshot.lessons
-            .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
-            .sorted { ($0.lessonNo, $0.id) < ($1.lessonNo, $1.id) }
-    }
+    var pendingTodayScheduledWordLessons: [DictationLesson] { snapshot.scheduledWordLessons }
 
     static func formattedLessonDisplayTitle(_ lesson: DictationLesson) -> String {
         let explicit = XiaoyaTextSanitizer.clean(lesson.displayLabel).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -420,6 +413,7 @@ extension ChineseStudyController {
         for p in w.words {
             switch p.bucket {
             case .pinned: pinned += 1
+            case .lesson where p.isReview: errorReview += 1
             case .lesson: lesson += 1
             case .errorReview: errorReview += 1
             case .weeklyRollover: weeklyRollover += 1
@@ -907,14 +901,7 @@ extension ChineseStudyController {
     }
 
     var todayScheduledWordLessonTitles: [String] {
-        snapshot.lessons
-            .filter {
-                $0.scheduledDay == snapshot.day
-                    && $0.status != .skipped
-                    && !($0.status == .completed && $0.completedDay != nil && $0.completedDay! < snapshot.day)
-            }
-            .sorted { $0.lessonNo < $1.lessonNo }
-            .map(\.title)
+        pendingTodayScheduledWordLessons.map { Self.formattedLessonDisplayTitle($0) }
     }
 
     var activeYesterdayFix: ChineseStudyYesterdayFixState? {
@@ -1008,34 +995,33 @@ extension ChineseStudyController {
     func startRedictationFromTodayReport(wrongOnly: Bool) {
         activeFinalSprintDay = nil
         activeFinalSprintSubKind = nil
-        startRedictation(from: todaySubmittedDictationItems, wrongOnly: wrongOnly, isCustomLessons: false)
+        startRedictation(from: todaySubmittedDictationItems, wrongOnly: wrongOnly, isCustomLessons: false,
+                         sourceSessionId: snapshot.todaySession.sessionId, lessonIds: snapshot.todaySession.lessonIds)
     }
 
     func startRedictationFromLastSummary(wrongOnly: Bool) {
         let source = lastSubmittedDictationItems.isEmpty ? todaySubmittedDictationItems : lastSubmittedDictationItems
-        startRedictation(from: source, wrongOnly: wrongOnly, isCustomLessons: activeSessionIsCustomLessons)
+        startRedictation(from: source, wrongOnly: wrongOnly, isCustomLessons: activeSessionIsCustomLessons,
+                         sourceSessionId: lastSubmittedSessionId, lessonIds: activeSessionLessonIds)
     }
 
     private func startRedictation(
         from items: [DictationSessionItem],
         wrongOnly: Bool,
-        isCustomLessons: Bool
+        isCustomLessons: Bool,
+        sourceSessionId: String?,
+        lessonIds: [String]
     ) {
         let workout = DictationWorkout.replay(items, wrongOnly: wrongOnly)
         guard workout.count > 0 else { return }
         showTodayDictationReport = false
-        let comebackLessonIds: [String] = {
-            if !activeSessionLessonIds.isEmpty { return activeSessionLessonIds }
-            return snapshot.lessons
-                .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
-                .map(\.id)
-        }()
         prepareDictation(
             workout,
             isComeback: true,
-            lessonIds: comebackLessonIds,
+            lessonIds: lessonIds,
             lessonTitles: [],
-            isCustomLessons: isCustomLessons
+            isCustomLessons: isCustomLessons,
+            sourceSessionId: sourceSessionId
         )
     }
 

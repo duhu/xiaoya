@@ -117,6 +117,9 @@ public final class XiaoyaDatabase: Sendable {
                 DROP TABLE IF EXISTS native_study_local_rewards;
                 """)
         }
+        migrator.registerMigration("v7_chinese_study_delivery") { db in
+            try db.execute(sql: "ALTER TABLE chinese_study_outbox ADD COLUMN rejection TEXT")
+        }
         return migrator
     }
 }

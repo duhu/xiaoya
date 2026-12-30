@@ -383,6 +383,7 @@ public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
     public let calendarMissedSlots: [EnglishCalendarMissedSlot]?
     public let wrongWords: [EnglishWordItem]?
     public let todayPlans: [EnglishDictationPlan]
+    public let includesLegacyPlanActivities: Bool?
     public let todayReviewPlans: [EnglishReviewPlan]
     public let upcomingReviewPlans: [EnglishReviewPlan]
     public let wordbooks: [EnglishWordbookSummary]?
@@ -489,6 +490,7 @@ public struct EnglishSessionCreateResponse: Codable, Equatable, Sendable {
     public let session: EnglishSession
     public let words: [EnglishWordItem]
     public let questions: [EnglishQuizQuestion]?
+    public let wordIdMap: [String: String]?
 }
 
 public struct EnglishSessionSubmitItem: Codable, Equatable, Sendable {
@@ -807,7 +809,8 @@ extension PlatformPairingClient {
         wordIds: [String]? = nil,
         scope: EnglishPlanScope? = nil,
         sessionDay: String? = nil,
-        planContext: String? = nil
+        planContext: String? = nil,
+        clientSessionId: String? = nil
     ) async throws -> EnglishSessionCreateResponse {
         struct Body: Encodable {
             let kind: String
@@ -818,6 +821,7 @@ extension PlatformPairingClient {
             let scope: EnglishPlanScope?
             let sessionDay: String?
             let planContext: String?
+            let clientSessionId: String?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -834,7 +838,8 @@ extension PlatformPairingClient {
                 wordIds: wordIds,
                 scope: scope,
                 sessionDay: sessionDay,
-                planContext: planContext
+                planContext: planContext,
+                clientSessionId: clientSessionId
             )
         )
         let (data, response) = try await performRawRequest(request)
@@ -851,12 +856,14 @@ extension PlatformPairingClient {
         sessionId: String,
         items: [EnglishSessionSubmitItem],
         durationSec: Int = 0,
-        maxStreak: Int? = nil
+        maxStreak: Int? = nil,
+        photoIds: [String]? = nil
     ) async throws -> EnglishSessionSubmitResponse {
         struct Body: Encodable {
             let items: [EnglishSessionSubmitItem]
             let durationSec: Int
             let maxStreak: Int?
+            let photoIds: [String]?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -864,7 +871,7 @@ extension PlatformPairingClient {
         var request = binding.request(path: "english/sessions/\(sessionId)/submit")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(Body(items: items, durationSec: durationSec, maxStreak: maxStreak))
+        request.httpBody = try JSONEncoder().encode(Body(items: items, durationSec: durationSec, maxStreak: maxStreak, photoIds: photoIds))
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         if response.statusCode != 200 {
@@ -1350,6 +1357,9 @@ public struct EnglishStudyActivity: Codable, Equatable, Identifiable, Sendable {
     public let stepKey: String
     public let mode: String
     public let sessionKind: String
+    public let planId: String?
+    public let reviewPlanId: String?
+    public let promptMode: String?
     public let title: String
     public let subtitle: String
     public let status: String
@@ -1627,7 +1637,8 @@ public struct EnglishDictationAIGradeItem: Decodable, Identifiable, Sendable {
     public let id: String
     public let word: String
     public let recognizedText: String
-    public let isWrong: Bool
+    public let isWrong: Bool?
+    public let needsReview: Bool?
     public let errorType: String
     public let reason: String
     public let pageIndex: Int?
@@ -1638,6 +1649,7 @@ public struct EnglishDictationAIGradeResponse: Decodable, Sendable {
     public let items: [EnglishDictationAIGradeItem]
     public let overallComment: String
     public let pageCount: Int
+    public let photoIds: [String]?
 }
 
 public struct EnglishExtractedWordCandidate: Decodable, Equatable, Identifiable, Sendable {

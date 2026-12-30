@@ -33,6 +33,7 @@ final class CastSessionManager: ObservableObject {
     private let scrcpyProvider = ScrcpyCastProvider()
     private var isReceiverWindowActive = false
     private var lanAddress = "127.0.0.1"
+    private var activeLANSession: UUID?
     private var frameCountWindow = 0
     private var lastFpsSample = Date()
     private var toastTask: Task<Void, Never>?
@@ -106,12 +107,19 @@ final class CastSessionManager: ObservableObject {
             }
         }
 
-        lanServer.onFrameReceived = { [weak self] data, deviceName in
+        lanServer.onFrameReceived = { [weak self] data, deviceName, session in
             guard let image = NSImage(data: data) else { return }
             let pxW = Int(image.representations.first?.pixelsWide ?? Int(image.size.width))
             let pxH = Int(image.representations.first?.pixelsHigh ?? Int(image.size.height))
             Task { @MainActor [weak self] in
                 guard let self, self.isReceiverWindowActive, self.selectedSource == .androidLAN else { return }
+                guard self.lanServer.isCurrentSession(session) else { return }
+                if self.activeLANSession != session {
+                    self.activeLANSession = session
+                    self.frameCountWindow = 0
+                    self.lastFpsSample = Date()
+                    self.sessionState = .listening(endpointHint: self.lanURLString)
+                }
                 self.currentFrame = image
                 self.frameCountWindow += 1
                 let now = Date()
@@ -138,9 +146,11 @@ final class CastSessionManager: ObservableObject {
             }
         }
 
-        lanServer.onClientDisconnected = { [weak self] in
+        lanServer.onClientDisconnected = { [weak self] session in
             Task { @MainActor [weak self] in
                 guard let self, self.isReceiverWindowActive, self.selectedSource == .androidLAN else { return }
+                guard self.activeLANSession == session else { return }
+                self.activeLANSession = nil
                 self.currentFrame = nil
                 self.sessionState = self.lanServerRunning
                     ? .listening(endpointHint: self.lanURLString)
@@ -275,6 +285,7 @@ final class CastSessionManager: ObservableObject {
         isReceiverWindowActive = false
         scrcpyProvider.stopListening()
         lanServer.stop()
+        activeLANSession = nil
         lanServerRunning = false
         currentFrame = nil
         rotationDegrees = 0
@@ -293,6 +304,7 @@ final class CastSessionManager: ObservableObject {
         guard isReceiverWindowActive, selectedSource != kind else { return }
         scrcpyProvider.stopListening()
         lanServer.stop()
+        activeLANSession = nil
         lanServerRunning = false
         if !airPlayAlwaysOn {
             cancelAirPlayRecoveryTasks()
@@ -343,6 +355,8 @@ final class CastSessionManager: ObservableObject {
         rotationDegrees = 0
         switch selectedSource {
         case .androidLAN:
+            lanServer.disconnect()
+            activeLANSession = nil
             sessionState = lanServerRunning ? .listening(endpointHint: lanURLString) : .idle
             showToast("已断开当前投屏")
         case .airPlay:
@@ -361,6 +375,7 @@ final class CastSessionManager: ObservableObject {
         airPlayStartedAt = nil
         stopExternalEngines()
         lanServer.stop()
+        activeLANSession = nil
         lanServerRunning = false
         currentFrame = nil
         airPlayState = .idle

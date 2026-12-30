@@ -5,6 +5,7 @@ import XiaoyaCore
 /// Remote response payload for `GET /api/v1/device/chinese-study/today?date=YYYY-MM-DD`.
 public struct PlatformChineseStudyTodayResponse: Codable, Equatable, Sendable {
     public let snapshot: ChineseStudyLocalSnapshot
+    public var dictationPrompts: [TodayDictationPrompt]? = nil
     public let activePests: [PlatformGrowthPestDTO]?
     public let activeTomorrowGoal: ChineseStudyActiveTomorrowGoal?
 }
@@ -449,7 +450,7 @@ extension ChineseStudyDictationAIGradeResponse {
         guard Set(items.map(\.text)) == keys, items.count == keys.count else {
             throw PlatformPairingError.rejected(code: "INCOMPLETE_GRADING", message: "平台未返回全部题型，请手动核对。")
         }
-        return Dictionary(uniqueKeysWithValues: items.map { ($0.text, !$0.isWrong) })
+        return Dictionary(uniqueKeysWithValues: items.filter { !$0.requiresConfirmation }.map { ($0.text, !$0.isWrong) })
     }
 }
 
@@ -475,10 +476,40 @@ extension PlatformPairingClient {
         try store.saveSnapshot(snapshot, ownerKey: key)
     }
 
+    /// The controller must not show a completed sheet until this write commits.
+    public nonisolated func persistChineseDictation(_ payload: ChineseStudyDictationSessionPayload, ownerKey: String) throws {
+        try persistStudyAction(ChineseStudyOutboxItem(eventId: "dict-" + payload.sessionId,
+            kind: .submitDictationSession, payload: try JSONEncoder().encode(payload)), ownerKey: ownerKey)
+    }
+
+    public nonisolated func persistStudyAction(_ item: ChineseStudyOutboxItem, ownerKey: String) throws {
+        guard let store = chineseStudyStore else {
+            throw PlatformPairingError.rejected(code: "LOCAL_STORE_UNAVAILABLE", message: "本机学习记录暂时不可写")
+        }
+        try store.enqueue(item, ownerKey: ownerKey)
+    }
+
+    public func firstRejectedStudyAction(scope: PlatformGrowthScope) throws -> (eventId: String, reason: String)? {
+        guard try deviceBinding()?.growthScope == scope else { throw CancellationError() }
+        return try chineseStudyStore?.firstRejected(ownerKey: scope.ownerKey)
+    }
+
+    public func flushChineseDictation(sessionId: String, scope: PlatformGrowthScope, retry: Bool = false) async throws
+        -> (state: ChineseStudyDeliveryState, reward: ChineseStudyGrowthRewardReceipt?) {
+        try await flushStudyAction(key: "dict-" + sessionId, scope: scope, retry: retry)
+    }
+
+    public func flushStudyAction(key: String, scope: PlatformGrowthScope, retry: Bool = false) async throws
+        -> (state: ChineseStudyDeliveryState, reward: ChineseStudyGrowthRewardReceipt?) {
+        guard let store = chineseStudyStore, try deviceBinding()?.growthScope == scope else { throw CancellationError() }
+        if retry { try store.setRejection(nil, eventId: key, ownerKey: scope.ownerKey) }
+        let (_, reward) = await drainChineseStudy(receiptFor: key)
+        guard try deviceBinding()?.growthScope == scope else { throw CancellationError() }
+        return (try store.deliveryState(eventId: key, ownerKey: scope.ownerKey), reward)
+    }
+
     public func enqueueChineseStudyAction(_ item: ChineseStudyOutboxItem, ownerKey: String? = nil) throws {
-        guard let store = chineseStudyStore else { return }
-        let key = ownerKey ?? currentChineseStudyOwnerKey()
-        try store.enqueue(item, ownerKey: key)
+        try persistStudyAction(item, ownerKey: ownerKey ?? currentChineseStudyOwnerKey())
     }
 
     /// Pulls today's synced Chinese study snapshot from `/api/v1/device/chinese-study/today?date=...`.
@@ -517,6 +548,7 @@ extension PlatformPairingClient {
         }
         let decoded = try JSONDecoder().decode(PlatformChineseStudyTodayResponse.self, from: data)
         var merged = decoded.snapshot
+        merged.dictationPrompts = decoded.dictationPrompts ?? merged.dictationPrompts
         if let store = chineseStudyStore {
             let ownerKey = binding.growthScope.ownerKey
             // Preserve any locally added words still queued in the offline outbox so they are never silently wiped.
@@ -546,6 +578,7 @@ extension PlatformPairingClient {
         }
         return PlatformChineseStudyTodayResponse(
             snapshot: merged,
+            dictationPrompts: merged.dictationPrompts,
             activePests: decoded.activePests,
             activeTomorrowGoal: decoded.activeTomorrowGoal
         )
@@ -555,20 +588,25 @@ extension PlatformPairingClient {
     /// Returns `true` when at least one action was accepted by the platform (signaling growth hydration).
     @discardableResult
     public func syncPendingChineseStudy() async -> Bool {
-        guard let store = chineseStudyStore, !chineseStudySyncInFlight else { return false }
-        guard let binding = try? deviceBinding() else { return false }
+        await drainChineseStudy(receiptFor: nil).0
+    }
+
+    private func drainChineseStudy(receiptFor eventId: String?) async -> (Bool, ChineseStudyGrowthRewardReceipt?) {
+        guard let store = chineseStudyStore, !chineseStudySyncInFlight else { return (false, nil) }
+        guard let binding = try? deviceBinding() else { return (false, nil) }
         chineseStudySyncInFlight = true
         defer { chineseStudySyncInFlight = false }
 
         let owner = binding.growthScope.ownerKey
         var syncedAny = false
+        var receipt: ChineseStudyGrowthRewardReceipt?
         do {
             while !Task.isCancelled, try deviceBinding() == binding {
                 let pending = try store.pendingOutbox(ownerKey: owner, limit: 20)
-                guard !pending.isEmpty else { return syncedAny }
+                guard !pending.isEmpty else { return (syncedAny, receipt) }
 
                 for item in pending {
-                    guard !Task.isCancelled, try deviceBinding() == binding else { return syncedAny }
+                    guard !Task.isCancelled, try deviceBinding() == binding else { return (syncedAny, receipt) }
                     let path: String
                     switch item.kind {
                     case .completeYesterdayFix:
@@ -588,35 +626,33 @@ extension PlatformPairingClient {
                     upload.httpBody = item.payload
 
                     let (data, response) = try await performRawRequest(upload)
-                    guard try deviceBinding() == binding else { return syncedAny }
+                    guard try deviceBinding() == binding else { return (syncedAny, receipt) }
 
                     if (200...299).contains(response.statusCode) {
                         try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
                         syncedAny = true
-                    } else if response.statusCode == 404 {
-                        let err = Self.decodeError(data)
-                        if case let .rejected(code, _) = err, code == "NOT_FOUND" {
-                            // Platform route not yet deployed — keep queued offline without dropping data.
-                            return syncedAny
+                        if item.eventId == eventId {
+                            receipt = (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
                         }
-                        // Resource-level 404 (e.g. HANDWRITING_CHECK_NOT_FOUND for stale/seed ID) cannot succeed on retry;
-                        // acknowledge it so it never deadlocks the FIFO outbox.
-                        try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
-                    } else if response.statusCode == 400 || response.statusCode == 409 || response.statusCode == 413 || response.statusCode == 422 {
-                        // Permanent client/validation rejection — drop from outbox so subsequent real sessions continue syncing.
-                        try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
+                    } else if [400, 404, 409, 413, 422].contains(response.statusCode) {
+                        let error = Self.decodeError(data)
+                        if response.statusCode == 404, case let .rejected(code, _) = error, code == "NOT_FOUND" {
+                            return (syncedAny, receipt) // Route not yet deployed.
+                        }
+                        try store.setRejection("HTTP \(response.statusCode) · \(error.localizedDescription)",
+                                               eventId: item.eventId, ownerKey: owner)
                     } else {
                         if Self.decodeError(data).needsNewPairing {
                             try invalidateBinding(binding)
                         }
-                        return syncedAny
+                        return (syncedAny, receipt)
                     }
                 }
             }
         } catch {
             // Keep queued items persisted in XiaoyaDatabase for automatic retry when online.
         }
-        return syncedAny
+        return (syncedAny, receipt)
     }
 
     // MARK: - 小芽语文 v2 AI & Device Word Entry Endpoints
@@ -625,7 +661,8 @@ extension PlatformPairingClient {
         words: [String],
         day: StudyDay,
         note: String = "孩子端录入",
-        source: String = "homework_pinyin"
+        source: String = "homework_pinyin",
+        eventId: String = UUID().uuidString
     ) async throws -> Int {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -634,6 +671,7 @@ extension PlatformPairingClient {
         var req = binding.request(path: "chinese-study/words")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(eventId, forHTTPHeaderField: "Idempotency-Key")
         req.httpBody = try JSONEncoder().encode(Req(words: words, day: day.rawValue, note: note, source: source))
         let (data, response) = try await performRawRequest(req)
         guard (200...299).contains(response.statusCode) else {
@@ -655,11 +693,14 @@ extension PlatformPairingClient {
         lessonTag: String = "",
         wordKind: String = "vocab",
         lessonId: String? = nil,
-        note: String = "家长词库录入"
+        note: String = "家长词库录入",
+        eventId: String = UUID().uuidString,
+        expectedScope: PlatformGrowthScope? = nil
     ) async throws -> PlatformChineseStudyAddWordsResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
+        guard expectedScope == nil || expectedScope == binding.growthScope else { throw CancellationError() }
         struct Req: Encodable {
             let rawText: String
             let words: [PlatformChineseStudyWordCreateEntry]
@@ -676,6 +717,7 @@ extension PlatformPairingClient {
         var req = binding.request(path: "chinese-study/words")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(eventId, forHTTPHeaderField: "Idempotency-Key")
         req.httpBody = try JSONEncoder().encode(Req(
             rawText: rawText,
             words: entries,
@@ -1372,6 +1414,7 @@ public struct ChineseRecitationDeviceSnapshot: Codable, Equatable, Sendable {
 }
 
 public struct ChineseRecitationSessionRequest: Codable, Equatable, Sendable {
+    public let sessionId: String
     public let itemId: String
     public let day: String
     public let mode: String
@@ -1389,8 +1432,10 @@ public struct ChineseRecitationSessionRequest: Codable, Equatable, Sendable {
         missedTitle: Bool = false,
         missedAuthor: Bool = false,
         missedAnnotationIndices: [Int] = [],
-        annotationTotal: Int = 0
+        annotationTotal: Int = 0,
+        sessionId: String = UUID().uuidString
     ) {
+        self.sessionId = sessionId
         self.itemId = itemId
         self.day = day
         self.mode = mode
@@ -1464,6 +1509,10 @@ public struct ChineseRecitationAIGradeItem: Codable, Equatable, Sendable, Identi
     public let expected: String
     public let recognizedText: String
     public let isWrong: Bool
+    public let needsReview: Bool?
+    public var requiresConfirmation: Bool {
+        needsReview == true || ["missing", "unverified", "unmatched"].contains(errorType)
+    }
     public let errorType: String
     public let reason: String
     public let pageIndex: Int?
@@ -1481,7 +1530,8 @@ public struct ChineseRecitationAIGradeItem: Codable, Equatable, Sendable, Identi
         errorType: String = "correct",
         reason: String = "",
         pageIndex: Int? = nil,
-        bbox: [Double]? = nil
+        bbox: [Double]? = nil,
+        needsReview: Bool? = nil
     ) {
         self.id = id
         self.section = section
@@ -1495,10 +1545,11 @@ public struct ChineseRecitationAIGradeItem: Codable, Equatable, Sendable, Identi
         self.reason = reason
         self.pageIndex = pageIndex
         self.bbox = bbox
+        self.needsReview = needsReview
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, section, index, label, term, expected, recognizedText, isWrong, errorType, reason, pageIndex, bbox
+        case id, section, index, label, term, expected, recognizedText, isWrong, errorType, reason, pageIndex, bbox, needsReview
     }
 
     public init(from decoder: Decoder) throws {
@@ -1510,7 +1561,9 @@ public struct ChineseRecitationAIGradeItem: Codable, Equatable, Sendable, Identi
         term = try c.decodeIfPresent(String.self, forKey: .term) ?? ""
         expected = try c.decodeIfPresent(String.self, forKey: .expected) ?? ""
         recognizedText = try c.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
-        isWrong = try c.decodeIfPresent(Bool.self, forKey: .isWrong) ?? false
+        let verdict = try c.decodeIfPresent(Bool.self, forKey: .isWrong)
+        isWrong = verdict ?? false
+        needsReview = verdict == nil ? true : try c.decodeIfPresent(Bool.self, forKey: .needsReview)
         errorType = try c.decodeIfPresent(String.self, forKey: .errorType) ?? (isWrong ? "wrong_char" : "correct")
         reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
         pageIndex = try c.decodeIfPresent(Int.self, forKey: .pageIndex)

@@ -349,6 +349,14 @@ struct NativeChineseStudyOverlay: View {
             },
             headerTrailing: {
                 if !isShowingPhotoWorkbench && !isInFocusedSubpage {
+                    if let rejected = controller.rejectedStudyAction {
+                        Button("重试未送达记录", systemImage: "exclamationmark.arrow.triangle.2.circlepath") {
+                            Task { await controller.retryRejectedAction() }
+                        }
+                        .foregroundStyle(.orange)
+                        .help(rejected.reason)
+                        .disabled(controller.retryingStudyAction)
+                    }
                     Button {
                         Task { await controller.loadAndRefresh() }
                     } label: {
@@ -810,7 +818,6 @@ struct NativeChineseStudyOverlay: View {
         let workout = controller.activeDictationWorkout
         let reviewItems = controller.activeDueReviewPreviewItems
         let lessonLabels = controller.activeLessonPreviewLabels
-        let reviewErrorCount = reviewItems.filter(\.isError).count
         let dictCount = workout.count
         let dictDone = controller.snapshot.todaySession.submitted
         let submittedItems = controller.todaySubmittedDictationItems
@@ -832,14 +839,7 @@ struct NativeChineseStudyOverlay: View {
             }
             return "自由选课：\(lessonPart)"
         }()
-        let todayScheduledLessons = controller.snapshot.lessons
-            .filter {
-                $0.scheduledDay == controller.snapshot.day
-                    && $0.mode == .wordList
-                    && $0.status != .skipped
-                    && !($0.status == .completed && $0.completedDay != nil && $0.completedDay! < controller.snapshot.day)
-            }
-            .sorted { $0.lessonNo < $1.lessonNo }
+        let todayScheduledLessons = controller.pendingTodayScheduledWordLessons
         let todayLessonSummary = todayScheduledLessons
             .map { ChineseStudyController.formattedLessonDisplayTitle($0) }
             .joined(separator: "、")
@@ -2208,7 +2208,7 @@ struct NativeChineseStudyOverlay: View {
         let polyphoneCount = controller.polyphoneQueue.count
         let lessonTitles = controller.isComebackSession
             ? []
-            : (controller.activeSessionLessonTitles.isEmpty ? controller.todayScheduledWordLessonTitles : controller.activeSessionLessonTitles)
+            : controller.activeSessionLessonTitles
         let isManual = controller.snapshot.rules.dictationAdvanceMode == .manual
         let hasItems = !controller.availableDictationSections.isEmpty
 
@@ -3095,7 +3095,7 @@ struct NativeChineseStudyOverlay: View {
                     Text("逐题核对答案")
                         .font(.system(size: 17, weight: .heavy, design: .rounded))
                         .foregroundStyle(ink)
-                    Text(controller.aiDictationGrade == nil ? "拍清整页，没找到的答案按漏写计，可手动改判" : "请核对纸面识别结果，点「对了」或「错了」可改判")
+                    Text(controller.aiDictationGrade == nil ? "拍清整页，未识别的题请手动核对" : "请核对纸面识别结果，点「对了」或「错了」可改判")
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundStyle(muted)
                         .lineLimit(1)
@@ -3338,6 +3338,19 @@ struct NativeChineseStudyOverlay: View {
                 sectionScore("听写", items.filter { $0.exercise == nil })
                 sectionScore("注音", items.filter { if case .pinyin = $0.exercise { true } else { false } })
                 sectionScore("多音字", items.filter { if case .polyphone = $0.exercise { true } else { false } })
+            }
+            if let delivery = controller.dictationDelivery, let id = controller.lastSubmittedSessionId {
+                HStack(spacing: 10) {
+                    switch delivery {
+                    case .confirmed: Label("平台已确认", systemImage: "checkmark.circle")
+                    case .pending: Text("已保存在本机，等待同步")
+                    case .rejected(let reason): Text("答卷已保留，平台未接收 · \(reason)").lineLimit(2)
+                    }
+                    if delivery != .confirmed {
+                        Button("重试同步") { Task { await controller.flushDictation(sessionId: id, retry: true) } }
+                    }
+                }
+                .font(.system(size: 14, weight: .medium))
             }
             if let reward = controller.lastDictationReward {
                 growthRewardBanner(reward).frame(maxWidth: 560)
@@ -4596,7 +4609,7 @@ struct NativeChineseStudyOverlay: View {
     private func captureSubtitle(for mode: ChineseStudyCaptureMode) -> String {
         switch mode {
         case .extractWords: return "拍好后拖框圈出词语表，小芽自动帮你放进词库"
-        case .gradeDictation: return "请拍清整页，没找到的答案按漏写计"
+        case .gradeDictation: return "请拍清整页，未识别的题请手动核对"
         case .gradeRecitation: return "请拍清整页，核对标题、作者、正文及注释错别字"
         case .scoreHandwriting: return "照片同步给爸爸妈妈，AI 当场给出五维打分与练字建议"
         }

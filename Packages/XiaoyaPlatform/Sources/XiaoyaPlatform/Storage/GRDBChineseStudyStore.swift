@@ -467,9 +467,13 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
     public let bbox: [Double]?
     public let crossedOut: String?
     public let rechecked: Bool?
+    public let needsReview: Bool?
+    public var requiresConfirmation: Bool {
+        needsReview == true || ["unmatched", "unverified", "needs_review", "missing"].contains(errorType)
+    }
 
     enum CodingKeys: String, CodingKey {
-        case text, isWrong, recognizedText, errorType, reason, pageIndex, bbox, crossedOut, rechecked
+        case text, isWrong, recognizedText, errorType, reason, pageIndex, bbox, crossedOut, rechecked, needsReview
     }
 
     public init(
@@ -481,7 +485,8 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
         pageIndex: Int? = nil,
         bbox: [Double]? = nil,
         crossedOut: String? = nil,
-        rechecked: Bool? = nil
+        rechecked: Bool? = nil,
+        needsReview: Bool? = nil
     ) {
         self.id = UUID().uuidString
         self.text = text
@@ -493,13 +498,16 @@ public struct ChineseStudyDictationAIGradeItem: Codable, Equatable, Identifiable
         self.bbox = bbox
         self.crossedOut = crossedOut
         self.rechecked = rechecked
+        self.needsReview = needsReview
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = UUID().uuidString
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
-        isWrong = try c.decodeIfPresent(Bool.self, forKey: .isWrong) ?? false
+        let verdict = try c.decodeIfPresent(Bool.self, forKey: .isWrong)
+        isWrong = verdict ?? false
+        needsReview = verdict == nil ? true : try c.decodeIfPresent(Bool.self, forKey: .needsReview)
         recognizedText = try c.decodeIfPresent(String.self, forKey: .recognizedText) ?? ""
         errorType = try c.decodeIfPresent(String.self, forKey: .errorType) ?? (isWrong ? "wrong_char" : "correct")
         reason = try c.decodeIfPresent(String.self, forKey: .reason) ?? ""
@@ -849,6 +857,36 @@ public struct ChineseStudyLocalSnapshot: Codable, Equatable, Sendable {
     public var goal: HandwritingGoalConfig
     public var words: [DictationWord]
     public var exerciseReviews: [DictationWord]?
+    /// nil means an older server or a different day. An empty array is an explicit rest day.
+    public var dictationPrompts: [TodayDictationPrompt]?
+
+    public var plannedWorkout: DictationWorkout? {
+        guard let dictationPrompts else { return nil }
+        var result = DictationWorkout()
+        for prompt in dictationPrompts {
+            if let exercise = prompt.exercise {
+                result.append(exercise, isReview: prompt.isReview, isPinned: prompt.isPinned)
+            } else {
+                result.words.append(prompt)
+            }
+        }
+        return result
+    }
+
+    public var scheduledWordLessons: [DictationLesson] {
+        let eligible = lessons.filter { $0.mode == .wordList && $0.status == .pending }
+        guard let dictationPrompts else {
+            return eligible.filter { $0.scheduledDay == day }.sorted { ($0.lessonNo, $0.id) < ($1.lessonNo, $1.id) }
+        }
+        let byID = Dictionary(eligible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        return dictationPrompts.compactMap { p in
+            // Reviews can reference another lesson, but only a new lesson is assigned today.
+            guard p.bucket == .lesson || p.isLessonAssignment == true,
+                  let id = p.lessonId, seen.insert(id).inserted else { return nil }
+            return byID[id]
+        }
+    }
     public var lessons: [DictationLesson]
     public var yesterdayFix: ChineseStudyYesterdayFixState?
     public var todaySession: ChineseStudyTodaySessionState
@@ -922,6 +960,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
     public let lessonIds: [String]
     public let attempts: [ChineseStudyDictationAttemptPayload]
     public let isComeback: Bool?
+    public let sourceSessionId: String?
     public let kind: String?
     public let track: String?
     public let photoIds: [String]?
@@ -933,6 +972,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         lessonIds: [String],
         attempts: [ChineseStudyDictationAttemptPayload],
         isComeback: Bool? = nil,
+        sourceSessionId: String? = nil,
         kind: String? = nil,
         track: String? = nil,
         photoIds: [String]? = nil,
@@ -943,6 +983,7 @@ public struct ChineseStudyDictationSessionPayload: Codable, Equatable, Sendable 
         self.lessonIds = lessonIds
         self.attempts = attempts
         self.isComeback = isComeback
+        self.sourceSessionId = sourceSessionId
         self.kind = kind
         self.track = track
         self.photoIds = photoIds
@@ -979,6 +1020,12 @@ public struct ChineseStudyHandwritingCheckPayload: Codable, Equatable, Sendable 
         self.paperType = paperType
         self.selectedTomorrowGoal = selectedTomorrowGoal
     }
+}
+
+public enum ChineseStudyDeliveryState: Sendable, Equatable {
+    case pending
+    case rejected(String)
+    case confirmed
 }
 
 public struct ChineseStudyOutboxItem: Codable, Equatable, Sendable {
@@ -1037,10 +1084,41 @@ public struct GRDBChineseStudyStore: Sendable {
                     VALUES (?, ?, ?, ?)
                     ON CONFLICT(owner_key, event_id) DO UPDATE SET
                         kind = excluded.kind,
-                        payload = excluded.payload
+                        payload = excluded.payload, rejection = NULL
                     """,
                 arguments: [ownerKey, item.eventId, item.kind.rawValue, item.payload]
             )
+        }
+    }
+
+    /// Do not discard invalid submissions, or block the rest of the FIFO behind them.
+    public func setRejection(_ reason: String?, eventId: String, ownerKey: String) throws {
+        try database.writer.write { db in
+            try db.execute(
+                sql: "UPDATE chinese_study_outbox SET rejection = ? WHERE owner_key = ? AND event_id = ?",
+                arguments: [reason, ownerKey, eventId]
+            )
+        }
+    }
+
+    public func firstRejected(ownerKey: String) throws -> (eventId: String, reason: String)? {
+        try database.writer.read { db in
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT event_id, rejection FROM chinese_study_outbox
+                WHERE owner_key = ? AND rejection IS NOT NULL ORDER BY sequence LIMIT 1
+                """, arguments: [ownerKey]) else { return nil }
+            return (row["event_id"], row["rejection"])
+        }
+    }
+
+    public func deliveryState(eventId: String, ownerKey: String) throws -> ChineseStudyDeliveryState {
+        try database.writer.read { db in
+            guard let row = try Row.fetchOne(db,
+                sql: "SELECT rejection FROM chinese_study_outbox WHERE owner_key = ? AND event_id = ?",
+                arguments: [ownerKey, eventId]
+            ) else { return .confirmed }
+            if let message: String = row["rejection"] { return .rejected(message) }
+            return .pending
         }
     }
 
@@ -1051,7 +1129,7 @@ public struct GRDBChineseStudyStore: Sendable {
                 sql: """
                     SELECT event_id, kind, payload
                     FROM chinese_study_outbox
-                    WHERE owner_key = ?
+                    WHERE owner_key = ? AND rejection IS NULL
                     ORDER BY sequence ASC
                     LIMIT ?
                     """,

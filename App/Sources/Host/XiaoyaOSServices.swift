@@ -1112,6 +1112,16 @@ final class FocusSessionService: ObservableObject {
         mode: FocusTimerMode? = nil,
         homeworkTaskId: String? = nil
     ) {
+        if screen == .active {
+            let sameGoal = goal.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16)) == focusTag } ?? true
+            if activeHomeworkTaskId == homeworkTaskId && (homeworkTaskId != nil || sameGoal) {
+                switchState(to: .focus)
+                presentImmersive()
+                return
+            }
+            // Settle the existing segments with their original task before replacing them.
+            finishAndReview()
+        }
         clearRestRuntimeState(notifyEnded: screen == .resting || screen == .restComplete)
         companion.stop()
         activeHomeworkTaskId = homeworkTaskId

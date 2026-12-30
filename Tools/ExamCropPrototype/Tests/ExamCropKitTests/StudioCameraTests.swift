@@ -455,3 +455,27 @@ import Testing
         }
     }
 }
+
+@Test @MainActor
+func deskCameraStopRejectsInFlightAndLateUSBFrames() async throws {
+    let context = try #require(CGContext(
+        data: nil, width: 48, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    let frame = try #require(context.makeImage())
+    let camera = ExamDeskCameraEngine()
+    camera.receiveUSBAndroidLiveFrame(frame, deviceName: "Mock USB", resolution: "48x32")
+    #expect(camera.isRunning)
+    camera.stop()
+    camera.receiveUSBAndroidLiveFrame(frame, deviceName: "Late USB", resolution: "48x32")
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(!camera.isRunning)
+    #expect(!camera.isUsingUSBAndroidDesk)
+    #expect(camera.previewImage == nil)
+    #expect(camera.statusMessage == "摄像头已暂停")
+    if case .unavailable = camera.captureSnapshot() {
+        // No old frame can be captured after pause.
+    } else {
+        Issue.record("A paused camera must reject stale captures")
+    }
+}

@@ -72,34 +72,46 @@ public enum DesktopLayoutProjector {
             return lhs.originalIndex < rhs.originalIndex
         }
 
-        var placedRects: [(col: Int, row: Int, w: Int, h: Int)] = []
-        placedRects.reserveCapacity(ordered.count)
-        var results = Array<DesktopWidgetInstance?>(repeating: nil, count: layout.widgets.count)
+        // A good first anchor can block every valid slot for the next widget.
+        // Retry the whole placement from a corner before reducing widget sizes.
+        func pack(_ queue: [Candidate], anchored: Bool, compact: Bool = false) -> [DesktopWidgetInstance]? {
+            var occupied: [(col: Int, row: Int, w: Int, h: Int)] = []
+            var results = Array<DesktopWidgetInstance?>(repeating: nil, count: queue.count)
+            for item in queue {
+                let spec = DesktopCatalog.availableWidgets.first { $0.type == item.widget.type }
+                let width = compact ? min(item.colSpan, spec?.minColSpan ?? item.colSpan) : item.colSpan
+                let height = compact ? min(item.rowSpan, spec?.minRowSpan ?? item.rowSpan) : item.rowSpan
+                guard let slot = nearestOpenSlot(
+                    idealCol: anchored ? 0 : item.idealCol,
+                    idealRow: anchored ? 0 : item.idealRow,
+                    colSpan: width, rowSpan: height,
+                    targetCols: targetCols, targetRows: targetRows, occupied: occupied
+                ) else { return nil }
+                occupied.append((slot.0, slot.1, width, height))
+                results[item.originalIndex] = DesktopWidgetInstance(
+                    id: item.widget.id, type: item.widget.type, col: slot.0, row: slot.1,
+                    colSpan: width, rowSpan: height, settings: item.widget.settings
+                )
+            }
+            return results.compactMap { $0 }
+        }
+        if let result = pack(ordered, anchored: false) { return result }
+        let largestFirst = ordered.sorted { $0.rowSpan * $0.colSpan > $1.rowSpan * $1.colSpan }
+        if let result = pack(ordered, anchored: true) ?? pack(largestFirst, anchored: true)
+            ?? pack(largestFirst, anchored: true, compact: true) { return result }
 
-        for item in ordered {
-            let slot = nearestOpenSlot(
-                idealCol: item.idealCol,
-                idealRow: item.idealRow,
-                colSpan: item.colSpan,
-                rowSpan: item.rowSpan,
-                targetCols: targetCols,
-                targetRows: targetRows,
-                occupied: placedRects
-            ) ?? (item.idealCol, item.idealRow)
-
-            placedRects.append((slot.0, slot.1, item.colSpan, item.rowSpan))
-            results[item.originalIndex] = DesktopWidgetInstance(
-                id: item.widget.id,
-                type: item.widget.type,
-                col: slot.0,
-                row: slot.1,
-                colSpan: item.colSpan,
-                rowSpan: item.rowSpan,
-                settings: item.widget.settings
+        // A grid smaller than the combined minimum footprint cannot contain the
+        // widgets at catalog sizes. Keep a non-overlapping proportional preview.
+        return layout.widgets.map { widget in
+            let x = widget.col * targetCols / refCols
+            let y = widget.row * targetRows / refRows
+            let right = (widget.col + widget.colSpan) * targetCols / refCols
+            let bottom = (widget.row + widget.rowSpan) * targetRows / refRows
+            return DesktopWidgetInstance(
+                id: widget.id, type: widget.type, col: x, row: y,
+                colSpan: max(1, right - x), rowSpan: max(1, bottom - y), settings: widget.settings
             )
         }
-
-        return results.compactMap { $0 }
     }
 
     private static func nearestOpenSlot(

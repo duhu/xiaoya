@@ -706,7 +706,12 @@ struct EnglishDictationCalendarView: View {
                 actualRecapSection(actual: act, title: "今日已完成战报")
             }
 
-            if let acts = day.studyActivities, !acts.isEmpty {
+            let legacy = day.isToday ? controller.todayStudyActivities.filter { $0.usesLegacyPlanQueue } : []
+            let calendarActivities = day.studyActivities ?? []
+            let acts = calendarActivities + legacy.filter { plan in
+                !calendarActivities.contains { $0.planId == plan.planId }
+            }
+            if !acts.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(day.isToday ? "当日学习安排（按轮次拆分 · 同步作业塔）" : "预计当日复习/学习轮次")
                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
@@ -793,22 +798,14 @@ struct EnglishDictationCalendarView: View {
                     }
                     Spacer()
                     if day.isToday {
+                        let paper = acts.first { $0.isPaperDictation && !$0.isCompleted && $0.canLaunch }
                         Button {
-                            let ids = day.fourSkillsItems.map(\.id)
-                            let scope = EnglishPlanScope(wordIds: ids, includeMastered: true)
-                            Task {
-                                await controller.startDictation(
-                                    kind: "dictation_daily",
-                                    scope: scope,
-                                    title: "\(day.day) 四会默写",
-                                    sessionDay: data.today
-                                )
-                            }
+                            if let paper { Task { await controller.startStudyActivity(paper) } }
                         } label: {
                             Label("开始纸上默写", systemImage: "pencil.and.outline")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
-                        .disabled(day.fourSkillsItems.isEmpty)
+                        .disabled(paper == nil)
                     } else {
                         Text("未来排期预览")
                             .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
@@ -846,20 +843,14 @@ struct EnglishDictationCalendarView: View {
                     }
                     Spacer()
                     if day.isToday {
+                        let recognition = day.studyActivities?.first { $0.mode == "recognition" && !$0.isCompleted && !$0.launchWordIds.isEmpty }
                         Button {
-                            let ids = day.threeSkillsItems.map(\.id)
-                            Task {
-                                await controller.startRecognitionCheck(
-                                    wordIds: ids,
-                                    title: "\(day.day) 三会词听读认打卡",
-                                    sessionDay: data.today
-                                )
-                            }
+                            if let recognition { Task { await controller.startStudyActivity(recognition) } }
                         } label: {
                             Label("开始听读认打卡", systemImage: "ear.and.waveform")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
-                        .disabled(day.threeSkillsItems.isEmpty)
+                        .disabled(recognition == nil)
                     } else {
                         Text("未来排期预览")
                             .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))

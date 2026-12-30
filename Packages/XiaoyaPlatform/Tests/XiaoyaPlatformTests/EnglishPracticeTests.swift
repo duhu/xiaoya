@@ -1,0 +1,192 @@
+import Foundation
+import Testing
+import XiaoyaCore
+@testable import XiaoyaPlatform
+
+@Suite("English practice session contracts")
+struct EnglishPracticeTests {
+    private static let session = #"""
+    {"id":"s1","sessionDay":"2026-12-30","kind":"train_en_to_zh","promptMode":"zh",
+     "wordIds":["personal"],"totalCount":1,"correctCount":0,"wrongCount":0,"durationSec":0,"status":"in_progress"}
+    """#
+    private static let word = #"""
+    {"id":"personal","word":"velvet","normalizedWord":"velvet","sourceType":"wordbook","sourceLabel":"A",
+     "tagBook":"A","tagUnit":"1","tagLesson":"","phoneticUs":"","posList":[],"zhSummary":"天鹅绒",
+     "syllables":"","pronunciationChunks":[],"phonics":[],"structureHint":"","mnemonicHint":"",
+     "imageAssetPath":"","imageUrl":"","exampleEn":"","exampleZh":"","enrichmentStatus":"ready","status":"new",
+     "dictationCount":0,"correctCount":0,"wrongCount":0,"correctStreak":0,"familiarSkimmed":false,
+     "srsStage":0,"nextReviewDay":""}
+    """#
+
+    @Test("建场以本场个人词 ID 和顺序为准，混合卡片不允许错绑")
+    func resolvesBookCard() throws {
+        let session = Self.session.replacingOccurrences(of: #"["personal"]"#, with: #"["personal","p2"]"#)
+            .replacingOccurrences(of: #""totalCount":1"#, with: #""totalCount":2"#)
+        let other = Self.word.replacingOccurrences(of: "velvet", with: "silk").replacingOccurrences(of: "personal", with: "p2")
+        let body = #"{"session":\#(session),"words":[\#(other),\#(Self.word)],"wordIdMap":{"entry":"personal"}}"#
+        let round = try JSONDecoder().decode(EnglishSessionCreateResponse.self, from: Data(body.utf8))
+        let cards = [EnglishTrainingWordCard(id: "entry", word: "velvet"), EnglishTrainingWordCard(id: "p2", word: "silk")]
+        let verified = try round.verifiedWords(requested: cards.map(\.id), cards: cards)
+        #expect(verified.map(\.id) == ["personal", "p2"])
+        #expect(verified.map(\.word) == ["velvet", "silk"])
+        #expect(throws: PlatformPairingError.self) { try round.verifiedWords(requested: ["entry", "entry"], cards: cards) }
+        #expect(throws: PlatformPairingError.self) { try round.verifiedWords(requested: ["entry"], cards: cards) }
+        #expect(throws: PlatformPairingError.self) {
+            try round.verifiedWords(requested: ["entry", "p2"], cards: [.init(id: "entry", word: "sky"), cards[1]])
+        }
+        let legacyBody = #"{"session":\#(Self.session),"words":[\#(Self.word)]}"#
+        let legacy = try JSONDecoder().decode(EnglishSessionCreateResponse.self, from: Data(legacyBody.utf8))
+        #expect(try legacy.verifiedWords(requested: ["entry"], cards: [cards[0]]).first?.id == "personal")
+    }
+
+    @Test("首次提前核对、未播题与人工复核不产生默认正确答案")
+    func earlyCheck() {
+        let ids = ["a", "b", "c", "d"]
+        var draft = EnglishDictationDraft()
+        draft.mark("a", wrong: false)
+        #expect(draft.results.isEmpty)
+        #expect(draft.answers(for: ids) == nil)
+        draft.advance("a", skipped: true)
+        draft.advance("b", skipped: false)
+        #expect(draft.results == ["a": "wrong"])
+        draft.mark("b", wrong: false)
+        #expect(draft.answers(for: ids) == nil)
+        draft.advance("c", skipped: true)
+        draft.advance("d", skipped: false)
+        #expect(draft.answers(for: ids) == nil)
+        draft.mark("d", wrong: false)
+        draft.mark("c", wrong: false)
+        #expect(draft.skipped == ["a"])
+        #expect(draft.answers(for: ids)?.map(\.result) == ["wrong", "correct", "correct", "correct"])
+        #expect(draft.answers(for: ["a", "b", "c", "c"]) == nil)
+    }
+
+    @Test("漏题、重复、页码异常待核对，换批保留人工答案与不会标记")
+    func gradeReview() throws {
+        let raw = #"""
+        {"pageCount":2,"overallComment":"review","photoIds":["pic1","pic2"],"items":[
+         {"id":"a","word":"sun","recognizedText":"sun","isWrong":false,"errorType":"","reason":"","pageIndex":0},
+         {"id":"b","word":"moon","recognizedText":"","isWrong":null,"needsReview":true,"errorType":"needs_review","reason":""},
+         {"id":"c","word":"sky","recognizedText":"sky","isWrong":false,"errorType":"","reason":"","pageIndex":2},
+         {"id":"d","word":"rain","recognizedText":"rain","isWrong":false,"errorType":"","reason":"","pageIndex":1},
+         {"id":"d","word":"rain","recognizedText":"rian","isWrong":true,"errorType":"spelling","reason":"","pageIndex":1},
+         {"id":"e","word":"snow","recognizedText":"未写","isWrong":true,"errorType":"missing","reason":"","pageIndex":1},
+         {"id":"f","word":"river","recognizedText":"river","isWrong":false,"errorType":"","reason":"","pageIndex":1}]}
+        """#
+        let targets: [EnglishDictationAIGradeTarget] = [
+            .init(id: "a", word: "sun"), .init(id: "b", word: "moon"), .init(id: "c", word: "sky"),
+            .init(id: "d", word: "rain"), .init(id: "e", word: "snow"), .init(id: "f", word: "river"),
+            .init(id: "g", word: "omitted")
+        ]
+        let response = try JSONDecoder().decode(EnglishDictationAIGradeResponse.self, from: Data(raw.utf8))
+        #expect(response.photoIds == ["pic1", "pic2"])
+        let decisions = response.decisions(for: targets, pageCount: 2)
+        #expect(Set(decisions.keys) == ["a", "f"])
+        #expect(response.decisions(for: targets, pageCount: 1).isEmpty)
+        var draft = EnglishDictationDraft()
+        for target in targets { draft.advance(target.id, skipped: target.id == "f") }
+        draft.applySuggestions(decisions)
+        #expect(draft.results == ["a": "correct", "f": "wrong"])
+        #expect(draft.answers(for: targets.map(\.id)) == nil)
+        draft.clearSuggestions()
+        #expect(draft.results == ["f": "wrong"])
+        draft.mark("a", wrong: true)
+        draft.applySuggestions(decisions)
+        #expect(draft.results == ["a": "wrong", "f": "wrong"])
+    }
+
+    @Test("旧计划和当日活动统一分流，纸上默写只取未完成部分")
+    func planActivity() throws {
+        let raw = #"""
+        {"stepKey":"plan:dp","sessionKind":"dictation_daily","mode":"dictation","title":"今日任务","subtitle":"",
+         "planId":"dp","promptMode":"en","status":"pending","totalCount":2,"completedCount":1,"remainingCount":1,
+         "newCount":2,"reviewCount":0,"wrongCount":0,"fourSkillsCount":2,"threeSkillsCount":0,
+         "wordIds":["a","b"],"remainingWordIds":["b"],"previewWords":["sun"]}
+        """#
+        let activity = try JSONDecoder().decode(EnglishStudyActivity.self, from: Data(raw.utf8))
+        #expect(activity.isPaperDictation && activity.isPlan)
+        #expect(activity.promptMode == "en")
+        #expect(activity.launchWordIds == ["b"])
+        let updated = raw.replacingOccurrences(of: "planId", with: "reviewPlanId")
+            .replacingOccurrences(of: "dictation_daily", with: "quick_en")
+        let quick = try JSONDecoder().decode(EnglishStudyActivity.self, from: Data(updated.utf8))
+        #expect(quick.reviewPlanId == "dp")
+        #expect(!quick.isPaperDictation)
+    }
+
+    @Test("旧服仅补充可执行周期计划，显式支持新活动的快照不回退")
+    func recurringCompatibility() throws {
+        let plan = #"""
+        {"id":"dp","title":"周期","planKind":"recurring","weekdays":[],"dailyCount":5,
+         "promptMode":"en","scheduledDay":"","status":"active","matchedCount":2,"completedToday":false}
+        """#
+        let completed = plan.replacingOccurrences(of: "false", with: "true").replacingOccurrences(of: "dp", with: "completed")
+        let empty = plan.replacingOccurrences(of: #"Count":2"#, with: #"Count":0"#).replacingOccurrences(of: "dp", with: "empty")
+        let json = #"""
+        {"day":"2026-12-30","counts":{"new":0,"learning":0,"wrong":0,"mastered":0,"total":0,"due":0},
+         "todayPlans":[\#(plan),\#(plan),\#(completed),\#(empty)],"dueWords":[],"studyActivities":[],
+         "todayReviewPlans":[],"upcomingReviewPlans":[],"sessions":[],
+         "settings":{"ebbinghausIntervals":[1,2],"dailyReviewLimit":5,"wrongResetPolicy":"reset_to_zero",
+                     "masteryRule":"ebbinghaus_7","defaultPromptMode":"zh","ttsRate":1,
+                     "ttsRepeats":1,"lookupAutoAdd":true,"homeworkSyncEnabled":true}}
+        """#
+        let snapshot = try JSONDecoder().decode(EnglishTodaySnapshot.self, from: Data(json.utf8))
+        #expect(snapshot.availableSummary?.pendingSteps == 1)
+        #expect(snapshot.availableActivities.count == 1)
+        let activity = try #require(snapshot.availableActivities.first)
+        #expect(activity.planId == "dp" && activity.promptMode == "en")
+        #expect(activity.usesLegacyPlanQueue && activity.canLaunch && activity.launchWordIds.isEmpty)
+        #expect(activity.remainingCount == 2)
+        let modern = json.replacingOccurrences(of: #""studyActivities":[]"#, with: #""studyActivities":[],"includesLegacyPlanActivities":true"#)
+        #expect(try JSONDecoder().decode(EnglishTodaySnapshot.self, from: Data(modern.utf8)).availableActivities.isEmpty)
+        let represented = #"""
+        {"stepKey":"plan:dp","planId":"dp","sessionKind":"dictation_daily","mode":"dictation","title":"周期","subtitle":"",
+         "status":"pending","totalCount":1,"completedCount":0,"remainingCount":1,
+         "newCount":1,"reviewCount":0,"wrongCount":0,"fourSkillsCount":1,"threeSkillsCount":0,
+         "wordIds":["a"],"remainingWordIds":["a"],"previewWords":["sun"]}
+        """#
+        let mixed = json.replacingOccurrences(of: #""studyActivities":[]"#, with: #""studyActivities":[\#(represented)]"#)
+        let activities = try JSONDecoder().decode(EnglishTodaySnapshot.self, from: Data(mixed.utf8)).availableActivities
+        #expect(activities.count == 1)
+        #expect(activities.first?.launchWordIds == ["a"])
+    }
+
+    @Test("建场传幂等键与原序 ID，交卷只附已确认批次的照片")
+    func requests() async throws {
+        final class Store: PlatformPairingPersistence, @unchecked Sendable {
+            private let lock = NSLock()
+            private var data: Data?
+            func load() -> Data? { lock.withLock { data } }
+            func save(_ data: Data) { lock.withLock { self.data = data } }
+        }
+        let client = PlatformPairingClient(persistence: Store()) { request in
+            let url = try #require(request.url)
+            let login = url.path.hasSuffix("/login")
+            let status = try #require(HTTPURLResponse(url: url, statusCode: login ? 201 : 200, httpVersion: nil, headerFields: nil))
+            if login {
+                return (Data(#"{"deviceId":"test","deviceName":"test","pairedAt":"2026-12-30T00:00:00Z"}"#.utf8), status)
+            }
+            let data = try #require(request.httpBody)
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            if url.path.hasSuffix("/sessions") {
+                #expect(json["clientSessionId"] as? String == "r1")
+                #expect(json["wordIds"] as? [String] == ["entry"])
+                #expect(json["scope"] == nil)
+                let body = #"{"session":\#(Self.session),"words":[\#(Self.word)],"wordIdMap":{"entry":"personal"}}"#
+                return (Data(body.utf8), status)
+            }
+            #expect(url.path.hasSuffix("/sessions/s1/submit"))
+            #expect(json["photoIds"] as? [String] == ["image-B", "image-A"])
+            #expect((json["items"] as? [[String: String]])?.first?["wordId"] == "personal")
+            let body = #"{"session":\#(Self.session),"alreadyCompleted":false}"#
+            return (Data(body.utf8), status)
+        }
+        _ = try await client.login(address: "http://127.0.0.1:8087", username: "mock", password: "mock",
+                                   deviceName: "test", launcherVersion: "1")
+        let response = try await client.createEnglishSession(kind: "train_en_to_zh", wordIds: ["entry"], clientSessionId: "r1")
+        let ids = try response.verifiedWords(requested: ["entry"]).map(\.id)
+        _ = try await client.submitEnglishSession(sessionId: response.session.id,
+                                                 items: ids.map { .init(wordId: $0, result: "wrong") },
+                                                 photoIds: ["image-B", "image-A"])
+    }
+}

@@ -413,6 +413,7 @@ final class LittleForestStore: ObservableObject {
         snapshot.starBalance = min(20, snapshot.starBalance + earnedStars)
         grantEnergyToPrimaryTree(gainedEnergy)
         enqueueEvent(kind: "focus_session", sourceAppId: "os.focus", payload: [
+            "sessionDate": PlatformHomeworkTask.localDay(),
             "goal": goal,
             "minutes": String(max(1, minutes)),
             "energy": String(gainedEnergy),

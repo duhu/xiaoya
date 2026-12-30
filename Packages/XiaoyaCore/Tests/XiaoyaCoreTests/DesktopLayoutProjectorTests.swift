@@ -3,6 +3,18 @@ import Testing
 
 @Suite("DesktopLayoutProjector proportional relative positioning")
 struct DesktopLayoutProjectorTests {
+    @Test("Repack an earlier widget if its centered anchor blocks the second widget")
+    func repackTallWidgets() throws {
+        let saved = DesktopLayout(columns: 80, rows: 40, widgets: [
+            .init(id: "clock", type: "clock", col: 27, row: 4, colSpan: 26, rowSpan: 16),
+            .init(id: "timer", type: "timer", col: 25, row: 20, colSpan: 30, rowSpan: 19)
+        ])
+        let result = DesktopLayoutProjector.project(layout: saved, toColumns: 54, rows: 36)
+        #expect(result.map(\.rowSpan) == [16, 19])
+        #expect(result.map(\.colSpan) == [26, 30])
+        try DesktopLayoutValidator.validate(.init(columns: 54, rows: 36, widgets: result))
+    }
+
     @Test("Preserves exact coordinates when viewport matches saved reference grid")
     func exactMatchIdentity() {
         let widgets = [

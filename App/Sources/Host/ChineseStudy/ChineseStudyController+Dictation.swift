@@ -65,9 +65,7 @@ extension ChineseStudyController {
                 isCustomLessons: true
             )
         } else {
-            let todayIds = snapshot.lessons
-                .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
-                .map(\.id)
+            let todayIds = pendingTodayScheduledWordLessons.map(\.id)
             prepareDictation(
                 todayWorkout,
                 isComeback: false,
@@ -81,7 +79,15 @@ extension ChineseStudyController {
     func startCatchUpDictation(forLessonId lessonId: String) {
         onlyPinnedDictationMode = false
         selectedDictationLessonIds = [lessonId]
-        startDictation()
+        defer { selectedDictationLessonIds = [] }
+        guard let lesson = selectedDictationLessons.first else {
+            showBanner("没有找到补默课次，请刷新课表")
+            return
+        }
+        activeFinalSprintDay = nil
+        activeFinalSprintSubKind = nil
+        prepareDictation(activeDictationWorkout, isComeback: false, lessonIds: [lessonId],
+                         lessonTitles: [Self.formattedLessonDisplayTitle(lesson)])
     }
 
     func loadWorkout(_ workout: DictationWorkout) {
@@ -95,7 +101,8 @@ extension ChineseStudyController {
         isComeback: Bool,
         lessonIds: [String] = [],
         lessonTitles: [String] = [],
-        isCustomLessons: Bool = false
+        isCustomLessons: Bool = false,
+        sourceSessionId: String? = nil
     ) {
         stopDictationPlayback()
         loadWorkout(workout)
@@ -110,7 +117,10 @@ extension ChineseStudyController {
         aiDictationGrade = nil
         lastSubmittedDictationItems = []
         lastDictationReward = nil
+        dictationDelivery = nil
+        lastSubmittedSessionId = nil
         isComebackSession = isComeback
+        activeSourceSessionId = sourceSessionId
         activeSessionLessonIds = lessonIds
         activeSessionLessonTitles = lessonTitles
         activeSessionIsCustomLessons = isCustomLessons
@@ -169,23 +179,29 @@ extension ChineseStudyController {
         }
         persistSnapshot()
 
-        if scope != nil {
+        if let activeScope = scope {
+            let eventID = "addwords-" + UUID().uuidString
+            let day = snapshot.day
             do {
-                _ = try await pairing.addChineseStudyWords(words: cleaned, day: snapshot.day, note: note)
-                if let activeScope = scope,
-                   let remote = try? await pairing.fetchChineseStudyToday(day: snapshot.day, scope: activeScope) {
+                _ = try await pairing.addChineseStudyWords(words: cleaned, day: day, note: note, eventId: eventID)
+                guard scope == activeScope else { return newlyAdded }
+                if let remote = try? await pairing.fetchChineseStudyToday(day: day, scope: activeScope),
+                   scope == activeScope, snapshot.day == day {
                     snapshot = Self.rolloverToTodayIfNeeded(remote, today: snapshot.day)
                     persistSnapshot()
                 }
                 showBanner("已加入 \(cleaned.count) 个词到今日默写词库")
             } catch {
                 // Persist offline addWords action to outbox so next online sync uploads them instead of wiping!
-                let outboxPayload = ChineseStudyAddWordsPayload(words: cleaned, day: snapshot.day, note: note)
-                enqueueOutbox(
-                    eventId: "addwords-\(snapshot.day.rawValue)-\(UUID().uuidString.prefix(8).lowercased())",
-                    kind: .addWords,
-                    encodable: outboxPayload
-                )
+                let outboxPayload = ChineseStudyAddWordsPayload(words: cleaned, day: day, note: note)
+                do {
+                    let item = ChineseStudyOutboxItem(eventId: eventID, kind: .addWords, payload: try JSONEncoder().encode(outboxPayload))
+                    try await pairing.enqueueChineseStudyAction(item, ownerKey: activeScope.ownerKey)
+                } catch {
+                    if scope == activeScope { showBanner("本机未能保存录词请求，请重试") }
+                    return newlyAdded
+                }
+                guard scope == activeScope else { return newlyAdded }
                 showBanner("已先加入本机词库（\(cleaned.count) 词），联网后自动同步")
             }
         } else {
@@ -398,7 +414,7 @@ extension ChineseStudyController {
                                     switch event {
                                     case let .wordItem(item):
                                         // Hide intermediate "missing" items until the final page finishes.
-                                        if item.errorType == "missing" && pageIdx < totalPages - 1 {
+                                        if item.requiresConfirmation && pageIdx < totalPages - 1 {
                                             return
                                         }
                                         let remapped = ChineseStudyDictationAIGradeItem(
@@ -410,7 +426,8 @@ extension ChineseStudyController {
                                             pageIndex: pageIdx,
                                             bbox: item.bbox,
                                             crossedOut: item.crossedOut,
-                                            rechecked: item.rechecked
+                                            rechecked: item.rechecked,
+                                            needsReview: item.needsReview
                                         )
                                         self.applyAIStreamEvent(.wordItem(remapped), expectedScope: expectedScope, taskId: taskId)
                                     case let .stage(stage, label, progress):
@@ -425,7 +442,7 @@ extension ChineseStudyController {
                         guard !Task.isCancelled, self.activeAITaskId == taskId, self.scope == expectedScope else { return }
 
                         var matchedTextsOnPage = Set<String>()
-                        for item in pageResult.items where item.errorType != "missing" {
+                        for item in pageResult.items {
                             let remapped = ChineseStudyDictationAIGradeItem(
                                 text: item.text,
                                 isWrong: item.isWrong,
@@ -435,8 +452,13 @@ extension ChineseStudyController {
                                 pageIndex: pageIdx,
                                 bbox: item.bbox,
                                 crossedOut: item.crossedOut,
-                                rechecked: item.rechecked
+                                rechecked: item.rechecked,
+                                needsReview: item.needsReview
                             )
+                            if item.requiresConfirmation {
+                                if resolvedByText[item.text] == nil { resolvedByText[item.text] = remapped }
+                                continue
+                            }
                             resolvedByText[item.text] = remapped
                             matchedTextsOnPage.insert(item.text)
                             self.applyAIStreamEvent(.wordItem(remapped), expectedScope: expectedScope, taskId: taskId)
@@ -465,23 +487,24 @@ extension ChineseStudyController {
                     for key in allKeys {
                         if let matched = resolvedByText[key] {
                             finalItems.append(matched)
+                            if matched.requiresConfirmation { missingCount += 1 }
                         } else {
                             missingCount += 1
                             let missingItem = ChineseStudyDictationAIGradeItem(
                                 text: key,
-                                isWrong: true,
+                                isWrong: false,
                                 recognizedText: "",
-                                errorType: "missing",
+                                errorType: "unverified",
                                 reason: "全部 \(totalPages) 页中未找到该题答案，请对照纸面核对。"
                             )
                             finalItems.append(missingItem)
                         }
                     }
-                    let wrongCount = finalItems.filter(\.isWrong).count
-                    let correctCount = finalItems.count - wrongCount
+                    let wrongCount = finalItems.filter { !$0.requiresConfirmation && $0.isWrong }.count
+                    let correctCount = finalItems.count - wrongCount - missingCount
                     let summaryComment: String
                     if missingCount > 0 {
-                        summaryComment = "共 \(totalPages) 页，有 \(missingCount) 题未找到答案，已按漏写计，请对照纸面核对。"
+                        summaryComment = "共 \(totalPages) 页，有 \(missingCount) 题无法确认，请对照纸面核对。"
                     } else if wrongCount == 0 {
                         summaryComment = "太棒了！\(totalPages) 页共 \(finalItems.count) 题全部答对，继续保持！"
                     } else {
@@ -507,7 +530,8 @@ extension ChineseStudyController {
                     state.progress = 1.0
                     state.gradedWords = graded.items
                     state.overallComment = graded.overallComment
-                    state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 题"
+                    let pending = graded.items.filter(\.requiresConfirmation).count
+                    state.stageLabel = pending > 0 ? "尚有 \(pending) 题需要核对" : "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 题"
                     self.aiGradingVisual = state
                 }
             } catch is CancellationError {
@@ -581,7 +605,8 @@ extension ChineseStudyController {
                     state.progress = 1.0
                     state.gradedRecitationItems = graded.items
                     state.overallComment = graded.overallComment
-                    state.stageLabel = "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 项"
+                    let pending = graded.items.filter(\.requiresConfirmation).count
+                    state.stageLabel = pending > 0 ? "尚有 \(pending) 项需要核对" : "批改完成：对 \(graded.correctCount)/\(graded.totalCount) 项"
                     self.aiGradingVisual = state
                 }
             } catch is CancellationError {
@@ -1530,18 +1555,7 @@ extension ChineseStudyController {
             sessionId: sessionId,
             rules: snapshot.rules
         )
-        let targetLessonIdSet: Set<String>
-        if activeSessionIsCustomLessons {
-            targetLessonIdSet = Set(activeSessionLessonIds)
-        } else if !isComebackSession {
-            targetLessonIdSet = Set(
-                snapshot.lessons
-                    .filter { $0.scheduledDay == snapshot.day && $0.mode == .wordList && $0.status == .pending }
-                    .map(\.id)
-            )
-        } else {
-            targetLessonIdSet = Set(activeSessionLessonIds)
-        }
+        let targetLessonIdSet = Set(activeSessionLessonIds)
 
         let correctCount = attempts.filter { !$0.isWrong }.count
         let accuracy = attempts.isEmpty ? 0.0 : Double(correctCount) / Double(attempts.count)
@@ -1549,16 +1563,50 @@ extension ChineseStudyController {
             ? 0.80
             : XiaoyaOSKernel.shared.growth.snapshot.growthRules.dictationMinAccuracy
         let sessionPassed = !attempts.isEmpty && accuracy >= minAccuracy
-        // Submitting any non-empty dictation completes the covered lessons & calendar homework;
-        // `dictationMinAccuracy` (e.g. 90%) gates orchard rewards and final sprint badges only.
+        // Only calendar sessions cover lesson work. The platform checks the actual
+        // submitted items before completing homework, independently of the reward gate.
         let hasSubmittedItems = !attempts.isEmpty
 
+        let submittedSessionKind = activeSessionIsCustomLessons ? "lesson" : "combined"
+        let submittedTrack: String = {
+            if activeFinalSprintDay != nil { return "final_sprint" }
+            if activeSessionIsCustomLessons || isComebackSession { return "manual_drill" }
+            return "calendar"
+        }()
+        if let scope {
+            let payload = ChineseStudyDictationSessionPayload(
+                sessionId: sessionId,
+                day: snapshot.day,
+                lessonIds: activeSessionLessonIds.filter { !$0.hasPrefix("seed-") },
+                attempts: attempts.map {
+                    ChineseStudyDictationAttemptPayload(
+                        text: $0.text,
+                        isWrong: $0.isWrong,
+                        lessonId: ($0.lessonId?.hasPrefix("seed-") == true) ? nil : $0.lessonId,
+                        exercise: $0.exercise
+                    )
+                },
+                isComeback: isComebackSession ? true : nil,
+                sourceSessionId: activeSourceSessionId,
+                kind: submittedSessionKind,
+                track: submittedTrack,
+                photoIds: aiDictationGrade?.photoIds,
+                aiGrading: aiDictationGrade
+            )
+            do {
+                try pairing.persistChineseDictation(payload, ownerKey: scope.ownerKey)
+                dictationDelivery = .pending
+            } catch {
+                showBanner("答卷未保存，请保留本页并重试。\(error.localizedDescription)")
+                return
+            }
+        }
         var sessionLessonIds: [String] = []
         var sessionLessonLabels: [String] = []
         for idx in snapshot.lessons.indices {
             let lid = snapshot.lessons[idx].id
             if targetLessonIdSet.contains(lid) {
-                if activeFinalSprintDay == nil && hasSubmittedItems && snapshot.lessons[idx].status == .pending {
+                if activeFinalSprintDay == nil && !isComebackSession && !activeSessionIsCustomLessons && hasSubmittedItems && snapshot.lessons[idx].status == .pending {
                     snapshot.lessons[idx].status = .completed
                     snapshot.lessons[idx].completedDay = snapshot.day
                 }
@@ -1570,20 +1618,17 @@ extension ChineseStudyController {
         snapshot.words = outcome.updatedWords.filter { $0.exercise == nil }
         snapshot.exerciseReviews = outcome.updatedWords.filter { $0.exercise != nil }
         lastSubmittedDictationItems = outcome.sessionItems
+        lastSubmittedSessionId = sessionId
 
-        let submittedSessionKind = activeSessionIsCustomLessons ? "lesson" : "combined"
-        let submittedTrack: String = {
-            if activeFinalSprintDay != nil { return "final_sprint" }
-            if activeSessionIsCustomLessons { return "manual_drill" }
-            return "calendar"
-        }()
         if submittedTrack == "calendar" {
+            let submittedKeys = Set(attempts.map(\.text))
+            snapshot.dictationPrompts?.removeAll { submittedKeys.contains($0.text) }
             let mergedIds = Array(NSOrderedSet(array: snapshot.todaySession.lessonIds + sessionLessonIds).compactMap { $0 as? String })
             let mergedLabels = Array(NSOrderedSet(array: snapshot.todaySession.lessonLabels + sessionLessonLabels).compactMap { $0 as? String })
             snapshot.todaySession = ChineseStudyTodaySessionState(
                 sessionId: sessionId,
                 day: snapshot.day,
-                submitted: true,
+                submitted: snapshot.dictationPrompts?.isEmpty ?? true,
                 lessonIds: mergedIds,
                 lessonLabels: mergedLabels,
                 items: outcome.sessionItems
@@ -1620,56 +1665,36 @@ extension ChineseStudyController {
                 completeLinkedHomeworkIfPresent(id: "dictation-plan-\(snapshot.day.rawValue)")
             }
         } else {
-            let payload = ChineseStudyDictationSessionPayload(
-                sessionId: sessionId,
-                day: snapshot.day,
-                lessonIds: sessionLessonIds.filter { !$0.hasPrefix("seed-") },
-                attempts: attempts.map {
-                    ChineseStudyDictationAttemptPayload(
-                        text: $0.text,
-                        isWrong: $0.isWrong,
-                        lessonId: ($0.lessonId?.hasPrefix("seed-") == true) ? nil : $0.lessonId,
-                        exercise: $0.exercise
-                    )
-                },
-                isComeback: isComebackSession ? true : nil,
-                kind: submittedSessionKind,
-                track: submittedTrack,
-                photoIds: aiDictationGrade?.photoIds,
-                aiGrading: aiDictationGrade
-            )
-            let eventId = "dict-\(sessionId)"
-            let activeScope = scope
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                do {
-                    let receipt = try await self.pairing.submitChineseDictationSessionDirect(payload, idempotencyKey: eventId)
-                    guard self.scope == activeScope else { return }
-                    self.lastDictationReward = receipt
-                    await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
-                    if let activeScope, let growthSnap = try? await self.pairing.fetchGrowthSnapshot(scope: activeScope) {
-                        guard self.scope == activeScope else { return }
-                        XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growthSnap, scope: activeScope)
-                    }
-                    if let activeScope,
-                       let remoteDetail = try? await self.pairing.fetchChineseStudyTodayDetail(day: self.snapshot.day, scope: activeScope)
-                    {
-                        guard self.scope == activeScope else { return }
-                        self.snapshot = Self.rolloverToTodayIfNeeded(remoteDetail.snapshot, today: self.snapshot.day)
-                        self.activeTomorrowGoal = remoteDetail.activeTomorrowGoal
-                        self.persistSnapshot()
-                    }
-                    await self.homework?.refresh()
-                    await self.loadDictationCalendar()
-                } catch {
-                    self.enqueueOutbox(eventId: eventId, kind: .submitDictationSession, encodable: payload)
-                    if self.scope == activeScope {
-                        self.showBanner("网络暂不通，本次默写已暂存本机，联网后自动同步")
-                    }
-                }
-            }
+            Task { await flushDictation(sessionId: sessionId) }
         }
         persistSnapshot()
     }
 
+
+    func flushDictation(sessionId: String, retry: Bool = false) async {
+        guard let owner = scope, lastSubmittedSessionId == sessionId else { return }
+        let day = snapshot.day
+        do {
+            let delivery = try await pairing.flushChineseDictation(sessionId: sessionId, scope: owner, retry: retry)
+            await refreshRejectedAction(owner)
+            guard scope == owner, lastSubmittedSessionId == sessionId else { return }
+            dictationDelivery = delivery.state
+            guard delivery.state == .confirmed else { return }
+            if let reward = delivery.reward { lastDictationReward = reward }
+            await XiaoyaOSKernel.shared.flushPendingGrowthEvents()
+            if let growth = try? await pairing.fetchGrowthSnapshot(scope: owner), scope == owner {
+                XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growth, scope: owner)
+            }
+            if let remote = try? await pairing.fetchChineseStudyTodayDetail(day: day, scope: owner),
+               scope == owner, snapshot.day == day, lastSubmittedSessionId == sessionId {
+                snapshot = remote.snapshot
+                activeTomorrowGoal = remote.activeTomorrowGoal
+            }
+            await homework?.refresh()
+            await loadDictationCalendar()
+        } catch {
+            guard scope == owner, lastSubmittedSessionId == sessionId else { return }
+            showBanner("答卷已保存在本机，尚未收到平台确认")
+        }
+    }
 }

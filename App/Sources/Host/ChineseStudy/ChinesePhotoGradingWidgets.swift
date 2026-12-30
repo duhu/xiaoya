@@ -1428,9 +1428,10 @@ private struct DictationGenerativeBoardWidget: View {
     let onSelectPin: (String) -> Void
 
     private var total: Int { state.gradedWords.count }
-    private var wrongCount: Int { state.gradedWords.filter(\.isWrong).count }
-    private var correctCount: Int { max(0, total - wrongCount) }
-    private var ratio: Double { total > 0 ? Double(correctCount) / Double(total) : 0 }
+    private var wrongCount: Int { state.gradedWords.filter { !$0.requiresConfirmation && $0.isWrong }.count }
+    private var pendingCount: Int { state.gradedWords.filter(\.requiresConfirmation).count }
+    private var correctCount: Int { max(0, total - wrongCount - pendingCount) }
+    private var ratio: Double { total > pendingCount ? Double(correctCount) / Double(total - pendingCount) : 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -1443,7 +1444,7 @@ private struct DictationGenerativeBoardWidget: View {
                         .rotationEffect(.degrees(-90))
                         .animation(.spring(response: 0.5, dampingFraction: 0.8), value: ratio)
                     VStack(spacing: 0) {
-                        Text(total > 0 ? "\(Int((ratio * 100).rounded()))%" : "…")
+                        Text(total > pendingCount ? "\(Int((ratio * 100).rounded()))%" : "…")
                             .font(.system(size: 24, weight: .heavy, design: .rounded))
                             .foregroundStyle(ink)
                         Text("正确率")
@@ -1456,6 +1457,7 @@ private struct DictationGenerativeBoardWidget: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         metricChip("正确 \(correctCount) 题", tint: brandGreen)
+                        if pendingCount > 0 { metricChip("待核对 \(pendingCount) 题", tint: .orange) }
                         metricChip("待订正 \(wrongCount) 题", tint: wrongCount > 0 ? Color.red.opacity(0.85) : muted)
                     }
                     Text(state.overallComment.isEmpty ? (state.isScanning ? "正在按题序核对纸面答案…" : "点击错题可在左侧纸面高亮核对") : XiaoyaTextSanitizer.clean(state.overallComment))
@@ -1470,15 +1472,15 @@ private struct DictationGenerativeBoardWidget: View {
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(brandGreen.opacity(0.18), lineWidth: 1))
 
             ChineseEagerCardRows(items: state.gradedWords, minColumnWidth: 185, spacing: 10) { item in
-                    let isUnmatched = item.errorType == "unmatched"
-                    let accent: Color = item.isWrong ? Color.red.opacity(0.85) : (isUnmatched ? Color.orange : brandGreen)
+                    let isUnmatched = item.requiresConfirmation
+                    let accent: Color = isUnmatched ? Color.orange : (item.isWrong ? Color.red.opacity(0.85) : brandGreen)
                     let foreground = item.isWrong || isUnmatched ? accent : XiaoyaAccentContrast(brandGreen).onPaper
                     Button {
                         onSelectPin("word-\(item.text)")
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 7) {
-                                Image(systemName: item.isWrong ? "xmark.circle.fill" : (isUnmatched ? "questionmark.circle.fill" : "checkmark.circle.fill"))
+                                Image(systemName: isUnmatched ? "questionmark.circle.fill" : (item.isWrong ? "xmark.circle.fill" : "checkmark.circle.fill"))
                                     .font(.system(size: 15))
                                     .foregroundStyle(foreground)
                                 Text(XiaoyaTextSanitizer.clean(item.text))
@@ -1493,7 +1495,7 @@ private struct DictationGenerativeBoardWidget: View {
                                         .padding(.vertical, 2)
                                         .background(ink.opacity(0.06), in: Capsule())
                                 }
-                                Text(errorBadge(item.errorType, isWrong: item.isWrong))
+                                Text(isUnmatched ? "待核对" : errorBadge(item.errorType, isWrong: item.isWrong))
                                     .font(.system(size: 14, weight: .bold, design: .rounded))
                                     .foregroundStyle(foreground)
                                     .padding(.horizontal, 7)
@@ -1555,9 +1557,10 @@ private struct RecitationGenerativeBoardWidget: View {
     let onSelectPin: (String) -> Void
 
     private var total: Int { state.gradedRecitationItems.count }
-    private var wrongCount: Int { state.gradedRecitationItems.filter(\.isWrong).count }
-    private var correctCount: Int { max(0, total - wrongCount) }
-    private var ratio: Double { total > 0 ? Double(correctCount) / Double(total) : 0 }
+    private var wrongCount: Int { state.gradedRecitationItems.filter { $0.isWrong && !$0.requiresConfirmation }.count }
+    private var pendingCount: Int { state.gradedRecitationItems.filter(\.requiresConfirmation).count }
+    private var correctCount: Int { max(0, total - wrongCount - pendingCount) }
+    private var ratio: Double { total > pendingCount ? Double(correctCount) / Double(total - pendingCount) : 0 }
 
     private var sectionGroups: [(key: String, title: String, items: [ChineseRecitationAIGradeItem])] {
         let defs: [(String, String)] = [
@@ -1587,7 +1590,7 @@ private struct RecitationGenerativeBoardWidget: View {
                         .rotationEffect(.degrees(-90))
                         .animation(.spring(response: 0.5, dampingFraction: 0.8), value: ratio)
                     VStack(spacing: 0) {
-                        Text(total > 0 ? "\(Int((ratio * 100).rounded()))%" : "…")
+                        Text(total > pendingCount ? "\(Int((ratio * 100).rounded()))%" : "…")
                             .font(.system(size: 24, weight: .heavy, design: .rounded))
                             .foregroundStyle(ink)
                         Text("正确率")
@@ -1600,6 +1603,7 @@ private struct RecitationGenerativeBoardWidget: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         metricChip("正确 \(correctCount) 项", tint: brandGreen)
+                        if pendingCount > 0 { metricChip("待核对 \(pendingCount) 项", tint: .orange) }
                         metricChip("待订正 \(wrongCount) 项", tint: wrongCount > 0 ? Color.red.opacity(0.85) : muted)
                     }
                     Text(state.overallComment.isEmpty ? (state.isScanning ? "正在逐项核对标题、作者、正文与注释…" : "点击错项可在左侧原图高亮定位，确认后进入核对页") : XiaoyaTextSanitizer.clean(state.overallComment))
@@ -1621,14 +1625,14 @@ private struct RecitationGenerativeBoardWidget: View {
 
                     VStack(spacing: 8) {
                         ForEach(group.items) { item in
-                            let accent: Color = item.isWrong ? Color.red.opacity(0.85) : brandGreen
+                            let accent: Color = item.requiresConfirmation ? .orange : (item.isWrong ? Color.red.opacity(0.85) : brandGreen)
                             let foreground = item.isWrong ? accent : XiaoyaAccentContrast(brandGreen).onPaper
                             Button {
                                 onSelectPin("rec-\(item.id)")
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 8) {
-                                        Image(systemName: item.isWrong ? "xmark.circle.fill" : "checkmark.circle.fill")
+                                        Image(systemName: item.requiresConfirmation ? "questionmark.circle.fill" : (item.isWrong ? "xmark.circle.fill" : "checkmark.circle.fill"))
                                             .font(.system(size: 15))
                                             .foregroundStyle(foreground)
                                         Text(XiaoyaTextSanitizer.clean(item.label.isEmpty ? item.id : item.label))
@@ -1643,7 +1647,7 @@ private struct RecitationGenerativeBoardWidget: View {
                                                 .padding(.vertical, 2)
                                                 .background(ink.opacity(0.06), in: Capsule())
                                         }
-                                        Text(recitationErrorBadge(item.errorType, isWrong: item.isWrong))
+                                        Text(item.requiresConfirmation ? "待核对" : recitationErrorBadge(item.errorType, isWrong: item.isWrong))
                                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
                                             .foregroundStyle(foreground)
                                             .padding(.horizontal, 8)
