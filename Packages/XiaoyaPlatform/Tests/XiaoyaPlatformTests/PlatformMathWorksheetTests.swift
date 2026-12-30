@@ -36,22 +36,25 @@ private final class WorksheetPairingStore: PlatformPairingPersistence {
     }
 }
 
-@Suite("Read-only math worksheet requests")
+@Suite("Read-only workbench catalogue and family math notebook requests")
 struct PlatformMathWorksheetTests {
     private static let stem = String(repeating: "ab", count: 32)
     private static let path = "assets/ab/\(stem).jpg"
 
     private static func page(total: Int, offset: Int, count: Int, firstID: Int? = nil) -> Data {
         let rows = (0..<count).map { index in
-            #"{"id":"q\#((firstID ?? offset) + index)","latestGradingStatus":"partial","unknown":true}"#
+            let id = (firstID ?? offset) + index
+            let subject = ["数学", "语文", "英语", "科学", ""][id % 5]
+            let grade = ["partial", "correct", "ungraded", "wrong"][id % 4]
+            return #"{"id":"q\#(id)","subject":"\#(subject)","latestGradingStatus":"\#(grade)","unknown":true}"#
         }
         return Data("""
         {"limit":200,"offset":\(offset),"total":\(total),"questions":[\(rows.joined(separator: ","))]}
         """.utf8)
     }
 
-    @Test(arguments: [0, 200, 401])
-    func returnsCompleteRawWorkbenchPagesWithoutFiltering(total: Int) async throws {
+    @Test(arguments: [0, 200, 401, 705])
+    func returnsEverySubjectAndGradingStateWithoutFiltering(total: Int) async throws {
         let pages = stride(from: 0, to: max(1, total), by: 200).map { offset in
             Self.page(total: total, offset: offset, count: min(200, total - offset))
         }
@@ -72,11 +75,9 @@ struct PlatformMathWorksheetTests {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-token")
             #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
             let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-            #expect(items.count == 5)
+            #expect(items.count == 3)
             #expect(Set(items) == [
-                URLQueryItem(name: "subject", value: "数学"),
                 URLQueryItem(name: "includeUnpracticedWorkbook", value: "true"),
-                URLQueryItem(name: "gradingFilter", value: "all"),
                 URLQueryItem(name: "limit", value: "200"),
                 URLQueryItem(name: "offset", value: String(index * 200))
             ])
@@ -185,6 +186,9 @@ struct PlatformMathWorksheetTests {
         await #expect(throws: PlatformPairingError.self) {
             try await client.fetchMathWorkbenchPages(scope: other)
         }
+        await #expect(throws: PlatformPairingError.self) {
+            try await client.fetchMathAsset(relativePath: Self.path, scope: other)
+        }
         for path in [
             "../\(Self.path)", "https://other.invalid/\(Self.path)", "/\(Self.path)", "\(Self.path)?x=1",
             "\(Self.path)\n", "assets/ab/short.jpg", "assets/ab/\(Self.stem).svg", "assets/zz/\(Self.stem).png",
@@ -233,7 +237,7 @@ struct PlatformMathWorksheetTests {
         } catch let error as PlatformPairingError {
             #expect(!error.localizedDescription.contains("private-fixture"))
             #expect(!error.localizedDescription.contains("math.invalid"))
-            #expect(error.localizedDescription.contains("错题本"))
+            #expect(error.localizedDescription.contains("家庭数学错题本"))
         }
         do {
             _ = try await client.fetchMathWorkbenchPages(scope: scope)
@@ -241,7 +245,14 @@ struct PlatformMathWorksheetTests {
         } catch let error as PlatformPairingError {
             #expect(!error.localizedDescription.contains("private-fixture"))
             #expect(!error.localizedDescription.contains("math.invalid"))
-            #expect(error.localizedDescription.contains("作业台"))
+            #expect(error.localizedDescription.contains("作业台全科题库"))
+        }
+        if status == 401 || status == 403 {
+            await #expect(throws: PlatformPairingError.rejected(
+                code: "DEVICE_AUTH_REQUIRED", message: "无法访问题目配图，请重新登录家庭账号。"
+            )) {
+                try await client.fetchMathAsset(relativePath: Self.path, scope: scope)
+            }
         }
         #expect(try await client.currentMathWorksheetScope() == scope)
     }

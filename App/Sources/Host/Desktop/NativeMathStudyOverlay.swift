@@ -26,7 +26,7 @@ struct NativeMathStudyOverlay: View {
         XiaoyaWindowShell(
             appId: XiaoyaBuiltInAppID.mathStudy,
             title: "小芽数学",
-            subtitle: "错题组卷与打印",
+            subtitle: "全科组卷与打印",
             emblemText: "数",
             accent: accent,
             geometrySpec: geometrySpec,
@@ -91,9 +91,11 @@ struct NativeMathStudyOverlay: View {
     private nonisolated static func loadLibrary(
         pairing: PlatformPairingClient, scope: PlatformGrowthScope
     ) async throws -> MathWorksheetSource {
-        func checkScope() async throws {
+        let denied = Mutex(false)
+        @Sendable func checkScope() async throws {
             try Task.checkCancellation()
-            guard try await pairing.currentMathWorksheetScope() == scope else { throw CancellationError() }
+            guard try await pairing.currentMathWorksheetScope() == scope,
+                  !denied.withLock({ $0 }) else { throw CancellationError() }
         }
 
         try await checkScope()
@@ -106,31 +108,29 @@ struct NativeMathStudyOverlay: View {
         case let (.success(notebook), .success(bank)):
             (data, pages, notice) = (notebook, bank, nil)
         case let (.success(notebook), .failure(error)):
-            (data, pages, notice) = (notebook, [], "作业台暂时不可用，当前只展示家庭错题本。\(error.localizedDescription)")
+            (data, pages, notice) = (notebook, [], "当前仅显示家庭数学错题本。\(error.localizedDescription)")
         case let (.failure(error), .success(bank)):
             (data, pages, notice) = (Data(#"{"mistakes":[]}"#.utf8), bank,
-                                     "家庭错题本暂时不可用，当前只展示作业台数学错题。\(error.localizedDescription)")
+                                     "当前仅显示作业台全科题库。\(error.localizedDescription)")
         case let (.failure(error), .failure):
             throw error
         }
         try await checkScope()
 
-        // The renderer tolerates missing diagrams. An authorization denial on
-        // an image must still block publication of the entire worksheet.
-        let denial = Mutex<PlatformPairingError?>(nil)
+        // Images can be requested long after the catalogue was loaded. The
+        // renderer treats ordinary errors as missing figures, so cancel on denial.
         let source = try await MathWorksheetSource.loadLibrary(data: data, workbenchPages: pages, notice: notice) { path in
-            if let error = denial.withLock({ $0 }) { throw error }
+            try await checkScope()
             do {
-                return try await pairing.fetchMathAsset(relativePath: path, scope: scope)
-            } catch let error as PlatformPairingError {
-                if case let .rejected(code, _) = error, code == "DEVICE_AUTH_REQUIRED" || code == "DEVICE_REVOKED" {
-                    denial.withLock { $0 = error }
-                }
-                throw error
+                let image = try await pairing.fetchMathAsset(relativePath: path, scope: scope)
+                try await checkScope()
+                return image
+            } catch let PlatformPairingError.rejected(code, _) where code == "DEVICE_AUTH_REQUIRED" || code == "DEVICE_REVOKED" {
+                denied.withLock { $0 = true }
+                throw CancellationError()
             }
         }
         try await checkScope()
-        if let error = denial.withLock({ $0 }) { throw error }
         return source
     }
 }

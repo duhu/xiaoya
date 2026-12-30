@@ -118,6 +118,7 @@ private struct WorksheetBrowser: NSViewRepresentable {
         private var ready = false
         private var job: Task<Void, Never>?
         private var loadingLibrary = false
+        private var resolveFigures: (@Sendable ([String]) async throws -> String)?
         private weak var panel: NSSavePanel?
         private var printResult: CheckedContinuation<Bool, Never>?
 
@@ -173,7 +174,7 @@ private struct WorksheetBrowser: NSViewRepresentable {
                 return
             }
             guard job == nil else { return }
-            loadingLibrary = action == "library"
+            loadingLibrary = action == "library" || action == "figures"
             job = Task { [weak self, weak web] in
                 guard let self, let web else { return }
                 defer {
@@ -201,11 +202,27 @@ private struct WorksheetBrowser: NSViewRepresentable {
         private func perform(_ action: String, request: [String: String], web: WKWebView) async throws -> String {
             guard let window = web.window else { throw CancellationError() }
             if action == "library", let loadLibrary {
+                resolveFigures = nil
                 let source = try await loadLibrary()
                 try Task.checkCancellation()
                 guard web.window === window, self.web === web else { throw CancellationError() }
                 _ = try await web.callAsyncJavaScript(
                     "window.worksheet.load(JSON.parse(json))", arguments: ["json": source.json], contentWorld: .page
+                )
+                resolveFigures = source.resolveFigures
+                return ""
+            }
+            if action == "figures" {
+                guard let resolveFigures, let raw = request["ids"], raw.utf8.count <= 2_000_000,
+                      let ids = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)),
+                      (1...20_000).contains(ids.count) else {
+                    return "题图暂时不可用，请刷新题库重试。"
+                }
+                let json = try await resolveFigures(ids)
+                try Task.checkCancellation()
+                guard web.window === window, self.web === web else { throw CancellationError() }
+                _ = try await web.callAsyncJavaScript(
+                    "window.worksheet.receiveFigures(JSON.parse(json))", arguments: ["json": json], contentWorld: .page
                 )
                 return ""
             }
@@ -226,6 +243,7 @@ private struct WorksheetBrowser: NSViewRepresentable {
                 _ = try await web.callAsyncJavaScript(
                     "window.worksheet.load(JSON.parse(json))", arguments: ["json": json], contentWorld: .page
                 )
+                resolveFigures = nil
                 return "已载入所选文件夹中的数学错题"
             }
 

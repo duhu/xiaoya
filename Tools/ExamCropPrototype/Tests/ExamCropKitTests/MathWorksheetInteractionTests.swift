@@ -57,7 +57,9 @@ struct MathWorksheetInteractionTests {
         let page = Data("""
         {"questions":[
           {"id":"q1","subject":"数学","stem":"原题","masteryStatus":"reviewing"},
-          {"id":"q2","subject":"数学","stem":"部分正确题","latestGradingStatus":"partial"}
+          {"id":"q2","subject":"数学","stem":"部分正确题","latestGradingStatus":"partial"},
+          {"id":"q3","subject":"英语","stem":"Choose the correct answer.","masteryStatus":"mastered"},
+          {"id":"q4","subject":"语文","stem":"阅读下面的短文。","figures":[{"cleanAssetPath":"assets/aa/\(String(repeating:"a",count:64)).png"}]}
         ]}
         """.utf8)
         let library = try await MathWorksheetSource.loadLibrary(data: data, workbenchPages: [page]) { _ in
@@ -74,27 +76,67 @@ struct MathWorksheetInteractionTests {
             $('#library').click();
             window.worksheet.load(JSON.parse(json));
             window.worksheet.finish('');
-            const all = $('#counter strong').textContent === '3' && $('#historyButton').hidden &&
+            const count = () => document.querySelectorAll('.card').length;
+            const all = count()===5 && $('#counter strong').textContent === '0' && $('#generate').disabled && $('#historyButton').hidden &&
               $('#list').textContent.includes('题图不完整') && !$('#library').hidden;
-            $('#origins [data-library="作业台"]').click();
-            const byDesk = $('#counter strong').textContent === '2' &&
+            $('#origins [data-library="错题"]').click();
+            const byDesk = count()===3 &&
                 $('#list').textContent.includes('部分正确题') && $('#list').textContent.includes('书本题');
             $('#origins [data-library="家庭错题本"]').click();
-            const byFamily = $('#counter strong').textContent === '2' &&
+            const byFamily = count()===2 &&
                 !$('#list').textContent.includes('部分正确题') && $('#list').textContent.includes('手录题');
+            $('#origins [data-library="作业台题库"]').click();
+            const selectSubject = subject => {
+              $('[data-menu=subject]').click();
+              $('[data-filter=subject][data-value="'+subject+'"]').click();
+              $('#done').click();
+            };
+            selectSubject('英语');
+            const english = count()===1 && $('.card').textContent.includes('已掌握');
+            $('#all').click();
+            selectSubject('语文');
+            const chinese = count()===1 && !$('#all').checked && !!$('[data-fetch]');
+            $('.card input').click();
+            $('#origins [data-library="已选"]').click();
+            selectSubject('英语');
+            $('#clear').click();
+            const mixed = count()===2 && $('#counter strong').textContent==='2';
+            $('#generate').click();
+            const loading = !$('#busy').hidden;
+            window.worksheet.receiveFigures([{
+              id:'workbench:q4',figures:[document.createElement('canvas').toDataURL()],solutionFigures:[]
+            }]);
+            window.worksheet.finish('');
+            for (let i=0; i<200 && $('[data-output=pdf]').disabled; i++) await new Promise(r=>setTimeout(r,10));
+            const paper = !$('#preview').hidden && !!$('#pages img') &&
+              $('#summary').textContent.includes('综合') && document.querySelectorAll('#pages .q').length===2;
+            $('#back').click();
+            $('#clearSelected').click();
+            const cleared = $('#generate').disabled;
             $('#library').click();
             window.worksheet.finish('网络错误');
             const failed = empty() && $('#list').textContent.includes('网络错误') && !$('#picker').inert;
+            const familyOnly = JSON.parse(json);
+            familyOnly.workbenchAvailable = false;
+            familyOnly.items = familyOnly.items.filter(m => m.libraries.includes('家庭错题本'));
+            window.worksheet.load(familyOnly);
+            const fallback = count()===2 && !$('#origins [data-library="作业台题库"]') &&
+              $('#origins [aria-pressed=true]').dataset.library==='家庭错题本';
             $('#library').click();
             window.worksheet.load({name:'家庭题库',library:true,items:[],batches:[]});
             window.worksheet.finish('');
-            const noItems = empty() && $('#list').textContent.includes('还没有数学错题');
+            const noItems = empty() && $('#list').textContent.includes('暂无题目');
             $('#demo').click();
-            return initial && cancelled && all && byDesk && byFamily && failed && noItems && $('#source').textContent.includes('演示题');
+            return {initial,cancelled,all,byDesk,byFamily,english,chinese,mixed,loading,paper,cleared,failed,fallback,noItems,
+              demo:$('#source').textContent.includes('演示题')};
             """, arguments: ["json": library.json], contentWorld: .page)
-        #expect(result as? Bool == true)
+        let stages = try #require(result as? [String: Bool])
+        for (stage, passed) in stages {
+            #expect(passed, "Failed worksheet transition: \(stage)")
+        }
         #expect(bridge.messages["library"] != nil)
         #expect(bridge.messages["cancelLibrary"] != nil)
+        #expect(bridge.messages["figures"]?["ids"] == #"["workbench:q4"]"#)
     }
 
     @Test func printEditorUndoesImageAlignmentAndResizingWithoutLeakingControls() async throws {

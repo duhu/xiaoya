@@ -34,9 +34,20 @@ const Paper = (() => {
   style.textContent = calibrated;
   document.head.append(style);
 
-  function origin(m) {
-    return [m.book || (m.source === '《学霸》' ? m.source : ''), m.pageNo && 'p' + m.pageNo,
-      m.questionNo && '第' + m.questionNo + '题'].filter(Boolean).join(' · ') || m.source || '数学';
+  function origin(m, mixed = false) {
+    const subject = m.subject || '未分类';
+    const number = m.questionNo && (/^第.+题$/.test(m.questionNo) ? m.questionNo : '第' + m.questionNo + '题');
+    const showSource = mixed || m.libraries?.includes('作业台') || m.source === '《学霸》' || (!m.pageNo && !number);
+    const book = m.book || (showSource ? m.source : '');
+    return [mixed && subject !== book && subject, book, m.pageNo && 'p' + m.pageNo, number]
+      .filter(Boolean).join(' · ') || subject;
+  }
+
+  function unitSummary(units) {
+    const all = units.join('、');
+    if (units.length <= 12 && all.length <= 88) return all;
+    const sample = units.slice(0, 3).join('、');
+    return (units.length > 3 && sample.length <= 70 ? sample + ' 等 ' : '共 ') + units.length + ' 个单元';
   }
 
   function node(tag, cls, text) {
@@ -92,10 +103,17 @@ const Paper = (() => {
     return m.answer || (m.solutionFigures?.length ? '见解答图' : placeholder);
   }
 
-  function question(m, i, o, heights) {
+  function promptText(text, preserveSpaces) {
+    const div = node('div', 'text', preserveSpaces ? text?.replace(/\r\n?/g, '\n') : text);
+    if (preserveSpaces) div.style.whiteSpace = 'pre-wrap';
+    return div;
+  }
+
+  function question(m, i, o, heights, mixed) {
     const block = node('section', 'q');
     block.dataset.index = i;
-    block.append(node('div', 'meta', (i + 1) + '．' + origin(m)), node('div', 'text', m.question));
+    const preserveSpaces = ['英语', '语文'].includes(m.subject);
+    block.append(node('div', 'meta', (i + 1) + '．' + origin(m, mixed)), promptText(m.question, preserveSpaces));
     if (o.image === '保持图片') addFigures(block, m, 'question');
     const space = node('div', 'space');
     if (heights.has(m.id)) space.style.height = heights.get(m.id) + 'mm';
@@ -108,14 +126,47 @@ const Paper = (() => {
     return block;
   }
 
-  function answer(m, i) {
+  function answer(m, i, mixed) {
     const block = node('div', 'ansblock');
     block.dataset.index = i;
-    block.append(node('b', '', (i + 1) + '．'), ' ');
+    block.append(node('b', '', (i + 1) + '．' + (mixed ? '（' + (m.subject || '未分类') + '）' : '')), ' ');
     block.append(...node('span', '', answerText(m, '（还没补答案）')).childNodes);
     if (m.reasons.length) block.append('　', node('span', 'mine', '错因：' + m.reasons.join('、')));
     addFigures(block, m, 'solution');
     return block;
+  }
+
+  // Only split text that cannot fit in a fresh column. Keep the editable question,
+  // its figures, answer space and inline solution together on the last fragment.
+  function takePassage(block, source, room) {
+    const [meta, text] = block.children;
+    if (text.offsetHeight < room / 2 || meta.offsetHeight > room / 2) return null;
+    const fragment = value => promptText(value, text.style.whiteSpace === 'pre-wrap');
+    const part = node('section', 'passage');
+    part.dataset.index = block.dataset.index;
+    part.append(meta.cloneNode(true), node('div', 'text'));
+    block.before(part);
+    // Leave several lines with the prompt instead of stranding just the last word.
+    const limit = Math.min(room, meta.offsetHeight + text.offsetHeight * .75);
+    let lo = 0, hi = source.length - 1;
+    while (lo < hi) {
+      const end = Math.ceil((lo + hi) / 2);
+      part.lastElementChild.replaceWith(fragment(source.slice(0, end)));
+      if (part.offsetHeight <= limit) lo = end;
+      else hi = end - 1;
+    }
+    // Prefer paragraph boundaries, then word or sentence breaks. Never split a grapheme.
+    if (!lo) { part.remove(); return null; }
+    const paragraph = source.lastIndexOf('\n', lo - 1) + 1;
+    const boundary = source.slice(0, lo).match(/[\s。！？；，][^\s。！？；，]{0,24}$/);
+    const cut = paragraph > lo * .7 ? paragraph : boundary ? boundary.index + 1 : lo;
+    const end = new Intl.Segmenter().segment(source).containing(cut).index;
+    if (!end) { part.remove(); return null; }
+    part.lastElementChild.replaceWith(fragment(source.slice(0, end)));
+    const rest = source.slice(end);
+    text.replaceWith(fragment(rest));
+    if (!meta.textContent.endsWith('（续）')) meta.append('（续）');
+    return {part, rest};
   }
 
   async function layout(items, o, heights, summary, figureEdits = new Map()) {
@@ -131,10 +182,13 @@ const Paper = (() => {
     const head = node('div', 'hdr');
     head.style.width = '688px';
     const units = [...new Set(items.map(m => m.topic).filter(Boolean))];
-    head.append(node('h1', '', '错题练习'), node('p', 'sub', summary + ' · 共 ' + items.length + ' 题'));
-    if (units.length) head.append(node('p', 'units', '单元：' + units.join('、')));
-    const qs = o.showQ ? items.map((m, i) => question(m, i, o, heights)) : [];
-    const ans = o.showA && (!o.showQ || o.answerPos === 'end') ? items.map(answer) : [];
+    const mixed = new Set(items.map(m => m.subject || '未分类')).size > 1;
+    const title = mixed ? '综合练习' : items.some(m => m.isMistake === false)
+      ? (items[0].subject || '综合') + '练习' : '错题练习';
+    head.append(node('h1', '', title), node('p', 'sub', summary + ' · 共 ' + items.length + ' 题'));
+    if (units.length) head.append(node('p', 'units', '单元：' + unitSummary(units)));
+    const qs = o.showQ ? items.map((m, i) => question(m, i, o, heights, mixed)) : [];
+    const ans = o.showA && (!o.showQ || o.answerPos === 'end') ? items.map((m, i) => answer(m, i, mixed)) : [];
     if (ans.length) {
       const title = node('div', 'ansblock');
       title.append(node('h2', '', '答案'));
@@ -156,19 +210,31 @@ const Paper = (() => {
       const sizes = new Map([...qs, ...ans].map(el => [el, el.offsetHeight + gap]));
       head.style.width = '';
       const sheets = [];
-      // Consume whole blocks down the left column, then the right. Answers start a new sheet.
+      // Flow down the left column, then the right. Answers start a new sheet.
       for (const group of [qs, ans]) {
         let cols = [], used = 0, capacity = 0;
+        function nextColumn() {
+          if (!cols.length || cols.length === count) {
+            cols = [];
+            sheets.push(cols);
+          }
+          cols.push([]);
+          capacity = available - (sheets.length === 1 ? headerHeight : 0);
+          used = 0;
+        }
         for (const block of group) {
-          const height = sizes.get(block);
-          if (!cols.length || used + height > capacity) {
-            if (!cols.length || cols.length === count) {
-              cols = [];
-              sheets.push(cols);
+          let height = sizes.get(block);
+          if (!cols.length || used + height > capacity) nextColumn();
+          if (group === qs && height > capacity) {
+            let source = items[block.dataset.index].question;
+            while (height > capacity) {
+              const split = takePassage(block, source, capacity - gap);
+              if (!split) break;
+              cols.at(-1).push(split.part);
+              source = split.rest;
+              nextColumn();
+              height = block.offsetHeight + gap;
             }
-            cols.push([]);
-            capacity = available - (sheets.length === 1 ? headerHeight : 0);
-            used = 0;
           }
           cols.at(-1).push(block);
           used += height;
@@ -190,14 +256,17 @@ const Paper = (() => {
       let error = '';
       for (const [i, page] of pages.entries()) {
         const limit = page.querySelector('.pfoot').getBoundingClientRect().top;
-        const invalid = [...page.querySelectorAll('.hdr, .q, .ansblock')].find(block =>
+        const invalid = [...page.querySelectorAll('.hdr, .passage, .q, .ansblock')].find(block =>
           block.getBoundingClientRect().bottom > limit || block.scrollWidth > block.clientWidth + 1);
         if (invalid) {
           invalid.classList.add('overflow');
           const number = invalid.dataset.index;
           const target = number == null ? '' : '第 ' + (Number(number) + 1) + ' 题';
           const detail = invalid.classList.contains('ansblock') ? '答案' : '内容';
-          error = '第 ' + (i + 1) + ' 页' + target + detail + '超出纸张，请缩短留白或调整栏数和字号。';
+          const hint = [count === 2 && '改用单栏', o.size === '大号' && '使用标准字号',
+            invalid.querySelector('.inline-ans') && '将答案放到卷末', invalid.querySelector('img') && '缩小配图',
+            invalid.querySelector('.space') && '缩短留白', '返回选题调整范围'].filter(Boolean).join('、');
+          error = '第 ' + (i + 1) + ' 页' + target + detail + '超出纸张，请尝试' + hint + '。';
           break;
         }
       }

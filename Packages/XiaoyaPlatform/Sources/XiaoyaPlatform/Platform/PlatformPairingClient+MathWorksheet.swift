@@ -9,7 +9,7 @@ extension PlatformPairingClient {
     /// The server selects the child from the device. Its childId is distinct
     /// from the opaque studyScope in the device's login response.
     public func fetchMathNotebook(scope: PlatformGrowthScope) async throws -> Data {
-        try await readMathWorksheet(binding: mathBinding(scope), path: "math/mistakes", label: "数学错题本")
+        try await readMathWorksheet(binding: mathBinding(scope), path: "math/mistakes", label: "家庭数学错题本")
     }
 
     private struct WorkbenchPage: Decodable {
@@ -20,17 +20,17 @@ extension PlatformPairingClient {
         let questions: [Question]
     }
 
-    /// Keep the original JSON for ExamCropKit. Its grading rules also consider
-    /// partial credit, the latest attempt and parent annotations.
+    /// Match the full workbench catalogue. ExamCropKit filters subjects and
+    /// grading states locally, including unpracticed and unclassified questions.
     public func fetchMathWorkbenchPages(scope: PlatformGrowthScope) async throws -> [Data] {
         let binding = try mathBinding(scope)
         let limit = 200
         let maxQuestions = 20_000
         let tooLarge = PlatformPairingError.rejected(
-            code: "MATH_WORKBENCH_TOO_LARGE", message: "作业台数学题库过大，无法一次读取。"
+            code: "MATH_WORKBENCH_TOO_LARGE", message: "作业台全科题库过大，无法一次读取。"
         )
         let invalidPage = PlatformPairingError.rejected(
-            code: "MATH_WORKBENCH_INVALID_PAGE", message: "作业台数学题库分页数据不完整，请刷新重试。"
+            code: "MATH_WORKBENCH_INVALID_PAGE", message: "作业台全科题库分页数据不完整，请刷新重试。"
         )
         var remainingBytes = 64 * 1024 * 1024
         var pages: [Data] = []
@@ -39,11 +39,9 @@ extension PlatformPairingClient {
         var offset = 0
         while true {
             let data = try await readMathWorksheet(
-                binding: binding, path: "question-bank/questions", label: "作业台数学题库",
+                binding: binding, path: "question-bank/questions", label: "作业台全科题库",
                 query: [
-                    URLQueryItem(name: "subject", value: "数学"),
                     URLQueryItem(name: "includeUnpracticedWorkbook", value: "true"),
-                    URLQueryItem(name: "gradingFilter", value: "all"),
                     URLQueryItem(name: "limit", value: String(limit)),
                     URLQueryItem(name: "offset", value: String(offset))
                 ]
@@ -72,10 +70,10 @@ extension PlatformPairingClient {
 
     public func fetchMathAsset(relativePath: String, scope: PlatformGrowthScope) async throws -> Data {
         guard relativePath.wholeMatch(of: #/assets/[0-9a-f]{2}/[0-9a-f]{64}\.(?:jpg|jpeg|png)/#) != nil else {
-            throw PlatformPairingError.rejected(code: "INVALID_MATH_ASSET", message: "错题配图路径无效。")
+            throw PlatformPairingError.rejected(code: "INVALID_MATH_ASSET", message: "题目配图路径无效。")
         }
         return try await readMathWorksheet(
-            binding: mathBinding(scope), path: "question-bank/\(relativePath)", label: "错题配图", image: true
+            binding: mathBinding(scope), path: "question-bank/\(relativePath)", label: "题目配图", image: true
         )
     }
 

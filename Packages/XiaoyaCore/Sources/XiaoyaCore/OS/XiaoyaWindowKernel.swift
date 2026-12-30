@@ -182,7 +182,7 @@ public enum XiaoyaBuiltInAppCatalog {
         XiaoyaAppDescriptor(
             id: XiaoyaBuiltInAppID.mathStudy,
             title: "小芽数学",
-            subtitle: "错题组卷与打印",
+            subtitle: "全科组卷与打印",
             symbol: "function",
             emblemText: "数",
             runtimeKind: .nativeInStage,

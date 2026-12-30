@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>小芽数学 · 错题组卷</title>
+<title>小芽数学 · 全科组卷</title>
 <style>/*WORKSHEET_STYLE*/</style>
 </head>
 <body>
@@ -21,7 +21,7 @@
   <header>
     <div class="row">
       <div class="mark"><svg><use href="#book"/></svg></div>
-      <div class="title"><h1>数学错题本</h1><div id="source" class="muted"></div></div>
+      <div class="title"><h1 id="bankTitle">选题组卷</h1><div id="source" class="muted"></div></div>
       <button id="library" hidden>家庭题库</button>
       <button id="historyButton" hidden><svg><use href="#history"/></svg>历史选题</button>
       <button id="choose"><svg><use href="#folder"/></svg>打开错题文件夹</button>
@@ -32,15 +32,16 @@
       <div id="filters"></div>
       <button id="clear" class="link">清除筛选</button>
       <label class="search"><svg><use href="#search"/></svg>
-        <input id="searchInput" type="search" aria-label="搜索错题" placeholder="搜题目、标签、出处">
+        <input id="searchInput" type="search" aria-label="搜索题目" placeholder="搜题目、标签、出处">
       </label>
     </div>
     <div id="menu" hidden></div>
   </header>
-  <section id="list" aria-label="可选错题"></section>
+  <section id="list" aria-label="可选题目"></section>
   <footer class="row">
-    <label class="all"><input type="checkbox" id="all">全选</label>
+    <label class="all"><input type="checkbox" id="all"><span id="allLabel">全选</span></label>
     <div id="counter" aria-live="polite"></div>
+    <button id="clearSelected" class="link" hidden>清空已选</button>
     <small id="tip" class="muted"></small>
     <button id="generate" class="primary">生成 A4 预览<svg><use href="#arrow"/></svg></button>
   </footer>

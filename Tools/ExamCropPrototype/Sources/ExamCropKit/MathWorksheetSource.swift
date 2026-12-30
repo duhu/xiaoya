@@ -6,11 +6,24 @@ import UniformTypeIdentifiers
 /// A read-only snapshot for one worksheet session, from child-scoped libraries or a local package.
 public struct MathWorksheetSource: Sendable {
     public let json: String
+    /// Accepts worksheet item IDs only. Device paths stay in this snapshot's native allowlist.
+    public let resolveFigures: (@Sendable ([String]) async throws -> String)?
 
     private struct LoadError: LocalizedError {
         let message: String
         var errorDescription: String? { message }
         init(_ message: String) { self.message = message }
+    }
+
+    private enum StudyStatus: String {
+        case unpracticed = "未练习"
+        case ungraded = "未批改"
+        case correct = "已答对"
+        case review = "待复习"
+        case reviewing = "待巩固"
+        case mastered = "已掌握"
+
+        var needsReview: Bool { self == .review || self == .reviewing }
     }
 
     private struct Mistake: Decodable {
@@ -32,9 +45,12 @@ public struct MathWorksheetSource: Sendable {
 
         // The device notebook already applies edits and extracts individual subquestions.
         // Replacing 'question' with the original stem would discard those changes.
-        func worksheetItem(id: String, figures: [String]) -> [String: Any] {
-            [
-                "id": id, "subject": "数学", "grade": grade ?? "", "term": term ?? "",
+        func worksheetItem(id: String, figures: [String], workbenchStatus: StudyStatus? = nil) -> [String: Any] {
+            let level = mastery ?? 0
+            let status = workbenchStatus ?? (level >= 3 ? .mastered : level >= 1 ? .reviewing : .review)
+            return [
+                "id": id, "subject": subject, "grade": grade ?? "", "term": term ?? "",
+                "isMistake": workbenchStatus == nil || status.needsReview, "studyStatus": status.rawValue,
                 "topic": topic ?? "", "book": book ?? "", "source": source ?? "",
                 "pageNo": pageNo ?? 0, "questionNo": questionNo ?? "", "question": question ?? "",
                 "answer": answer ?? "", "reasons": reasons ?? [], "tags": tags ?? [],
@@ -69,9 +85,10 @@ public struct MathWorksheetSource: Sendable {
             let solution: Solution?
         }
 
-        let id, subject: String
+        let id: String
+        let subject: String?
         let masteryStatus, latestGradingStatus, mistakeReason: String?
-        let revision, progressRevision: Int?
+        let revision, progressRevision, practiceCount: Int?
         let gradeStage, sheetTitle, bookId, displayNumber: String?
         let createdAt, examDate: String?
         let passageTitle, passageContent, stem, answerSummary, solution: String?
@@ -82,10 +99,15 @@ public struct MathWorksheetSource: Sendable {
         let figures: [Figure]?
         let structured: Structured?
 
-        var isActiveMistake: Bool {
-            subject == "数学" && masteryStatus != "mastered" &&
-                (masteryStatus == "wrong_active" || masteryStatus == "reviewing"
-                 || latestGradingStatus == "wrong" || latestGradingStatus == "partial")
+        var studyStatus: StudyStatus {
+            if masteryStatus == "mastered" { return .mastered }
+            if masteryStatus == "reviewing" { return .reviewing }
+            if masteryStatus == "wrong_active" || latestGradingStatus == "wrong"
+                || latestGradingStatus == "partial" { return .review }
+            if latestGradingStatus == "correct" { return .correct }
+            if (practiceCount ?? 0) > 0 || latestGradingStatus == "ungraded"
+                || latestGradingStatus == "pending" { return .ungraded }
+            return .unpracticed
         }
 
         private var createdMilliseconds: Int64? {
@@ -104,9 +126,11 @@ public struct MathWorksheetSource: Sendable {
                       !value.isEmpty else { return nil }
                 return value
             }
-            guard let stem = text(stem) else { return nil }
+            let stem = text(stem) ?? ""
             let passage = [passageTitle, passageContent].compactMap(text).filter { !stem.contains($0) }
-            let question = (passage + [stem] + (options ?? [])).joined(separator: "\n")
+            let question = (passage + [stem] + (options ?? [])).filter { !$0.isEmpty }.joined(separator: "\n")
+            guard text(question) != nil || figures?.contains(where: { $0.cleanAssetPath != nil }) == true
+            else { return nil }
             let stage = gradeStage ?? ""
             let grade = stage.firstMatch(of: /[一二三四五六]年级/).map { String($0.output) } ?? stage
             let term = stage.contains("上") ? "上册" : stage.contains("下") ? "下册" : ""
@@ -121,11 +145,11 @@ public struct MathWorksheetSource: Sendable {
             let diagrams = structured?.solution?.blocks?.filter { $0.type == "figure" }
             return Mistake(
                 id: "workbench:" + id, questionId: id, revision: revision, subNumber: 0,
-                sample: false, subject: subject, grade: grade, term: term,
+                sample: false, subject: text(subject) ?? "未分类", grade: grade, term: term,
                 topic: text(knowledgePoints?.first?.name) ?? sheetTitle,
                 book: text(bookId) == nil ? nil : source, source: source, questionNo: displayNumber,
-                pageNo: page, mastery: masteryStatus == "reviewing" ? 1 : 0,
-                question: question, answer: text(answerSummary) ?? text(solution), myAnswer: nil,
+                pageNo: page, mastery: studyStatus == .mastered ? 3 : studyStatus == .reviewing ? 1 : 0,
+                question: text(question) ?? "（见题图）", answer: text(answerSummary) ?? text(solution), myAnswer: nil,
                 reasons: text(mistakeReason).map { [$0] }, tags: labels, figures: nil,
                 figureScale: nil, createdAt: createdMilliseconds,
                 figureAssetPaths: figures?.compactMap(\.cleanAssetPath),
@@ -137,11 +161,17 @@ public struct MathWorksheetSource: Sendable {
         }
     }
 
-    private static func workbenchMistakes(_ pages: [Data], images: inout LibraryImages) throws -> [Mistake] {
+    private struct LibraryEntry {
+        let question: Mistake
+        // Family notebook entries, including mastered ones, remain in the mistake collection.
+        let workbenchStatus: StudyStatus?
+    }
+
+    private static func workbenchQuestions(_ pages: [Data], images: inout LibraryImages) throws -> [LibraryEntry] {
         var remaining = 64 * 1024 * 1024
         var order: [String] = []
         var versions: [String: (Int, Int)] = [:]
-        var active: [String: Mistake] = [:]
+        var questions: [String: LibraryEntry] = [:]
         for page in pages {
             try Task.checkCancellation()
             guard page.count <= remaining else { throw LoadError("作业台题库数据超过 64 MB。") }
@@ -152,9 +182,8 @@ public struct MathWorksheetSource: Sendable {
             for q in decoded.questions {
                 try Task.checkCancellation()
                 if let crop = q.rawCropAssetPath { images.exclude(crop) }
-                guard !q.id.isEmpty, q.subject == "数学" else { continue }
+                guard !q.id.isEmpty else { continue }
                 // A question can move across page boundaries while the bank is being read.
-                // A later progress revision can also remove a previously active mistake.
                 let version = (q.progressRevision ?? 0, q.revision ?? 0)
                 if let old = versions[q.id] {
                     guard version > old else { continue }
@@ -162,11 +191,11 @@ public struct MathWorksheetSource: Sendable {
                     order.append(q.id)
                 }
                 versions[q.id] = version
-                active[q.id] = q.isActiveMistake ? q.mistake() : nil
-                guard active.count <= 5_000 else { throw LoadError("作业台题库超过 5000 条错题。") }
+                questions[q.id] = q.mistake().map { LibraryEntry(question: $0, workbenchStatus: q.studyStatus) }
+                guard order.count <= 20_000 else { throw LoadError("作业台题库超过 20000 道题。") }
             }
         }
-        return order.compactMap { active[$0] }
+        return order.compactMap { questions[$0] }
     }
 
     private struct Batch: Decodable {
@@ -177,7 +206,7 @@ public struct MathWorksheetSource: Sendable {
     /// The host binds both responses and the asset loader to the same current child.
     public static func loadLibrary(
         data: Data, workbenchPages: [Data] = [], notice: String? = nil,
-        asset: @Sendable (String) async throws -> Data
+        asset: @escaping @Sendable (String) async throws -> Data
     ) async throws -> MathWorksheetSource {
         try Task.checkCancellation()
         guard data.count <= 32 * 1024 * 1024 else { throw LoadError("家庭题库数据超过 32 MB。") }
@@ -209,29 +238,36 @@ public struct MathWorksheetSource: Sendable {
 
         // Only a whole question can represent the same workbench entry. A family's
         // individual parts and independent handwritten entries keep their own identities.
-        let workbench: [Mistake]
+        let workbench: [LibraryEntry]
+        let workbenchAvailable: Bool
         let sourceNotice: String?
         do {
-            workbench = try workbenchMistakes(workbenchPages, images: &images)
+            workbench = try workbenchQuestions(workbenchPages, images: &images)
+            workbenchAvailable = !workbenchPages.isEmpty
             sourceNotice = notice
         } catch let error as LoadError where !entries.isEmpty {
             workbench = []
+            workbenchAvailable = false
             sourceNotice = "当前只展示家庭错题本。" + error.message
         }
-        let workbenchIDs = Set(workbench.compactMap(\.questionId))
+        let workbenchIDs = Set(workbench.compactMap(\.question.questionId))
         let wholeIDs = Set(entries.values.filter { ($0.subNumber ?? 0) == 0 }.compactMap(\.questionId))
-        let family = order.compactMap { entries[$0] }
-        let extras = workbench.filter { !wholeIDs.contains($0.questionId ?? "") }
+        let family = order.compactMap { entries[$0] }.map { LibraryEntry(question: $0, workbenchStatus: nil) }
+        let extras = workbench.filter { !wholeIDs.contains($0.question.questionId ?? "") }
+        // The snapshot contains all exclusions, but no cached bytes or consumed image budget.
+        let imagePolicy = images
+        var deferred: [String: FigurePlan] = [:]
         var items: [[String: Any]] = []
-        for (index, m) in (family + extras).enumerated() {
+        for entry in family + extras {
             try Task.checkCancellation()
+            let m = entry.question
             guard let id = m.id else { continue }
-            let figures = try await images.resolve(paths: m.figureAssetPaths, inline: m.figures, asset: asset)
-            let solutions = try await images.resolve(
-                paths: m.solutionFigureAssetPaths, inline: m.solutionFigures, asset: asset
-            )
-            var item = m.worksheetItem(id: id, figures: figures.values)
-            var libraries = index < family.count ? ["家庭错题本"] : []
+            let plan = FigurePlan(m)
+            let delay = entry.workbenchStatus?.needsReview == false && (plan.hasQuestion || plan.hasSolution)
+            if delay { deferred[id] = plan }
+            let resolved = delay ? nil : try await images.load(plan, id: id, asset: asset)
+            var item = m.worksheetItem(id: id, figures: resolved?.figures ?? [], workbenchStatus: entry.workbenchStatus)
+            var libraries = entry.workbenchStatus == nil ? ["家庭错题本"] : []
             if (m.subNumber ?? 0) == 0, let qid = m.questionId, workbenchIDs.contains(qid) {
                 libraries.append("作业台")
             }
@@ -239,19 +275,61 @@ public struct MathWorksheetSource: Sendable {
             item["questionId"] = m.questionId
             item["revision"] = m.revision
             item["subNumber"] = m.subNumber ?? 0
-            item["solutionFigures"] = solutions.values
-            item["missingFigure"] = m.missingFigure == true || figures.missing
-            item["missingSolutionFigure"] = m.missingSolutionFigure == true || solutions.missing
-                || (solutions.values.isEmpty && m.answer?.contains("见解答图") == true)
+            item["hasQuestionFigure"] = plan.hasQuestion
+            item["hasSolutionFigure"] = plan.hasSolution
+            item["deferredFigures"] = delay
+            item["solutionFigures"] = resolved?.solutionFigures ?? []
+            item["missingFigure"] = resolved?.missingFigure ?? plan.missingFigure
+            item["missingSolutionFigure"] = resolved?.missingSolutionFigure ?? plan.missingSolutionFigure
             items.append(item)
         }
         try Task.checkCancellation()
-        let name = workbenchPages.isEmpty ? "家庭题库" : "数学错题库"
-        var payload: [String: Any] = ["name": name, "library": true, "items": items, "batches": []]
+        let name = workbenchAvailable ? "综合题库" : "家庭题库"
+        var payload: [String: Any] = [
+            "name": name, "library": true, "workbenchAvailable": workbenchAvailable, "items": items, "batches": []
+        ]
         payload["notice"] = sourceNotice
         let result = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         try Task.checkCancellation()
-        return MathWorksheetSource(json: String(decoding: result, as: UTF8.self))
+        let json = String(decoding: result, as: UTF8.self)
+        guard !deferred.isEmpty else { return MathWorksheetSource(json: json, resolveFigures: nil) }
+        return MathWorksheetSource(json: json) { [deferred] ids in
+            try Task.checkCancellation()
+            var batch = imagePolicy
+            var seen = Set<String>()
+            var output: [ResolvedFigures] = []
+            for id in ids {
+                try Task.checkCancellation()
+                guard let plan = deferred[id], seen.insert(id).inserted else { continue }
+                output.append(try await batch.load(plan, id: id, asset: asset))
+            }
+            let data = try JSONEncoder().encode(output)
+            try Task.checkCancellation()
+            return String(decoding: data, as: UTF8.self)
+        }
+    }
+
+    private struct FigurePlan: Sendable {
+        let paths, solutions, inline, solutionInline: [String]?
+        let missingFigure, missingSolutionFigure, requiresSolution: Bool
+        var hasQuestion: Bool { paths?.isEmpty == false || inline?.isEmpty == false }
+        var hasSolution: Bool { solutions?.isEmpty == false || solutionInline?.isEmpty == false }
+
+        init(_ question: Mistake) {
+            paths = question.figureAssetPaths
+            solutions = question.solutionFigureAssetPaths
+            inline = question.figures
+            solutionInline = question.solutionFigures
+            missingFigure = question.missingFigure == true
+            missingSolutionFigure = question.missingSolutionFigure == true
+            requiresSolution = question.answer?.contains("见解答图") == true
+        }
+    }
+
+    private struct ResolvedFigures: Encodable {
+        let id: String
+        let figures, solutionFigures: [String]
+        let missingFigure, missingSolutionFigure: Bool
     }
 
     /// Cache and budgets are confined to this request, including failures. No files are written.
@@ -275,6 +353,19 @@ public struct MathWorksheetSource: Sendable {
             let prefix = "/api/v1/admin/question-bank/"
             let path = shot.hasPrefix(prefix) ? String(shot.dropFirst(prefix.count)) : shot
             if let key = Self.assetKey(path) { blocked.insert(key) }
+        }
+
+        mutating func load(
+            _ plan: FigurePlan, id: String, asset: @Sendable (String) async throws -> Data
+        ) async throws -> ResolvedFigures {
+            let question = try await resolve(paths: plan.paths, inline: plan.inline, asset: asset)
+            let solution = try await resolve(paths: plan.solutions, inline: plan.solutionInline, asset: asset)
+            return ResolvedFigures(
+                id: id, figures: question.values, solutionFigures: solution.values,
+                missingFigure: plan.missingFigure || question.missing,
+                missingSolutionFigure: plan.missingSolutionFigure || solution.missing
+                    || (solution.values.isEmpty && plan.requiresSolution)
+            )
         }
 
         mutating func resolve(
@@ -408,7 +499,7 @@ public struct MathWorksheetSource: Sendable {
             "batches": batches.map { ["at": $0.at, "ids": $0.ids] as [String: Any] }
         ]
         let data = try JSONSerialization.data(withJSONObject: content, options: [.sortedKeys])
-        return MathWorksheetSource(json: String(decoding: data, as: UTF8.self))
+        return MathWorksheetSource(json: String(decoding: data, as: UTF8.self), resolveFigures: nil)
     }
 
     private static func isDirectory(_ url: URL) throws -> Bool {

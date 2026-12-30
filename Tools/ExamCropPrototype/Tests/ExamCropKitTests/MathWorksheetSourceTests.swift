@@ -43,7 +43,8 @@ struct MathWorksheetSourceTests {
         }
         let result = try #require(JSONSerialization.jsonObject(with: Data(snapshot.json.utf8)) as? [String: Any])
         #expect(result["notice"] == nil)
-        #expect(result["name"] as? String == "数学错题库")
+        #expect(result["name"] as? String == "综合题库")
+        #expect(result["workbenchAvailable"] as? Bool == true)
         let items = try #require(result["items"] as? [[String: Any]])
         try #require(items.count == 6)
         #expect(items.compactMap { $0["id"] as? String } == ["m1", "m2", "m3", "m4", "m5", "workbench:q2"])
@@ -52,7 +53,10 @@ struct MathWorksheetSourceTests {
         #expect(items[0]["question"] as? String == "家庭修订")
         #expect(items[0]["answer"] as? String == "修订答案")
         #expect(items[0]["revision"] as? Int == 3)
-        #expect(items[1...4].allSatisfy { $0["libraries"] as? [String] == ["家庭错题本"] })
+        #expect(items[1...3].allSatisfy { $0["libraries"] as? [String] == ["家庭错题本"] })
+        #expect(items[4]["libraries"] as? [String] == ["家庭错题本", "作业台"])
+        #expect(items[4]["studyStatus"] as? String == "已掌握")
+        #expect(items.allSatisfy { $0["isMistake"] as? Bool == true })
         #expect(items[5]["libraries"] as? [String] == ["作业台"])
         #expect(items[5]["subNumber"] as? Int == 0)
         #expect(items[5]["questionId"] as? String == "q2")
@@ -60,7 +64,7 @@ struct MathWorksheetSourceTests {
         #expect(!snapshot.json.contains("作业台原题"))
     }
 
-    @Test func workbenchKeepsOnlyCurrentMathMistakesAndSupportsFamilyFallback() async throws {
+    @Test func workbenchKeepsAllSubjectsAndDistinguishesReviewFromUnpracticed() async throws {
         let family = try libraryData([])
         let first = try workbenchPage([
             ["id": "a", "subject": "数学", "stem": "甲", "masteryStatus": "wrong_active"],
@@ -71,7 +75,11 @@ struct MathWorksheetSourceTests {
             ["id": "f", "subject": "数学", "stem": "未练", "latestGradingStatus": "ungraded"],
             ["id": "g", "subject": "英语", "stem": "非数学", "masteryStatus": "wrong_active"],
             ["id": "h", "subject": "数学", "stem": "往期", "latestGradingStatus": "partial", "progressRevision": 1],
-            ["id": "i", "subject": "数学", "stem": "已掌握", "latestGradingStatus": "partial", "masteryStatus": "mastered"]
+            ["id": "i", "subject": "数学", "stem": "已掌握", "latestGradingStatus": "partial", "masteryStatus": "mastered"],
+            ["id": "j", "subject": " 语文 ", "stem": "甲", "passageTitle": "课文", "passageContent": "读一读",
+             "options": ["一", "二"], "practiceCount": 0],
+            ["id": "k", "subject": "  ", "stem": "甲"],
+            ["id": "l", "stem": "", "passageContent": "补全句子", "options": ["AB", "CD"]]
         ])
         let second = try workbenchPage([
             ["id": "h", "subject": "数学", "stem": "已掌握", "masteryStatus": "mastered", "progressRevision": 2],
@@ -80,10 +88,22 @@ struct MathWorksheetSourceTests {
         let snapshot = try await MathWorksheetSource.loadLibrary(data: family, workbenchPages: [first, second, first]) { _ in Data() }
         let result = try #require(JSONSerialization.jsonObject(with: Data(snapshot.json.utf8)) as? [String: Any])
         let items = try #require(result["items"] as? [[String: Any]])
-        #expect(items.compactMap { $0["questionId"] as? String } == ["a", "b", "c", "d"])
-        #expect(items.compactMap { $0["question"] as? String } == ["甲", "乙", "新题干", "丁"])
-        #expect(items.compactMap { $0["mastery"] as? Int } == [0, 1, 0, 0])
+        try #require(items.count == 12)
+        #expect(items.compactMap { $0["questionId"] as? String } == Array("abcdefghijkl").map(String.init))
+        #expect(items.compactMap { $0["question"] as? String } == [
+            "甲", "乙", "新题干", "丁", "已对", "未练", "非数学", "已掌握", "已掌握", "课文\n读一读\n甲\n一\n二", "甲", "补全句子\nAB\nCD"
+        ])
+        #expect(items.compactMap { $0["studyStatus"] as? String } == [
+            "待复习", "待巩固", "待复习", "待复习", "已答对", "未批改", "待复习", "已掌握", "已掌握", "未练习", "未练习", "未练习"
+        ])
+        #expect(items.filter { $0["isMistake"] as? Bool == true }.compactMap { $0["questionId"] as? String }
+                == ["a", "b", "c", "d", "g"])
+        #expect(items[6]["subject"] as? String == "英语")
+        #expect(items[9]["subject"] as? String == "语文")
+        #expect(items[10]["subject"] as? String == "未分类")
+        #expect(items[11]["subject"] as? String == "未分类")
         #expect(items.allSatisfy { $0["libraries"] as? [String] == ["作业台"] })
+        #expect(snapshot.resolveFigures == nil)
         let fallback = try await MathWorksheetSource.loadLibrary(data: family, notice: "已显示家庭错题") { _ in Data() }
         let partial = try #require(JSONSerialization.jsonObject(with: Data(fallback.json.utf8)) as? [String: Any])
         #expect(partial["notice"] as? String == "已显示家庭错题")
@@ -95,6 +115,9 @@ struct MathWorksheetSourceTests {
             data: retained, workbenchPages: [first, Data("{}".utf8)]
         ) { _ in Data() }
         #expect(familyOnly.json.contains("只展示家庭错题本"))
+        let fallbackData = try #require(JSONSerialization.jsonObject(with: Data(familyOnly.json.utf8)) as? [String: Any])
+        #expect(fallbackData["workbenchAvailable"] as? Bool == false)
+        #expect(fallbackData["name"] as? String == "家庭题库")
         #expect(familyOnly.json.contains("保留这道题"))
         #expect(!familyOnly.json.contains("workbench:a"))
     }
@@ -129,7 +152,7 @@ struct MathWorksheetSourceTests {
         #expect(await loader.requests == ["assets/" + diagram, key])
         let result = try #require(JSONSerialization.jsonObject(with: Data(snapshot.json.utf8)) as? [String: Any])
         let items = try #require(result["items"] as? [[String: Any]])
-        try #require(items.count == 2)
+        try #require(items.count == 3)
         let first = items[0]
         #expect(first["grade"] as? String == "三年级")
         #expect(first["term"] as? String == "上册")
@@ -145,6 +168,7 @@ struct MathWorksheetSourceTests {
         #expect(first["createdAt"] as? Int64 == 1_704_067_200_125)
         #expect(first["figures"] as? [String] == [png])
         #expect(first["solutionFigures"] as? [String] == [jpg])
+        #expect(first["deferredFigures"] as? Bool == false)
         #expect(first["missingFigure"] as? Bool == false)
         #expect(first["missingSolutionFigure"] as? Bool == false)
         let second = items[1]
@@ -159,6 +183,116 @@ struct MathWorksheetSourceTests {
         #expect(second["missingSolutionFigure"] as? Bool == true)
         #expect(!snapshot.json.contains("example.invalid"))
         #expect(!snapshot.json.contains("assets/"))
+    }
+
+    @Test func onlyLoadsSelectedDeferredDiagramsAndNeverAcceptsPathsFromWebKit() async throws {
+        let loader = ImageLoader()
+        let png = try picture(.png, side: 4)
+        let bytes = try #require(Data(base64Encoded: String(png.split(separator: ",")[1])))
+        func key(_ pair: String) -> String { "assets/\(pair)/" + String(repeating: pair, count: 32) + ".png" }
+        let early = key("aa"), later = key("bb"), answer = key("cc"), raw = key("dd"), photo = key("ee")
+        let family = try libraryData([
+            ["id": "family", "subject": "数学", "question": "错题", "answerShotAssetPath": photo,
+             "figureAssetPaths": [early]]
+        ])
+        let page = try workbenchPage([
+            ["id": "a", "subject": "语文", "stem": "题目", "figures": [["cleanAssetPath": later]],
+             "structured": ["solution": ["blocks": [["type": "figure", "assetPath": answer]]]]],
+            ["id": "b", "subject": "英语", "stem": "题目", "latestGradingStatus": "correct",
+             "figures": [["cleanAssetPath": later], ["cleanAssetPath": raw], ["cleanAssetPath": photo],
+                         ["cleanAssetPath": "https://example.invalid/image"], ["cleanAssetPath": "../photo"]]],
+            ["id": "c", "subject": "数学", "stem": "错题", "latestGradingStatus": "wrong",
+             "figures": [["cleanAssetPath": early]], "rawCropAssetPath": String(raw.dropFirst("assets/".count))],
+            ["id": "d", "subject": "数学", "stem": "附解答图", "masteryStatus": "mastered", "answerSummary": "见解答图",
+             "structured": ["solution": ["blocks": [["type": "figure", "assetPath": answer]]]]]
+        ])
+        let snapshot = try await MathWorksheetSource.loadLibrary(data: family, workbenchPages: [page]) { path in
+            try await loader.load(path, bytes: bytes)
+        }
+        #expect(await loader.requests == [early])
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(snapshot.json.utf8)) as? [String: Any])
+        let items = try #require(payload["items"] as? [[String: Any]])
+        try #require(items.count == 5)
+        #expect(items.compactMap { $0["deferredFigures"] as? Bool } == [false, true, true, false, true])
+        #expect(items.compactMap { $0["hasQuestionFigure"] as? Bool } == [true, true, true, true, false])
+        #expect(items.compactMap { $0["hasSolutionFigure"] as? Bool } == [false, true, false, false, true])
+        #expect(items[1]["figures"] as? [String] == [])
+        #expect(items[1]["solutionFigures"] as? [String] == [])
+        #expect(items[3]["figures"] as? [String] == [png])
+        #expect(items[4]["missingSolutionFigure"] as? Bool == false)
+        #expect(!snapshot.json.contains("example.invalid"))
+        #expect(!snapshot.json.contains(String(repeating: "bb", count: 32)))
+        let resolve = try #require(snapshot.resolveFigures)
+        #expect(try await resolve(["unknown", "family", raw, answer, "workbench:c"]) == "[]")
+        let limited = try await resolve(["workbench:b", "workbench:b", photo])
+        #expect(await loader.requests == [early, later])
+        let one = try #require(JSONSerialization.jsonObject(with: Data(limited.utf8)) as? [[String: Any]])
+        #expect(one.count == 1)
+        #expect(one.first?["figures"] as? [String] == [png])
+        #expect(one.first?["missingFigure"] as? Bool == true)
+        let selected = try await resolve(["workbench:d", "workbench:a"])
+        #expect(await loader.requests == [early, later, answer, later])
+        let results = try #require(JSONSerialization.jsonObject(with: Data(selected.utf8)) as? [[String: Any]])
+        #expect(results.compactMap { $0["id"] as? String } == ["workbench:d", "workbench:a"])
+        #expect(results.allSatisfy { $0["missingSolutionFigure"] as? Bool == false && $0["solutionFigures"] as? [String] == [png] })
+        #expect(results.last?["figures"] as? [String] == [png])
+        #expect(!selected.contains(String(repeating: "cc", count: 32)))
+        let keys: Set<String> = ["id", "figures", "solutionFigures", "missingFigure", "missingSolutionFigure"]
+        #expect(results.allSatisfy { Set($0.keys) == keys })
+    }
+
+    @Test func deferredLoadsValidateImagesAndPropagateCancellation() async throws {
+        let key = "assets/ab/" + String(repeating: "ab", count: 32) + ".jpg"
+        let page = try workbenchPage([["id": "q", "subject": "英语", "stem": "题目", "figures": [["cleanAssetPath": key]]]])
+        let family = try libraryData([])
+        let bad = try await MathWorksheetSource.loadLibrary(data: family, workbenchPages: [page]) { _ in Data([0]) }
+        let resolve = try #require(bad.resolveFigures)
+        let bytes = try await resolve(["workbench:q"])
+        let result = try #require(JSONSerialization.jsonObject(with: Data(bytes.utf8)) as? [[String: Any]])
+        #expect(result.first?["missingFigure"] as? Bool == true)
+        #expect(result.first?["figures"] as? [String] == [])
+        let stopped = try await MathWorksheetSource.loadLibrary(data: family, workbenchPages: [page]) { _ in
+            throw URLError(.cancelled)
+        }
+        let cancelled = try #require(stopped.resolveFigures)
+        await #expect(throws: CancellationError.self) { try await cancelled(["workbench:q"]) }
+    }
+
+    @Test func fullPaginatedBankCountsWholesOnceAndResetsImageLimitPerSelection() async throws {
+        let loader = ImageLoader()
+        let originals: [[String: Any]] = (0..<692).map { index in
+            let path = "assets/00/" + String(format: "%064d", index) + ".png"
+            return ["id": "q\(index)", "subject": index < 678 ? "数学" : "语文", "stem": "同名题",
+                    "figures": [["cleanAssetPath": path]]]
+        }
+        let pages = try stride(from: 0, to: originals.count, by: 200).map { offset in
+            try workbenchPage(Array(originals.dropFirst(offset).prefix(200)))
+        }
+        let records: [[String: Any]] = (0..<24).map { index in
+            ["id": "m\(index)", "subject": "数学", "questionId": "q\(index)",
+             "subNumber": index < 11 ? 0 : 1, "question": "已修订"]
+        }
+        let source = try await MathWorksheetSource.loadLibrary(data: libraryData(records), workbenchPages: pages) { path in
+            try await loader.load(path, bytes: nil)
+        }
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(source.json.utf8)) as? [String: Any])
+        let rows = try #require(payload["items"] as? [[String: Any]])
+        #expect(rows.count == 705)
+        #expect(rows.filter { $0["isMistake"] as? Bool == true }.count == 24)
+        #expect(rows.filter { $0["subject"] as? String == "语文" }.count == 14)
+        #expect(rows.filter { ($0["libraries"] as? [String])?.contains("作业台") == true }.count == 692)
+        #expect(rows.filter { ($0["libraries"] as? [String])?.count == 2 }.count == 11)
+        #expect(await loader.requests.isEmpty)
+        let resolve = try #require(source.resolveFigures)
+        let ids = rows.filter { $0["deferredFigures"] as? Bool == true }.compactMap { $0["id"] as? String }
+        try #require(ids.count == 681)
+        let first = try await resolve(Array(ids.prefix(513)))
+        let batch = try #require(JSONSerialization.jsonObject(with: Data(first.utf8)) as? [[String: Any]])
+        #expect(batch.count == 513)
+        #expect(batch.allSatisfy { $0["missingFigure"] as? Bool == true })
+        #expect(await loader.requests.count == 512)
+        _ = try await resolve([ids[512]])
+        #expect(await loader.requests.count == 513)
     }
 
     @Test func libraryUsesMistakeIDsAndEditedPartsWithoutReturningPrivateFields() async throws {

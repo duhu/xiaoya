@@ -113,7 +113,7 @@ enum MathWorksheetPDF {
               if (Math.abs(r.width - 210*96/25.4) > 1 || Math.abs(r.height - 297*96/25.4) > 1)
                 return '第 ' + (rects.length+1) + ' 页不是 A4 尺寸';
               const bottom = page.querySelector('.pfoot')?.getBoundingClientRect().top ?? r.bottom;
-              const clipped = [...page.querySelectorAll('.hdr, .q, .ansblock')].some(block =>
+              const clipped = [...page.querySelectorAll('.hdr, .passage, .q, .ansblock')].some(block =>
                 block.getBoundingClientRect().bottom > bottom || block.scrollWidth > block.clientWidth + 1);
               if (clipped || page.scrollWidth > page.clientWidth+1 || page.scrollHeight > page.clientHeight+1)
                 return '第 ' + (rects.length+1) + ' 页内容溢出';

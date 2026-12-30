@@ -7,8 +7,8 @@
   const escape = v => String(v ?? '').replace(/[&<>"']/g,
     ch => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch]));
   const distinct = values => [...new Set(values.filter(Boolean))];
-  const status = m => m.mastery >= 3 ? '已掌握' : m.mastery >= 1 ? '待巩固' : '待复习';
-  const dimensions = {time:'时间', source:'来源', grade:'年级', term:'册次', topic:'单元', status:'掌握程度', reason:'错因'};
+  const status = m => m.studyStatus || (m.mastery >= 3 ? '已掌握' : m.mastery >= 1 ? '待巩固' : '待复习');
+  const dimensions = {subject:'科目',time:'时间', source:'来源', grade:'年级', term:'册次', topic:'单元', status:'掌握程度', reason:'错因'};
   const panels = {time:['time'], source:['source'], grade:['grade','term'], topic:['topic'], status:['status','reason']};
   const fixed = {
     time:['7天内','30天内','本学期'], grade:['一年级','二年级','三年级','四年级','五年级','六年级'],
@@ -28,7 +28,7 @@
   let heights = new Map(), figureEdits = new Map();
   const undoStack = [], redoStack = [];
   let zoom = 1, manualZoom = false, dragIndex = null, resize = null, timer;
-  let selectedFigure = null, figureGesture = null;
+  let selectedFigure = null, figureGesture = null, pendingFigures = null;
 
   // Question text and image data are immutable. History holds references and layout values only.
   function snapshot(label) {
@@ -85,6 +85,18 @@
   function finish(message) {
     $('busy').hidden = true;
     $('picker').inert = $('preview').inert = false;
+    if (pendingFigures) {
+      const {rows,complete} = pendingFigures;
+      pendingFigures = null;
+      if (!rows) return toast(message || '已停止读取题图，已保留选题');
+      const byID = new Map(rows.map(row => [row.id,row]));
+      for (const item of source.items) {
+        const row = byID.get(item.id);
+        if (row && item.deferredFigures) Object.assign(item,row,{deferredFigures:false});
+      }
+      complete();
+      return;
+    }
     if (source.pending) {
       source.pending = false;
       source.error = message || '已停止读取，点「刷新题库」重试。';
@@ -95,16 +107,27 @@
   }
   function send(request) {
     if (!$('busy').hidden) return;
-    $('busyMessage').textContent = request.action === 'library' ? '正在读取数学错题和配图…' :
+    $('busyMessage').textContent = request.action === 'library' ? '正在读取作业台题库和家庭错题…' :
+      request.action === 'figures' ? '正在载入所选题目的配图…' :
       request.action === 'choose' ? '正在打开错题文件夹…' : '正在准备试卷…';
-    $('cancelLibrary').hidden = request.action !== 'library';
+    $('cancelLibrary').hidden = !['library','figures'].includes(request.action);
     $('cancelLibrary').disabled = false;
     $('busy').hidden = false;
     $('picker').inert = $('preview').inert = true;
     bridge.postMessage(request);
   }
+  function loadFigures(rows,complete) {
+    const ids = rows.filter(m => m.deferredFigures).map(m => m.id);
+    if (!ids.length) return complete();
+    if (!$('busy').hidden) return;
+    pendingFigures = {complete};
+    send({action:'figures',ids:JSON.stringify(ids)});
+  }
+  function receiveFigures(rows) {
+    if (pendingFigures && Array.isArray(rows)) pendingFigures.rows = rows;
+  }
   $('cancelLibrary').onclick = () => {
-    if (!source.pending || $('busy').hidden) return;
+    if (!(source.pending || pendingFigures) || $('busy').hidden) return;
     $('cancelLibrary').disabled = true;
     $('busyMessage').textContent = '正在取消…';
     bridge.postMessage({action:'cancelLibrary'});
@@ -140,15 +163,19 @@
   }
   function load(data) {
     source = data;
-    source.items.sort((a,b) => a.pageNo - b.pageNo || a.questionNo.localeCompare(b.questionNo));
-    $('source').textContent = (data.library ? '数学题库' : data.name) + (data.pending ? '' : ' · ' + data.items.length + ' 道数学题') +
+    checked = new Set();
+    const compareNumbers = new Intl.Collator('zh-Hans',{numeric:true}).compare;
+    source.items.sort((a,b) => a.pageNo - b.pageNo || (source.library ?
+      compareNumbers(a.questionNo,b.questionNo) : a.questionNo.localeCompare(b.questionNo)));
+    $('bankTitle').textContent = data.library ? '选题组卷' : '数学错题本';
+    $('source').textContent = (data.library ? '当前孩子' : data.name) + (data.pending ? '' : ' · 共 ' + data.items.length + ' 题') +
       (data.library ? ' · 只读' : ' · 本机只读');
     $('libraryNotice').hidden = !data.notice;
     $('libraryNotice').textContent = data.notice || '';
     $('library').hidden = !hasLibrary;
     $('library').textContent = data.library ? '刷新题库' : '返回题库';
     $('historyButton').hidden = !data.batches.length;
-    opts.image = imagePreference ?? (data.library && data.items.some(m => m.figures.length) ? '保持图片' : defaults.image);
+    opts.image = imagePreference ?? (data.library && data.items.some(m => m.hasQuestionFigure || m.figures.length) ? '保持图片' : defaults.image);
     resetFilters(!data.library);
   }
   function openLibrary() {
@@ -156,8 +183,9 @@
     load({library:true, pending:true, name:'家庭题库', items:[], batches:[]});
     send({action:'library'});
   }
-  function resetFilters(initial = false) {
-    filters = {library:'', ...Object.fromEntries(Object.keys(dimensions).map(k => [k,'']))};
+  function resetFilters(initial = false, library = '') {
+    if (source.library && !library) library = source.workbenchAvailable === false ? '家庭错题本' : '作业台题库';
+    filters = {library, ...Object.fromEntries(Object.keys(dimensions).map(k => [k,'']))};
     if (initial) {
       filters.grade = mostCommon('grade');
       filters.term = mostCommon('term');
@@ -167,12 +195,14 @@
     refilter();
   }
   function matches(m, f) {
-    if (f.library && !m.libraries?.includes(f.library)) return false;
+    if (f.library === '错题' && !m.isMistake) return false;
+    if (f.library === '家庭错题本' && !m.libraries?.includes(f.library)) return false;
+    if (f.library === '已选' && !checked.has(m.id)) return false;
     const now = new Date();
     const termStart = new Date(now.getFullYear() - (now.getMonth() === 0 ? 1 : 0),
       now.getMonth() === 0 || now.getMonth() >= 8 ? 8 : 1, 1);
     if (f.time && m.createdAt < (f.time === '本学期' ? +termStart : +now - day * parseInt(f.time))) return false;
-    if (['source','grade','term','topic'].some(k => f[k] && m[k] !== f[k])) return false;
+    if (['subject','source','grade','term','topic'].some(k => f[k] && m[k] !== f[k])) return false;
     if (f.reason && !m.reasons.includes(f.reason)) return false;
     if (f.status && status(m) !== f.status) return false;
     const q = $('searchInput').value.trim().toLowerCase();
@@ -183,23 +213,29 @@
     selectedBatch = null;
     batchOrder = [];
     visible = source.items.filter(m => matches(m,filters));
-    checked = new Set(visible.map(m => m.id));
+    if (!source.library) checked = new Set(visible.map(m => m.id));
     renderFilters();
     renderList();
   }
-  function renderFilters() {
-    const origins = $('origins');
-    origins.hidden = !(source.library && source.items.length);
-    if (!origins.hidden) {
-      const available = source.items.filter(m => matches(m,{...filters,library:''}));
-      const merged = available.filter(m => m.libraries?.length>1).length;
-      origins.innerHTML = ['', '作业台', '家庭错题本'].map(library => {
-        const count = library ? available.filter(m => m.libraries?.includes(library)).length : available.length;
-        return `<button data-library="${library}" aria-pressed="${filters.library===library}">
-          ${library || '全部'}<span>${count}</span></button>`;
-      }).join('') + (merged ? '<small>已合并 '+merged+' 道重复题</small>' : '');
+  function renderOrigins() {
+    const root = $('origins');
+    root.hidden = !(source.library && source.items.length);
+    if (root.hidden) return;
+    const groups = [
+      ['家庭错题本',source.items.filter(m => m.libraries?.includes('家庭错题本')).length],
+      ['已选',checked.size]
+    ];
+    if (source.workbenchAvailable !== false) {
+      groups.unshift(['作业台题库',source.items.length], ['错题',source.items.filter(m => m.isMistake).length]);
     }
-    $('filters').innerHTML = Object.entries(panels).map(([key,fields]) => {
+    root.innerHTML = groups.map(([label,count]) =>
+      `<button data-library="${label}" aria-pressed="${filters.library===label}">${label}<span>${count}</span></button>`
+    ).join('') + '<small>当前 '+visible.length+' 题</small>';
+  }
+  function renderFilters() {
+    renderOrigins();
+    const groups = source.library ? [['subject',['subject']], ...Object.entries(panels)] : Object.entries(panels);
+    $('filters').innerHTML = groups.map(([key,fields]) => {
       const selected = fields.map(k => filters[k]).filter(Boolean).join(key === 'grade' ? '' : ' · ');
       const label = selected && selected.length <= 7 ? selected : dimensions[key];
       return `<button data-menu="${key}" aria-expanded="${menu===key}" class="${selected?'on':''}"
@@ -220,10 +256,20 @@
     if (filters) renderFilters();
   }
   function renderMenu() {
-    $('menu').innerHTML = panels[menu].map(k => {
-      const values = distinct([...(fixed[k] || []), ...source.items.flatMap(m => k === 'reason' ? m.reasons : m[k])]);
+    const fields = menu === 'subject' ? ['subject'] : panels[menu];
+    $('menu').innerHTML = fields.map(k => {
+      const otherFilters = {...filters, [k]:''};
+      const counts = new Map((fixed[k] || []).map(value => [value,0]));
+      let total = 0;
+      for (const m of source.items) {
+        const included = matches(m,otherFilters);
+        if (included) total++;
+        const values = k === 'reason' ? distinct(m.reasons) : [k === 'status' ? status(m) : m[k]];
+        for (const value of values) if (value) counts.set(value,(counts.get(value) || 0) + Number(included));
+      }
+      const values = [...counts.keys()];
       return `<h3>${dimensions[k]}</h3><div class="tiles">`+['',...values].map(v => {
-        const count = source.items.filter(m => matches(m,{...filters,[k]:v})).length;
+        const count = v ? counts.get(v) : total;
         return `<button class="${filters[k] === v ? 'on' : ''}" data-filter="${k}" data-value="${escape(v)}">
           ${escape(v || '全部')}<small>${count}</small></button>`;
       }).join('')+'</div>';
@@ -232,7 +278,7 @@
   function renderList() {
     $('list').scrollTop = 0;
     if (source.library && !source.items.length) {
-      const title = source.pending ? '正在读取家庭题库' : source.error ? '暂时无法读取家庭题库' : '当前孩子还没有数学错题';
+      const title = source.pending ? '正在读取题库' : source.error ? '暂时无法读取题库' : '当前孩子的题库暂无题目';
       const detail = source.error || (source.pending ? '' : '可以先打开本机错题文件夹组卷。');
       $('list').innerHTML = '<div class="empty"><h2>'+title+'</h2><p>'+escape(detail)+'</p>' +
         (source.pending ? '' : '<button id="demo">试用演示题</button>')+'</div>';
@@ -243,9 +289,9 @@
       <article class="card${checked.has(m.id)?' selected':''}" data-row="${i}">
         <input type="checkbox" aria-label="选择第 ${i+1} 题" ${checked.has(m.id)?'checked':''}>
         <div class="content">
-          <div class="metaLine"><b>${escape(Paper.origin(m))}</b><span>${escape(m.topic)}</span>
+          <div class="metaLine">${source.library?'<b class="subject">'+escape(m.subject)+'</b>':''}<b>${escape(Paper.origin(m))}</b><span>${escape(m.topic)}</span>
             ${m.libraries?.length ? '<span class="libraryTag">'+escape(m.libraries.join(' · '))+'</span>' : ''}
-            <span class="state ${m.mastery>=3?'done':m.mastery?'keep':''}">${status(m)}</span></div>
+            <span class="state ${m.mastery>=3?'done':m.mastery?'keep':''}">${escape(status(m))}</span></div>
           <div class="stemRow"><div class="stem">${escape(m.question)}</div>
             ${m.figures.length ? '<div class="figures">'+m.figures.map(src =>
               '<img alt="题图" draggable="false" src="'+escape(src)+'">').join('')+'</div>' : ''}</div>
@@ -253,21 +299,29 @@
           ${m.missingFigure?'<span class="reason">题图不完整</span>':''}
           ${m.missingSolutionFigure?'<span class="reason">解答图不完整</span>':''}
           <span>${escape(m.tags.filter(t=>t!==m.topic).join(' · '))}</span>
+          ${m.deferredFigures && m.hasQuestionFigure?'<button data-fetch>查看题图</button>':''}
           <button aria-expanded="false" data-answer>查看答案</button></div>
           <div class="solution" hidden>${escape(m.answer || (m.solutionFigures?.length ? '' : '（待补）'))}${
             (m.solutionFigures || []).map(src => '<img alt="解答图" draggable="false" src="'+escape(src)+'">').join('')}</div>
         </div>
-      </article>`).join('') || '<div class="empty"><h2>没有符合条件的错题</h2><p>试试其他关键词，或清除当前筛选。</p><button id="resetSearch">清除筛选</button></div>';
+      </article>`).join('') || (filters.library==='已选' && !checked.size ?
+        '<div class="empty"><h2>还没有选题</h2><button id="resetSearch">去题库选题</button></div>' :
+        '<div class="empty"><h2>没有符合条件的题目</h2><p>试试其他关键词，或清除当前筛选。</p><button id="resetSearch">清除筛选</button></div>');
     selection();
   }
   function selection() {
-    $('all').checked = checked.size > 0 && checked.size === visible.length;
-    $('all').indeterminate = checked.size > 0 && checked.size < visible.length;
+    const n = visible.reduce((acc,m)=>acc+Number(checked.has(m.id)),0);
+    $('all').checked = n > 0 && n === visible.length;
+    $('all').indeterminate = n > 0 && n < visible.length;
     $('all').disabled = !visible.length;
+    $('allLabel').textContent = source.library ? '全选当前' : '全选';
     $('generate').disabled = !checked.size;
-    $('counter').innerHTML = '已选 <strong>' + checked.size + '</strong> / ' + visible.length + ' 题';
-    const count = visible.filter(m => checked.has(m.id) && m.figures.length).length;
-    $('tip').textContent = selectedBatch ? '已按历史记录选题' : count ? '含 ' + count + ' 道配图题' : '仅用于组卷，不计入复习';
+    $('clearSelected').hidden = !source.library || !checked.size;
+    $('counter').innerHTML = '已选 <strong>' + checked.size + '</strong>' + (source.library ? '' : ' / ' + visible.length) + ' 题';
+    const count = source.items.filter(m => checked.has(m.id) && (m.figures.length || m.hasQuestionFigure)).length;
+    $('tip').textContent = selectedBatch ? '已按历史记录选题' : count ? '含 ' + count + ' 道配图题' :
+      source.library && source.items.length ? '切换科目保留已选题目' : '仅用于组卷，不计入复习';
+    renderOrigins();
   }
 
   $('choose').onclick = () => send({action:'choose'});
@@ -275,7 +329,12 @@
   $('origins').onclick = e => {
     const button = e.target.closest('button');
     if (!button || filters.library === button.dataset.library) return;
+    openMenu('');
     filters.library = button.dataset.library;
+    if (filters.library === '已选') {
+      for (const field of Object.keys(dimensions)) filters[field] = '';
+      $('searchInput').value = '';
+    }
     refilter();
   };
   $('historyButton').onclick = () => openMenu(menu==='history' ? '' : 'history');
@@ -283,7 +342,7 @@
     const key = e.target.closest('button')?.dataset.menu;
     if (key) openMenu(menu === key ? '' : key);
   };
-  $('clear').onclick = () => resetFilters();
+  $('clear').onclick = () => resetFilters(false,filters.library);
   $('searchInput').oninput = refilter;
   $('menu').onclick = e => {
     const button = e.target.closest('button');
@@ -301,15 +360,25 @@
     } else openMenu('');
   };
   document.addEventListener('pointerdown', e => {
-    if (menu && !e.target.closest('#menu,#filters,#historyButton')) openMenu('');
+    if (menu && !e.target.closest('#menu,#filters,#historyButton,#origins')) openMenu('');
   });
   $('list').onclick = e => {
     if (e.target.id === 'demo') return load(demo());
-    if (e.target.id === 'resetSearch') return resetFilters();
+    if (e.target.id === 'resetSearch') return resetFilters(false,filters.library === '已选' && !checked.size ? '' : filters.library);
     const card = e.target.closest('.card');
     if (!card) return;
-    if (e.target.closest('[data-answer]')) {
-      const solution = card.querySelector('.solution'), button = card.querySelector('button');
+    const row = card.dataset.row, m = visible[row];
+    const answer = e.target.closest('[data-answer]');
+    if (m.deferredFigures && (e.target.closest('[data-fetch]') || (answer && m.hasSolutionFigure))) {
+      return loadFigures([m],() => {
+        const y = $('list').scrollTop;
+        renderList();
+        $('list').scrollTop = y;
+        if (answer && !m.deferredFigures) $('list').querySelector(`[data-row="${row}"] [data-answer]`).click();
+      });
+    }
+    if (answer) {
+      const solution = card.querySelector('.solution'), button = card.querySelector('[data-answer]');
       solution.hidden = !solution.hidden;
       button.textContent = solution.hidden ? '查看答案' : '收起答案';
       button.setAttribute('aria-expanded', String(!solution.hidden));
@@ -319,11 +388,20 @@
     const card = e.target.closest('.card'), id = visible[card.dataset.row].id;
     if (e.target.checked) checked.add(id); else checked.delete(id);
     card.classList.toggle('selected', e.target.checked);
-    selection();
+    if (filters.library==='已选') refilter();
+    else selection();
   };
   $('all').onchange = e => {
-    checked = new Set(e.target.checked ? visible.map(m => m.id) : []);
-    renderList();
+    for (const m of visible) {
+      if (e.target.checked) checked.add(m.id);
+      else checked.delete(m.id);
+    }
+    if (filters.library==='已选') refilter();
+    else renderList();
+  };
+  $('clearSelected').onclick = () => {
+    checked.clear();
+    refilter();
   };
   function controls() {
     $('controls').innerHTML = choices.map(([key,label,options]) => {
@@ -378,15 +456,27 @@
 
   function start() {
     if (!checked.size) return;
-    const chosen = visible.filter(m => checked.has(m.id));
-    const order = new Map(batchOrder.map((id,i) => [id,i]));
+    const chosen = source.items.filter(m => checked.has(m.id));
+    if (chosen.some(m=>m.deferredFigures)) {
+      return loadFigures(chosen,() => {
+        if (chosen.some(m=>m.deferredFigures)) return toast('未能读取全部配图，请刷新后重试。');
+        const y = $('list').scrollTop;
+        renderList();
+        $('list').scrollTop = y;
+        start();
+      });
+    }
+    const order = new Map((source.library ? [...checked] : batchOrder).map((id,i) => [id,i]));
     items = chosen.sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
     const date = new Date(), pad = n => String(n).padStart(2,'0');
-    const grade = filters.grade || (distinct(items.map(m => m.grade)).length === 1 && items[0].grade) || '';
-    const term = filters.term || (distinct(items.map(m => m.term)).length === 1 && items[0].term) || '';
-    name = grade + term + '数学-' + date.getFullYear() + '-' + pad(date.getMonth()+1) + '-' + pad(date.getDate());
-    summary = [date.getFullYear()+'年'+(date.getMonth()+1)+'月'+date.getDate()+'日','数学',
-      [grade,term].filter(Boolean).join('·'),filters.library,filters.topic,filters.status,filters.source].filter(Boolean).join(' · ');
+    const shared = key => items.every(m => m[key]===items[0][key]) ? items[0][key] || '' : '';
+    const grade = shared('grade'), term = shared('term');
+    const subject = shared('subject') || '综合';
+    const subjects = distinct(items.map(m=>m.subject));
+    const filterSummary = source.library ? [] : [filters.topic,filters.status,filters.source];
+    name = grade + term + subject + '-' + date.getFullYear() + '-' + pad(date.getMonth()+1) + '-' + pad(date.getDate());
+    summary = [date.getFullYear()+'年'+(date.getMonth()+1)+'月'+date.getDate()+'日',subjects.join('、') || subject,
+      [grade,term].filter(Boolean).join('·'),...filterSummary].filter(Boolean).join(' · ');
     $('summary').textContent = name + ' · ' + items.length + ' 题';
     $('picker').hidden = true;
     $('preview').hidden = false;
@@ -721,7 +811,7 @@
       reorder(index,index+(e.key === 'ArrowUp' ? -1 : 1));
     }
   });
-  window.worksheet = {load,preferences,finish,openLibrary,historyStep,print:() => output('print')};
+  window.worksheet = {load,receiveFigures,preferences,finish,openLibrary,historyStep,print:() => output('print')};
   if (hasLibrary) load({library:true, pending:true, name:'家庭题库', items:[], batches:[]});
   else load(demo());
 })();

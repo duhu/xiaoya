@@ -75,6 +75,81 @@ struct MathWorksheetSolutionFigureTests {
         #expect(outputs["end"] == "题目,答案图")
         #expect(outputs["answers"] == "答案图")
         #expect(outputs["overflow"]?.contains("第 2 题答案") == true)
+        #expect(outputs["overflow"]?.contains("单栏") == true)
+        #expect(outputs["overflow"]?.contains("返回选题") == true)
+    }
+
+    @Test func labelsSubjectsAndSummarizesLargeUnitListsFromThePrintedSelection() async throws {
+        let web = try await renderer()
+        let result = try await web.callAsyncJavaScript("""
+            const a = {id:'1', subject:'语文', topic:'阅读', question:'找出比喻句', answer:'第二句',
+              isMistake:true, source:'阅读卷', questionNo:'第2题', reasons:[]};
+            const b = {...a, id:'2', topic:'写作', isMistake:false, questionNo:'3'};
+            const c = {...a, id:'3', subject:'数学', book:'练习册', pageNo:9, questionNo:'4'};
+            async function print(items, showQ = true) {
+              const options = {showQ, showA:true, answerPos:'end', cols:'双栏'};
+              const {pages, error} = await Paper.layout(items, options, new Map(), '合成题');
+              if (error) throw Error(error);
+              const root = document.createElement('div');
+              root.append(...pages);
+              return {title:root.querySelector('h1').textContent, units:root.querySelector('.units').textContent,
+                origins:[...root.querySelectorAll('.meta')].map(el => el.textContent),
+                answerLabels:[...root.querySelectorAll('.ansblock b')].map(el => el.textContent)};
+            }
+            const mixed = await print([a,c]), answers = await print([c,b], false);
+            const folder = await print([{...c,isMistake:undefined},{...c,id:'4',topic:'计算'}]);
+            const many = await print(Array.from({length:45},(_,i)=>({...a, id:String(i),topic:'阅读专题'+i})));
+            return {
+              folder:folder.title === '错题练习' && folder.units === '单元：阅读、计算',
+              mistakes:(await print([a])).title === '错题练习',
+              practice:(await print([a,b])).title === '语文练习',
+              mixed:mixed.title === '综合练习' && mixed.origins[0] === '1．语文 · 阅读卷 · 第2题' &&
+                  mixed.origins[1] === '2．数学 · 练习册 · p9 · 第4题',
+              answers:answers.title === '综合练习' && answers.answerLabels.join(',') === '1．（数学）,2．（语文）',
+              summarized:many.origins.length === 45 && many.units.includes('45 个单元') && many.units.length < 60
+            };
+            """, contentWorld: .page)
+        let checks = try #require(result as? [String: Bool])
+        for (label, success) in checks { #expect(success, "\(label)") }
+    }
+
+    @Test func flowsLongReadingPassagesWithoutDuplicatingTheEditableQuestionOrItsFigures() async throws {
+        let web = try await renderer()
+        let result = try await web.callAsyncJavaScript(#"""
+            const chinese = '小河从山间流下来，绕过古老的村庄，静静流入大海。'.repeat(72) +
+              '\n作者描绘了什么？\nA. 河流\nB. 农田';
+            const english = 'The river winds through a village and reaches the sea. '.repeat(72) +
+              '\nWhere does it flow?\nA. To the sea     B. To the lake';
+            const a = {id:'a', subject:'语文', question:chinese, answer:'选项甲', figures:[picture('red',90,50)]};
+            const b = {id:'b', subject:'英语', question:english, answer:'Option A', solutionFigures:[picture('blue',80,40)]};
+            const edits = new Map([[JSON.stringify(['a','question',0]), {width:30,left:10,top:5}]]);
+            const options = {showQ:true, showA:true, answerPos:'after', image:'保持图片', size:'大号'};
+            for (const cols of ['单栏', '双栏']) {
+              const {pages, cls, error} = await Paper.layout([a,b], {...options,cols}, new Map(), '长文', edits);
+              if (error) throw Error(error);
+              const root = document.createElement('div');
+              root.id = 'pages';
+              root.className = cls;
+              root.append(...pages);
+              if (root.querySelectorAll('.q').length !== 2 || root.querySelectorAll('.space').length !== 2 ||
+                  root.querySelectorAll('img').length !== 2 || root.querySelector('.q img').style.width !== '30%' ||
+                  root.querySelectorAll('.inline-ans').length !== 2) throw Error('Repeated controls or images');
+              for (const [index, original] of [chinese,english].entries()) {
+                const parts = [...root.querySelectorAll('[data-index="'+index+'"] .text')];
+                if (parts.length < 2 || parts.some(el => el.style.whiteSpace !== 'pre-wrap') ||
+                    !parts.at(-1).closest('.q').querySelector('.meta').textContent.endsWith('（续）'))
+                  throw Error('Missing continuation');
+                const text = parts.map(el => [...el.childNodes].map(n => n.nodeName === 'BR' ? '\n' : n.textContent).join('')).join('');
+                if (text !== original) throw Error('Lost passage text');
+              }
+              if (cols === '双栏') return Paper.serialize(root, '试卷', false);
+            }
+            """#, contentWorld: .page)
+        let html = try #require(result as? String)
+        let data = try await MathWorksheetPDF.render(html: html)
+        let pdf = try #require(PDFDocument(data: data))
+        #expect(pdf.pageCount >= 3)
+        #expect(pdf.string?.contains("Option A") == true)
     }
 
     @Test func keepsFigureEditsBoundedAndIndependentAcrossLayouts() async throws {
