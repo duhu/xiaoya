@@ -52,6 +52,7 @@ final class EnglishTrainingController: ObservableObject {
     @Published var roundSize: Int = 10 // 10, 20, or 0 (all words in scope)
     @Published var availableTargetCount: Int = 0
     @Published var excludedThreeSkillsCount: Int = 0
+    @Published private(set) var isFixedActivitySession: Bool = false
     @Published var soundEffectsEnabled: Bool = true {
         didSet { UserDefaults.standard.set(soundEffectsEnabled, forKey: "xiaoya.english.training.sfx") }
     }
@@ -155,8 +156,19 @@ final class EnglishTrainingController: ObservableObject {
         let quest: EnglishUnitQuestTarget?
     }
 
+    private struct QuestRequest {
+        let bookId: String
+        let bookCode: String
+        let bookTitle: String
+        let unitTag: String
+        let target: EnglishUnitQuestTarget
+        let title: String
+    }
+
     private var roundID = UUID()
     private var request: RoundRequest?
+    private var explicitTargetCards: [EnglishTrainingWordCard]? = nil
+    private var activeQuestRequest: QuestRequest? = nil
     private var backendSessionId: String?
     private var pending: [Submission] = [] {
         didSet { pendingCount = pending.count }
@@ -272,6 +284,9 @@ final class EnglishTrainingController: ObservableObject {
         stopAllActivity()
         roundID = UUID()
         request = nil
+        isFixedActivitySession = false
+        explicitTargetCards = nil
+        activeQuestRequest = nil
         backendCreateTask?.cancel()
         backendCreateTask = nil
         backendSessionId = nil
@@ -315,6 +330,7 @@ final class EnglishTrainingController: ObservableObject {
         scope: EnglishPlanScope? = nil, promptMode: String? = nil
     ) {
         leaveRound()
+        isFixedActivitySession = true
         isChallengeMode = false
         bossWordIds = []
         activeKind = kind
@@ -335,7 +351,8 @@ final class EnglishTrainingController: ObservableObject {
         reviewPlanId: String? = nil,
         title: String? = nil,
         planContext: String? = nil,
-        sessionDay: String? = nil
+        sessionDay: String? = nil,
+        respectRoundSize: Bool = false
     ) async {
         leaveRound()
         let openingID = roundID
@@ -350,6 +367,8 @@ final class EnglishTrainingController: ObservableObject {
         backendSessionDay = sessionDay
 
         if let explicitCards, !explicitCards.isEmpty {
+            isFixedActivitySession = true
+            explicitTargetCards = explicitCards
             let eligible = EnglishTrainingEngine.filterCards(explicitCards, for: kind)
             availableTargetCount = eligible.count
             excludedThreeSkillsCount = max(0, explicitCards.count - eligible.count)
@@ -357,8 +376,10 @@ final class EnglishTrainingController: ObservableObject {
                 phase = .empty("当前范围均为三会词，\(kind.title)仅针对四会词；可切换英文选义、中文选词或听音选义练习。")
                 return
             }
+            let limit = (respectRoundSize && roundSize > 0) ? roundSize : eligible.count
+            let picked = pickCardsForRound(from: eligible, limit: limit)
             let pool = mergePool(primary: explicitCards)
-            startRound(with: eligible, pool: pool)
+            startRound(with: picked, pool: pool)
             return
         }
 
@@ -444,6 +465,15 @@ final class EnglishTrainingController: ObservableObject {
     ) async {
         leaveRound()
         let openingID = roundID
+        isFixedActivitySession = true
+        activeQuestRequest = QuestRequest(
+            bookId: bookId,
+            bookCode: bookCode,
+            bookTitle: bookTitle,
+            unitTag: unitTag,
+            target: target,
+            title: title
+        )
         isChallengeMode = false
         bossWordIds = []
         comboBonusTriggered = false
@@ -491,6 +521,26 @@ final class EnglishTrainingController: ObservableObject {
                          title: customSessionTitle ?? activeKind.title, sessionDay: backendSessionDay,
                          planContext: backendPlanContext, reviewPlanId: backendReviewPlanId,
                          scope: request.scope, promptMode: request.promptMode)
+        } else if let quest = activeQuestRequest {
+            await openQuestStage(
+                kind: activeKind,
+                bookId: quest.bookId,
+                bookCode: quest.bookCode,
+                bookTitle: quest.bookTitle,
+                unitTag: quest.unitTag,
+                target: quest.target,
+                title: quest.title
+            )
+        } else if let explicit = explicitTargetCards, !explicit.isEmpty {
+            await open(
+                kind: activeKind,
+                explicitCards: explicit,
+                reviewPlanId: backendReviewPlanId,
+                title: customSessionTitle,
+                planContext: backendPlanContext,
+                sessionDay: backendSessionDay,
+                respectRoundSize: roundSize > 0
+            )
         } else if isChallengeMode {
             await openChallenge(kind: activeKind)
         } else {
@@ -522,7 +572,20 @@ final class EnglishTrainingController: ObservableObject {
     }
 
     func changeRoundSize(_ nextSize: Int) async {
+        guard !isFixedActivitySession, !isChallengeMode else { return }
         roundSize = nextSize
+        if let explicit = explicitTargetCards, !explicit.isEmpty {
+            await open(
+                kind: activeKind,
+                explicitCards: explicit,
+                reviewPlanId: backendReviewPlanId,
+                title: customSessionTitle,
+                planContext: backendPlanContext,
+                sessionDay: backendSessionDay,
+                respectRoundSize: true
+            )
+            return
+        }
         await open(kind: activeKind)
     }
 
@@ -561,6 +624,9 @@ final class EnglishTrainingController: ObservableObject {
                 }
                 let bosses = Set(request.cards.filter { self.bossWordIds.contains($0.id) }.map(\.normalizedWord))
                 self.bossWordIds = Set(cards.filter { bosses.contains($0.normalizedWord) }.map(\.id))
+                if request.cards.isEmpty {
+                    self.availableTargetCount = cards.count
+                }
                 self.backendSessionId = response.session.id
                 self.activateRound(with: cards, pool: self.mergePool(primary: cards + request.pool))
             } catch {

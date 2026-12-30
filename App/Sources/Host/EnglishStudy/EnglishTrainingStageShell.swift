@@ -110,8 +110,23 @@ struct EnglishTrainingStageShell: View {
             Spacer(minLength: 10)
 
             HStack(spacing: 8) {
-                sourceMenuPicker
-                roundSizePicker
+                if training.isFixedActivitySession {
+                    let fixedCount = training.queue.isEmpty ? training.availableTargetCount : training.queue.count
+                    if fixedCount > 0 {
+                        Text("本轮 \(fixedCount) 词")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                    }
+                } else {
+                    sourceMenuPicker
+                    if !training.isChallengeMode {
+                        roundSizePicker
+                    }
+                }
 
                 Button {
                     training.soundEffectsEnabled.toggle()
@@ -124,7 +139,10 @@ struct EnglishTrainingStageShell: View {
                 Button {
                     Task { await training.restartRound() }
                 } label: {
-                    Label("换一组", systemImage: "shuffle")
+                    Label(
+                        training.isFixedActivitySession ? "重做本轮" : "换一组",
+                        systemImage: training.isFixedActivitySession ? "arrow.counterclockwise" : "shuffle"
+                    )
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
             }
