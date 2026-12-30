@@ -49,6 +49,7 @@ struct NativeDabingPetOverlay: View {
     var homeworkAvoidanceRightWidth: CGFloat = 0
     let accent: Color
     let primaryInk: Color
+    let onOpenDabingShop: () -> Void
 
     @StateObject private var rightClickMonitor = DesktopEntityRightClickMonitor()
     @State private var isDragging = false
@@ -134,6 +135,7 @@ struct NativeDabingPetOverlay: View {
                     DabingPetEventBus.shared.attach(controller)
                     rightClickMonitor.onRightClick = { [weak weakController = controller] in
                         guard let weakController, !isEditingDesktop, !shouldStepAside else { return }
+                        if !weakController.showMenuPopover { weakController.menuTab = .care }
                         weakController.showMenuPopover.toggle()
                     }
                     rightClickMonitor.start()
@@ -285,7 +287,8 @@ struct NativeDabingPetOverlay: View {
                     particles: controller.particles,
                     voiceVisualState: controller.voiceVisualState,
                     voiceLevel: controller.voiceLevel,
-                    activeFestival: seasonalTheme.activeFestival
+                    activeFestival: seasonalTheme.activeFestival,
+                    trick: controller.trick
                 )
                 .frame(width: cw, height: ch)
                 .contentShape(DabingEntityHitShape(mode: controller.mode, anglePreference: controller.profile.settings.anglePreference))
@@ -342,10 +345,12 @@ struct NativeDabingPetOverlay: View {
                         }
                 )
                 .popover(isPresented: $controller.showMenuPopover, arrowEdge: .top) {
-                    DabingRightClickMenuPopover(
+                    DabingPetMenu(
                         controller: controller,
-                        stageSize: stageSize,
-                        accent: accent
+                        growth: XiaoyaOSKernel.shared.growth,
+                        accent: accent,
+                        onOpenShop: onOpenDabingShop,
+                        onDismiss: { controller.showMenuPopover = false }
                     )
                 }
                 .overlay(alignment: .bottomTrailing) {

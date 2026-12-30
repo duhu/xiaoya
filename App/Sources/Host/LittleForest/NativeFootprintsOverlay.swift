@@ -421,7 +421,7 @@ struct NativeFootprintsOverlay: View {
                                                !oid.isEmpty,
                                                store.snapshot.unlockedOutfits.contains(oid),
                                                let outfit = store.snapshot.outfitCatalog.first(where: { $0.id == oid }) {
-                                                _ = store.buyOrEquipOutfit(outfit)
+                                                guard store.equipUnlockedOutfit(outfit.id) else { return }
                                                 XiaoyaOSKernel.shared.dabing.applyLittleForestInteraction(bondDelta: 3, moodDelta: 10, outfitId: oid)
                                             }
                                         }

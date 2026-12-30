@@ -1598,6 +1598,12 @@ final class XiaoyaOSKernel: ObservableObject {
     private func wireInternalLoops() {
         DabingPetEventBus.shared.attach(dabing)
 
+        // Study, shopping and background refreshes all restore the same growth ledger.
+        growth.onWardrobeRestored = { [weak dabing] snapshot in
+            dabing?.syncForestWardrobe(from: snapshot)
+        }
+        dabing.syncForestWardrobe(from: growth.snapshot)
+
         focus.onStateChanged = { [weak self] state, tag, active in
             guard let self else { return }
             let wasActive = self.environment.focusActive
@@ -1861,7 +1867,6 @@ final class XiaoyaOSKernel: ObservableObject {
         guard scope == growth.growthScope, generation == growthRefreshGeneration, !Task.isCancelled else { return }
         if let remote, growth.hydrateFromPlatform(remote, scope: scope) {
             growth.cardSyncUnavailable = false
-            dabing.applyLittleForestInteraction(outfitId: growth.snapshot.equippedOutfit)
         } else if remote == nil {
             growth.cardSyncUnavailable = true
         }
@@ -1885,9 +1890,7 @@ final class XiaoyaOSKernel: ObservableObject {
             guard let response = try await sync.syncGrowthEvents([purchase.event], scope: scope),
                   growth.growthScope == scope else { return false }
             growthRefreshGeneration += 1
-            if let remote = response.snapshot {
-                _ = growth.hydrateFromPlatform(remote, scope: scope)
-            }
+            let restored = response.snapshot.map { growth.hydrateFromPlatform($0, scope: scope) } ?? false
             if let code = response.eventErrors?[purchase.id] {
                 growth.showToast(code == "INSUFFICIENT_CARDS" ? "可用卡片不够了，再攒几张吧。" : "兑换条件有变化，请重新核对价格。")
                 return false
@@ -1898,8 +1901,22 @@ final class XiaoyaOSKernel: ObservableObject {
                 growth.showToast("请先查看最新的衣橱和卡片余额。")
                 return false
             }
+            if !restored {
+                // A new offline event can arrive while the server processes the purchase.
+                await flushPendingGrowthEvents()
+                guard growth.growthScope == scope else { return false }
+                let unlocked = switch purchase.product {
+                case .scarf(let scarf): growth.snapshot.unlockedScarves.contains(scarf.id)
+                case .outfit(let outfit): growth.snapshot.unlockedOutfits.contains(outfit.id)
+                }
+                guard unlocked else {
+                    growth.cardSyncUnavailable = true
+                    growth.showToast("兑换已确认，请刷新衣橱查看最新装扮和余额。")
+                    return false
+                }
+            }
             growth.cardSyncUnavailable = false
-            growth.showToast("已解锁「\(purchase.title)」，还可用 \(remote.learningCards?.wallet.available ?? 0) 张卡。")
+            growth.showToast("已解锁「\(purchase.title)」，还可用 \(growth.snapshot.learningCards?.wallet.available ?? 0) 张卡。")
             return true
         } catch {
             guard growth.growthScope == scope else { return false }
@@ -1942,9 +1959,9 @@ final class XiaoyaOSKernel: ObservableObject {
                 return "当前家庭账号状态已变更，请刷新卡册后重试。"
             }
             growthRefreshGeneration += 1
-            _ = growth.hydrateFromPlatform(response.snapshot, scope: scope)
-            growth.cardSyncUnavailable = false
-            dabing.applyLittleForestInteraction(outfitId: growth.snapshot.equippedOutfit)
+            if growth.hydrateFromPlatform(response.snapshot, scope: scope) {
+                growth.cardSyncUnavailable = false
+            }
             let issued = response.issued
             growth.activeCardIssueCelebration = CardIssueCelebrationEvent(
                 cardId: issued.cardId,

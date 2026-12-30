@@ -403,7 +403,8 @@ struct LiquidGlassDesktopPrototypeView: View {
                 isSteppedAsideForApp: isAppOverlayOpen || isImmersiveFocusVisible,
                 homeworkAvoidanceRightWidth: hasVisibleHomeworkTower ? 380 : 0,
                 accent: effectiveAccent,
-                primaryInk: effectivePrimaryInk
+                primaryInk: effectivePrimaryInk,
+                onOpenDabingShop: { openGiftShop(tab: .dabing) }
             )
             .allowsHitTesting(!showLittleForest && !isAppOverlayOpen && !isImmersiveFocusVisible)
             .zIndex(dabingPet.isTransitioningForest ? 68 : 45)
@@ -731,6 +732,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     dabingPet: dabingPet,
                     windowManager: windowManager,
                     accent: effectiveAccent,
+                    onOpenDabingShop: { openGiftShop(tab: .dabing) },
                     onOpenGiftShop: {
                         openGiftShop()
                     },

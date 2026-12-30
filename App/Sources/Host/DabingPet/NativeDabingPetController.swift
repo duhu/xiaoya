@@ -22,11 +22,12 @@ enum DabingFocusPerchPhase: Equatable, Sendable {
 @MainActor
 final class NativeDabingPetController: ObservableObject {
     @Published var profile: DabingPetProfile = DabingPetProfile.load()
-    @Published var mode: DabingPetMode = .rest
+    @Published var mode: DabingPetMode = .rest { didSet { trick = nil } }
+    private(set) var trick: DabingTrick?
     @Published var speechText: String? = nil
     @Published var isHovered: Bool = false
     @Published var showMenuPopover: Bool = false
-    @Published var menuTab: Int = 0 // 0 = 互动操作, 1 = 宠物设置
+    @Published var menuTab: DabingMenuTab = .care
     @Published var playCombo: Int = 0
     @Published var focusActive: Bool = false
     @Published var voiceVisualState: DabingVoiceVisualState = .none
@@ -951,9 +952,85 @@ final class NativeDabingPetController: ObservableObject {
         }
     }
 
-    func performDailyCheckIn() {
+    func isActive(_ action: DabingAction, yard: LittleForestYardSim?) -> Bool {
+        switch action {
+        case .checkIn: isCheckedInToday
+        case .walk: yard?.isWalking ?? (mode == .patrol)
+        case .nap: yard?.isNapping ?? (mode == .sleep)
+        case .sit: yard?.isSitting ?? false
+        case .hide: profile.visible
+        default: false
+        }
+    }
+
+    // The two scenes share care and rewards, but only the visible scene animates the dog.
+    func performMenuAction(_ action: DabingAction, yard: LittleForestYardSim? = nil) {
+        guard !isTransitioningForest else { return }
+        switch action {
+        case .diary:
+            XiaoyaOSKernel.shared.homeworkPraise.openArchive()
+            return
+        case .hide:
+            if yard == nil {
+                toggleVisible()
+            } else {
+                profile.visible.toggle()
+                persistProfile()
+            }
+            return
+        case .checkIn:
+            performDailyCheckIn(inYard: yard != nil)
+        case .walk, .ball:
+            if let yard {
+                if focusActive && (action == .ball || !yard.isWalking) {
+                    XiaoyaOSKernel.shared.growth.showToast("专注结束后，再和大饼一起玩吧。")
+                    return
+                }
+                if action == .ball || !yard.isWalking { rewardPlay(ball: action == .ball) }
+            } else if action == .walk {
+                togglePatrol(stageSize: lastStageSize)
+            } else {
+                throwYarnBall(stageSize: lastStageSize)
+            }
+        case .snack: feedSnack(inYard: yard != nil)
+        case .drink: drinkWater(inYard: yard != nil)
+        case .groom: groomCoat(inYard: yard != nil)
+        case .nap: if yard == nil { toggleSleep() }
+        case .wave: if yard == nil { performTrick(.wave) }
+        case .spin: if yard == nil { performTrick(.spin) }
+        case .stretch: if yard == nil { performTrick(.stretch) }
+        case .eat, .rest, .home, .jump, .sit: break
+        }
+        yard?.performDabingAction(action)
+    }
+
+    private func performTrick(_ move: DabingTrick) {
+        patrolTargetX = nil
+        patrolTargetY = nil
+        visitingTreeOnArrival = nil
+        yarnBall = nil
+        snackFlight = nil
+        mode = .stretch
+        trick = move
+        actionElapsed = 0
+        modeUntil = Date().addingTimeInterval(move.duration)
+        performHaptic()
+    }
+
+    private func rewardPlay(ball: Bool) {
+        profile.mood = min(100, profile.mood + (ball ? 6 : 5))
+        profile.energy = max(20, profile.energy - 3)
+        profile.bondXp += 2
+        persistProfile()
+    }
+
+    func performDailyCheckIn(inYard: Bool = false) {
         let today = Self.todayDateKey()
         if profile.lastCheckInDate == today {
+            if inYard {
+                applyLittleForestInteraction(bondDelta: 1, moodDelta: 4)
+                return
+            }
             triggerHappy("今天已经打过卡啦（连续 \(profile.streakDays) 天），大饼给你比个心！", xpGain: 1, moodGain: 4)
             return
         }
@@ -965,6 +1042,11 @@ final class NativeDabingPetController: ObservableObject {
         profile.bondXp += reward
         profile.mood = min(100, profile.mood + 14)
         profile.energy = min(100, profile.energy + 10)
+        if inYard {
+            performHaptic(.levelChange)
+            persistProfile()
+            return
+        }
         mode = .happy
         modeUntil = Date().addingTimeInterval(4.2)
         yarnBall = nil
@@ -1016,11 +1098,8 @@ final class NativeDabingPetController: ObservableObject {
         patrolTargetY = targetY
         modeUntil = Date().addingTimeInterval(18)
         yarnBall = nil
-        profile.mood = min(100, profile.mood + 5)
-        profile.energy = max(20, profile.energy - 3)
-        profile.bondXp += 2
         say("哒哒哒～大饼去桌面巡逻散个步！", interactive: true)
-        persistProfile()
+        rewardPlay(ball: false)
     }
 
     func throwYarnBall(stageSize: CGSize) {
@@ -1069,16 +1148,17 @@ final class NativeDabingPetController: ObservableObject {
             radius: 14.0,
             rotation: 0
         )
-        profile.mood = min(100, profile.mood + 6)
-        profile.energy = max(20, profile.energy - 3)
-        profile.bondXp += 2
         performHaptic(.alignment)
         spawnParticles(.star, count: 4, x: Double(Self.baseCanvasWidth) * (throwLeft ? 0.28 : 0.72), y: 74)
         say(playCombo == 1 ? "嗖——毛线球扔出去啦！大饼冲去追！！" : "再扔一次！大饼冲呀！！（第 \(playCombo) 回合）", duration: 2.6, interactive: true)
-        persistProfile()
+        rewardPlay(ball: true)
     }
 
-    func feedSnack() {
+    func feedSnack(inYard: Bool = false) {
+        profile.mood = min(100, profile.mood + 7)
+        profile.energy = min(100, profile.energy + 14)
+        profile.bondXp += 3
+        if inYard { persistProfile(); return }
         let pick = Self.snacks.randomElement() ?? Self.snacks[0]
         mode = .snack
         actionElapsed = 0
@@ -1088,14 +1168,16 @@ final class NativeDabingPetController: ObservableObject {
         patrolTargetX = nil
         patrolTargetY = nil
         snackFlight = DabingSnackFlight(emoji: pick.emoji, line: pick.line, progress: 0)
-        profile.mood = min(100, profile.mood + 7)
-        profile.energy = min(100, profile.energy + 14)
-        profile.bondXp += 3
         performHaptic(.alignment)
         persistProfile()
     }
 
-    func drinkWater() {
+    func drinkWater(inYard: Bool = false) {
+        profile.hydration = min(100, profile.hydration + 26)
+        profile.energy = min(100, profile.energy + 8)
+        profile.mood = min(100, profile.mood + 5)
+        profile.bondXp += 3
+        if inYard { persistProfile(); return }
         mode = .drink
         actionElapsed = 0
         dropAccum = 0
@@ -1103,16 +1185,16 @@ final class NativeDabingPetController: ObservableObject {
         yarnBall = nil
         patrolTargetX = nil
         patrolTargetY = nil
-        profile.hydration = min(100, profile.hydration + 26)
-        profile.energy = min(100, profile.energy + 8)
-        profile.mood = min(100, profile.mood + 5)
-        profile.bondXp += 3
         spawnParticles(.drop, count: 4, x: 54, y: 122)
         say("咕嘟咕嘟～喝完甩甩嘴边小水珠！", duration: 3.6, interactive: true)
         persistProfile()
     }
 
-    func groomCoat() {
+    func groomCoat(inYard: Bool = false) {
+        profile.fluff = min(100, profile.fluff + 28)
+        profile.mood = min(100, profile.mood + 10)
+        profile.bondXp += 3
+        if inYard { persistProfile(); return }
         mode = .groom
         actionElapsed = 0
         groomSparkleAccum = 0
@@ -1120,9 +1202,6 @@ final class NativeDabingPetController: ObservableObject {
         yarnBall = nil
         patrolTargetX = nil
         patrolTargetY = nil
-        profile.fluff = min(100, profile.fluff + 28)
-        profile.mood = min(100, profile.mood + 10)
-        profile.bondXp += 3
         spawnParticles(.star, count: 4, x: 100, y: 74)
         spawnParticles(.heart, count: 3, x: 108, y: 68)
         say("毛线梳得好舒服，后腿都蹬起来啦～最后抖一抖蓬松毛！", duration: 3.8, interactive: true)
@@ -1155,51 +1234,74 @@ final class NativeDabingPetController: ObservableObject {
         }
     }
 
-    func selectScarf(_ style: DabingScarfStyle) {
-        profile.scarfId = style.id
-        triggerHappy("换上「\(style.name)」围巾啦，好看吗？", xpGain: 2, moodGain: 6)
+    func syncForestWardrobe(from snapshot: LittleForestSnapshot) {
+        guard profile.scarfId != snapshot.equippedScarf || profile.outfitId != snapshot.equippedOutfit else { return }
+        applyLittleForestInteraction(scarfId: snapshot.equippedScarf, outfitId: snapshot.equippedOutfit)
     }
 
-    func selectOutfit(_ outfitId: String) {
+    @discardableResult
+    func selectScarf(_ style: DabingScarfStyle) -> Bool {
+        let growth = XiaoyaOSKernel.shared.growth
+        guard growth.snapshot.unlockedScarves.contains(style.id) else {
+            say("先去礼物商城解锁「\(style.name)」围巾吧。", interactive: true)
+            return false
+        }
+        let changing = growth.snapshot.equippedScarf != style.id
+        guard growth.equipUnlockedScarf(style.id) else { return false }
+        profile.scarfId = style.id
+        if changing {
+            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+            triggerHappy("换上「\(style.name)」围巾啦，好看吗？", xpGain: 1, moodGain: 6)
+        } else {
+            persistProfile()
+        }
+        return true
+    }
+
+    @discardableResult
+    func selectOutfit(_ outfitId: String) -> Bool {
         let trimmed = outfitId.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = trimmed.isEmpty ? "none" : trimmed
         let growth = XiaoyaOSKernel.shared.growth
-        if target == "none" {
-            profile.outfitId = "none"
-            profile.settings.suppressHolidayCap = true
-            profile.save()
-            _ = growth.unequipOutfit()
-            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
-            say("摘下帽子和套装，轻轻松松啦～", duration: 2.2, interactive: true)
-            return
-        }
-        guard growth.equipUnlockedOutfit(target) else { return }
+        let changing = growth.snapshot.equippedOutfit != target
+        guard growth.equipUnlockedOutfit(target) else { return false }
         profile.outfitId = target
-        profile.save()
-        Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
-        let name = growth.snapshot.outfitCatalog.first(where: { $0.id == target })?.name ?? "新套装"
-        triggerHappy("换上「\(name)」啦，精神吗？", xpGain: 1, moodGain: 6)
+        if changing {
+            Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
+        }
+        if target == "none" {
+            profile.settings.suppressHolidayCap = true
+            persistProfile()
+            say("摘下帽子和套装，轻轻松松啦～", duration: 2.2, interactive: true)
+        } else if changing {
+            let name = growth.snapshot.outfitCatalog.first(where: { $0.id == target })?.name ?? "新套装"
+            triggerHappy("换上「\(name)」啦，精神吗？", xpGain: 1, moodGain: 6)
+        } else {
+            persistProfile()
+        }
+        return true
     }
 
-    func selectAccessory(_ acc: DabingAccessory) {
-        let shouldUnequipOutfit = acc != .glasses && profile.outfitId != "none"
-        updateSettings {
-            $0.accessory = acc
-            if acc == .none || acc != .glasses {
-                $0.suppressHolidayCap = true
-            }
-        }
-        if shouldUnequipOutfit {
+    @discardableResult
+    func selectAccessory(_ acc: DabingAccessory) -> Bool {
+        let growth = XiaoyaOSKernel.shared.growth
+        // Save the conflicting outfit removal before changing any local appearance settings.
+        let wearingOutfit = growth.snapshot.equippedOutfit != "none" || profile.outfitId != "none"
+        if acc != .none && acc != .glasses && wearingOutfit {
+            guard growth.unequipOutfit() else { return false }
             profile.outfitId = "none"
-            profile.save()
-            _ = XiaoyaOSKernel.shared.growth.unequipOutfit()
             Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
         }
+        updateSettings {
+            $0.accessory = acc
+            if acc != .glasses && !(acc == .none && wearingOutfit) { $0.suppressHolidayCap = true }
+        }
         if acc == .none {
-            say("摘下帽子和头饰，轻轻松松～", duration: 2.2, interactive: true)
+            say("摘下配饰，轻轻松松～", duration: 2.2, interactive: true)
         } else {
             say("戴上「\(acc.label)」啦，精神吗？", duration: 2.2, interactive: true)
         }
+        return true
     }
 
     /// Cross-entity interaction: Dabing walks over to the desktop potted tree to inspect ripe fruit or nap in its shade.

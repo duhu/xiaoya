@@ -20,6 +20,7 @@ final class LittleForestStore: ObservableObject {
     private var growthStore: GRDBGrowthStore?
     private var committedSnapshot: LittleForestSnapshot?
     private var startupCardSnapshot: LittleForestSnapshot?
+    var onWardrobeRestored: ((LittleForestSnapshot) -> Void)?
     @Published var toastMessage: String? = nil
 
     @Published var cardPurchaseInFlight = false
@@ -66,7 +67,22 @@ final class LittleForestStore: ObservableObject {
            let evList = try? JSONDecoder().decode([QueuedGrowthEvent].self, from: evData) {
             self.legacyPendingEvents = evList
         }
+        normalizeWardrobe()
         isolateCachedCards()
+        committedSnapshot = snapshot
+    }
+
+    // Legacy ledgers may omit the two defaults. A saved appearance alone never grants ownership.
+    private func normalizeWardrobe() {
+        if !snapshot.unlockedScarves.contains("classic") { snapshot.unlockedScarves.insert("classic", at: 0) }
+        if !snapshot.unlockedOutfits.contains("none") { snapshot.unlockedOutfits.insert("none", at: 0) }
+        if !snapshot.unlockedScarves.contains(snapshot.equippedScarf)
+            || !ForestScarfOption.all.contains(where: { $0.id == snapshot.equippedScarf }) {
+            snapshot.equippedScarf = "classic"
+        }
+        if !snapshot.unlockedOutfits.contains(snapshot.equippedOutfit) {
+            snapshot.equippedOutfit = "none"
+        }
     }
 
     // Pairing arrives asynchronously. Never expose another household's balance during startup,
@@ -96,10 +112,12 @@ final class LittleForestStore: ObservableObject {
             let initial = try JSONEncoder().encode(startupCardSnapshot ?? snapshot)
             let saved = try store.loadOrMigrate(snapshot: initial, events: legacyPendingEvents)
             snapshot = try JSONDecoder().decode(LittleForestSnapshot.self, from: saved)
+            normalizeWardrobe()
             isolateCachedCards()
             committedSnapshot = snapshot
             legacyPendingEvents.removeAll()
             growthStore = store
+            onWardrobeRestored?(snapshot)
         } catch {
             showToast("无法打开成长账本，请检查本机存储。")
         }
@@ -118,18 +136,21 @@ final class LittleForestStore: ObservableObject {
                     return false
                 }
             } else {
+                var pending = legacyPendingEvents
                 if let event {
                     guard !legacyPendingEvents.contains(where: { $0.id == event.id && $0.scope == event.scope }) else {
                         if let committedSnapshot { snapshot = committedSnapshot }
                         return false
                     }
-                    legacyPendingEvents.append(event)
+                    pending.append(event)
                 }
+                let pendingData = try JSONEncoder().encode(pending)
                 if let fileURL = Self.ledgerFileURL {
                     try data.write(to: fileURL, options: .atomic)
                 }
+                legacyPendingEvents = pending
                 UserDefaults.standard.set(data, forKey: Self.storageKey)
-                UserDefaults.standard.set(try JSONEncoder().encode(legacyPendingEvents), forKey: Self.pendingEventsKey)
+                UserDefaults.standard.set(pendingData, forKey: Self.pendingEventsKey)
             }
             committedSnapshot = snapshot
             return true
@@ -339,8 +360,10 @@ final class LittleForestStore: ObservableObject {
             giftRedemptions: mappedRedemptions
         )
         snapshot.cardOwnerKey = remote.learningCards == nil ? nil : scopeKey
+        normalizeWardrobe()
         guard commit() else { return false }
         UserDefaults.standard.set(scopeKey, forKey: "xiaoya.nativeLittleForest.lastHydratedScope.v1")
+        onWardrobeRestored?(snapshot)
         return true
     }
 
@@ -665,14 +688,24 @@ final class LittleForestStore: ObservableObject {
         return sp
     }
 
+    @discardableResult
+    func equipUnlockedScarf(_ scarfId: String) -> Bool {
+        guard !cardPurchaseInFlight, snapshot.unlockedScarves.contains(scarfId),
+              let scarf = ForestScarfOption.all.first(where: { $0.id == scarfId }) else { return false }
+        if snapshot.equippedScarf == scarfId { return true }
+        snapshot.equippedScarf = scarfId
+        guard enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarfId]) else {
+            return false
+        }
+        showToast("大饼换上「\(scarf.name)」围巾啦！")
+        return true
+    }
+
     func selectOrDyeScarf(_ scarf: ForestScarfOption) -> (equipped: Bool, unlockedNow: Bool) {
         if snapshot.unlockedScarves.contains(scarf.id) {
-            snapshot.equippedScarf = scarf.id
-            enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarf.id])
-            showToast("大饼换上「\(scarf.name)」围巾啦！")
-            return (true, false)
+            return (equipUnlockedScarf(scarf.id), false)
         }
-        guard !snapshot.cardsOnly else { return (false, false) }
+        guard !cardPurchaseInFlight, !snapshot.cardsOnly else { return (false, false) }
         let resolvedSpeciesId: String? = {
             if let spId = scarf.speciesId {
                 return (snapshot.basket[spId]?.availableCount ?? 0) > 0 ? spId : nil
@@ -701,7 +734,9 @@ final class LittleForestStore: ObservableObject {
         snapshot.unlockedScarves.append(scarf.id)
         snapshot.equippedScarf = scarf.id
         snapshot.affection += 3
-        enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarf.id, "speciesId": spId])
+        guard enqueueEvent(kind: "dye_scarf", sourceAppId: "os.forest", payload: ["scarfId": scarf.id, "speciesId": spId]) else {
+            return (false, false)
+        }
         showToast("用 1 颗果子给大饼染好「\(scarf.name)」围巾啦！亲密 +3")
         return (true, true)
     }
@@ -867,6 +902,8 @@ final class LittleForestStore: ObservableObject {
 
     @discardableResult
     func unequipOutfit() -> Bool {
+        guard !cardPurchaseInFlight else { return false }
+        if snapshot.equippedOutfit == "none" { return true }
         snapshot.equippedOutfit = "none"
         guard enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": "none"]) else {
             return false
@@ -882,7 +919,8 @@ final class LittleForestStore: ObservableObject {
         if target == "none" {
             return unequipOutfit()
         }
-        guard snapshot.unlockedOutfits.contains(target) else { return false }
+        guard !cardPurchaseInFlight, snapshot.unlockedOutfits.contains(target) else { return false }
+        if snapshot.equippedOutfit == target { return true }
         snapshot.equippedOutfit = target
         guard enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": target]) else {
             return false
@@ -896,14 +934,9 @@ final class LittleForestStore: ObservableObject {
     @discardableResult
     func buyOrEquipOutfit(_ outfit: ForestOutfitOption) -> (equipped: Bool, unlockedNow: Bool) {
         if snapshot.unlockedOutfits.contains(outfit.id) {
-            snapshot.equippedOutfit = outfit.id
-            guard enqueueEvent(kind: "equip_outfit", sourceAppId: "os.forest", payload: ["outfitId": outfit.id]) else {
-                return (false, false)
-            }
-            showToast("大饼换上「\(outfit.name)」啦！")
-            return (true, false)
+            return (equipUnlockedOutfit(outfit.id), false)
         }
-        guard !snapshot.cardsOnly else { return (false, false) }
+        guard !cardPurchaseInFlight, !snapshot.cardsOnly else { return (false, false) }
         guard snapshot.outfitTickets >= outfit.ticketCost else {
             showToast("装扮礼券还差 \(outfit.ticketCost - snapshot.outfitTickets) 张，默写优秀或完成节日任务可赚礼券！")
             return (false, false)

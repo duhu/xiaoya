@@ -137,9 +137,9 @@ enum ForestYardGeometry {
         zone(forWorldX: treeSlotPosition(slot).x)
     }
 
-    static let dishSpot = CGPoint(x: 315, y: 748)
+    static let dishSpot = CGPoint(x: 324, y: 748)
     static let cushionSpot = CGPoint(x: 525, y: 615)
-    static let doghouseDoor = CGPoint(x: 345, y: 572)
+    static let doghouseDoor = CGPoint(x: 345, y: 546)
     static let snowmanSpot = CGPoint(x: 790, y: 655)
     static let festiveStageSpot = CGPoint(x: 790, y: 655)
     static let pavilionSpot = CGPoint(x: 3580, y: 550)
@@ -261,7 +261,18 @@ struct YardBird {
 @MainActor
 final class LittleForestYardSim: ObservableObject {
     enum DogState: Equatable {
-        case roam, walk, sit, eat, chase, homeSleep
+        case roam, walk, sit, chase, nap, homeSleep
+        case eat, snack, drink, groom, cheer, trick(DabingTrick)
+
+        var duration: Double? {
+            switch self {
+            case .eat, .snack: 2.6
+            case .drink, .groom: 4.4
+            case .cheer: 2.2
+            case .trick(let trick): trick.duration
+            default: nil
+            }
+        }
     }
 
     @Published var camX: Double = 760
@@ -281,12 +292,12 @@ final class LittleForestYardSim: ObservableObject {
     var dogVX: Double = 0
     var dogVY: Double = 0
     var dogFlipX: Double = 1
-    var dogState: DogState = .roam
-    var dogTarget: (x: Double, y: Double, action: String?)? = nil
+    @Published private(set) var dogState: DogState = .roam
+    private var dogTarget: (point: CGPoint, arrival: DogState)?
     var roamTimer: Double = 2.2
     var walkCycle: Double = 0
     var happyTimer: Double = 0
-    var eatTimer: Double = 0
+    private(set) var actionElapsed: Double = 0
     var snowmanWobbleTimer: Double = 0
     var chimeSwingTimer: Double = 0
     var festivePropBounceTimer: Double = 0
@@ -307,6 +318,11 @@ final class LittleForestYardSim: ObservableObject {
     private var dustTimer: Double = 0
 
     var isSitting: Bool { dogState == .sit }
+    var isNapping: Bool { dogState == .nap || dogState == .homeSleep }
+    var isWalking: Bool { dogState == .walk || (autoRoam && dogState == .roam) }
+    var dogScale: Double { 1.17 * ForestYardGeometry.depthScale(y: dogY) }
+    var dogFootY: Double { dogY - dogZ * ForestYardGeometry.depthScale(y: dogY) }
+    private var canBounce: Bool { dogZ <= 1 && (dogState == .roam || dogState == .walk || dogState == .chase) }
 
     func jumpToZone(_ zone: ForestYardZone) {
         followPet = false
@@ -346,98 +362,154 @@ final class LittleForestYardSim: ObservableObject {
         clampCamera(viewSize: viewSize)
     }
 
+    // The shared menu has already applied care and bond changes. Only drive the yard here.
+    func performDabingAction(_ action: DabingAction) {
+        guard action != .diary && action != .hide else { return }
+        followPet = true
+        camTargetX = nil
+        camTargetY = nil
+        switch action {
+        case .checkIn:
+            start(.cheer, status: "大饼为你欢呼！")
+            spawnParticles(x: dogX, y: dogY, z: 113, kind: .star, count: 6, color: .yellow)
+        case .walk:
+            setRoaming(!isWalking)
+        case .ball: tossBall()
+        case .snack: start(.snack, status: "嚼嚼小零食")
+        case .drink: start(.drink, status: "咕嘟咕嘟喝水")
+        case .groom: start(.groom, status: "梳一梳蓬松毛")
+        case .nap:
+            if isNapping {
+                start(.trick(.stretch), status: "睡醒伸个懒腰")
+            } else {
+                start(.nap, status: "就地打个小盹")
+            }
+        case .eat: sendToDish()
+        case .rest: sendToBed()
+        case .home: sendHomeToSleep()
+        case .jump: triggerJump()
+        case .sit: toggleSit()
+        case .wave: start(.trick(.wave), status: "向你招招爪")
+        case .spin: start(.trick(.spin), status: "开心转个圈")
+        case .stretch: start(.trick(.stretch), status: "舒舒服服伸个懒腰")
+        case .diary, .hide: break
+        }
+    }
+
+    // Cancel the previous command as a unit. A stale destination must never wake a napping dog
+    // or interrupt a trick when the user changes actions before the dog gets there.
+    private func start(_ state: DogState, status: String) {
+        dogState = state
+        statusText = status
+        actionElapsed = 0
+        happyTimer = 0
+        roamTimer = 2.2
+        dogTarget = nil
+        ball.active = false
+        dogVX = 0
+        dogVY = 0
+        if state != .roam && state != .walk && state != .chase {
+            dogZ = 0
+            dogVZ = 0
+        }
+    }
+
+    private func walk(to point: CGPoint, then arrival: DogState, status: String) {
+        start(.walk, status: status)
+        dogTarget = (point, arrival)
+    }
+
+    private func setRoaming(_ enabled: Bool) {
+        autoRoam = enabled
+        if enabled {
+            let direction = dogX < ForestYardGeometry.worldW / 2 ? 1.0 : -1.0
+            let point = CGPoint(x: dogX + direction * 260, y: dogY)
+            walk(to: point, then: .roam, status: "大饼出发散步啦")
+        } else {
+            start(.roam, status: "停下来等你")
+        }
+    }
+
     func toggleAutoRoam() {
-        autoRoam.toggle()
-        if !autoRoam { statusText = "等待你的指令" }
+        setRoaming(!autoRoam)
     }
 
     func tossBall() {
+        start(.chase, status: "追毛线球玩耍中")
+        let dir = dogX < 520 ? 1.0 : dogX > ForestYardGeometry.worldW - 520 ? -1.0 : (Bool.random() ? 1.0 : -1.0)
+        dogFlipX = dir
         ball.active = true
-        ball.x = dogX + dogFlipX * 30
+        ball.x = dogX + dir * 45 * dogScale
         ball.y = dogY
-        ball.z = 55
-        let tx = min(ForestYardGeometry.groundMaxX - 60, max(180, dogX + (Bool.random() ? 1 : -1) * Double.random(in: 220...440)))
+        ball.z = 65
+        let tx = dogX + dir * Double.random(in: 220...440)
         let ty = Double.random(in: 510...810)
         ball.vx = (tx - ball.x) * 1.05
         ball.vy = (ty - ball.y) * 1.05
         ball.vz = 175
-        dogState = .chase
-        dogTarget = nil
         followPet = true
-        statusText = "追球玩耍中"
     }
 
     func sendToDish() {
-        dogTarget = (Double(ForestYardGeometry.dishSpot.x), Double(ForestYardGeometry.dishSpot.y), "eat")
-        dogState = .walk
         followPet = true
-        statusText = "跑去碗边吃饭啦"
+        walk(to: ForestYardGeometry.dishSpot, then: .eat, status: "跑去碗边吃饭啦")
     }
 
     func sendToBed() {
-        dogTarget = (Double(ForestYardGeometry.cushionSpot.x), Double(ForestYardGeometry.cushionSpot.y), "nap")
-        dogState = .walk
         followPet = true
-        statusText = "去软垫休息一会儿"
+        walk(to: ForestYardGeometry.cushionSpot, then: .sit, status: "去软垫休息一会儿")
     }
 
     func sendHomeToSleep() {
         followPet = true
         if dogState == .homeSleep {
-            spawnParticles(x: 345, y: 490, z: 20, kind: .heart, count: 4, color: Color(red: 0.91, green: 0.49, blue: 0.54))
-            statusText = "在「大饼家」呼呼大睡 Zzz"
+            spawnParticles(x: dogX, y: dogY, z: 52, kind: .heart, count: 4, color: Color(red: 0.91, green: 0.49, blue: 0.54))
+            statusText = "在「大饼家」呼呼大睡"
             return
         }
-        dogTarget = (Double(ForestYardGeometry.doghouseDoor.x), Double(ForestYardGeometry.doghouseDoor.y), "home")
-        dogState = .walk
-        statusText = "跑回「大饼家」睡觉啦"
+        walk(to: ForestYardGeometry.doghouseDoor, then: .homeSleep, status: "跑回「大饼家」睡觉啦")
     }
 
     func triggerJump() {
         guard dogZ <= 1 else { return }
-        if dogState == .sit || dogState == .homeSleep { dogState = .roam }
+        start(.roam, status: "开心蹦跶")
         dogVZ = 265
         spawnParticles(x: dogX, y: dogY, z: 6, kind: .dust, count: 5, color: Color.white.opacity(0.85))
-        statusText = "开心蹦跶"
     }
 
     func toggleSit() {
         if dogState == .sit {
-            dogState = .roam
+            start(.roam, status: "精神抖擞地站起来啦")
             dogVZ = 165
             happyTimer = 0.85
-            statusText = "精神抖擞地站起来啦"
         } else {
-            dogState = .sit
-            dogTarget = nil
-            dogVX = 0
-            dogVY = 0
+            start(.sit, status: "乖巧坐下")
             happyTimer = 0.7
-            spawnParticles(x: dogX, y: dogY, z: 64, kind: .heart, count: 3, color: Color(red: 0.91, green: 0.49, blue: 0.54))
-            statusText = "乖巧坐下"
+            spawnParticles(x: dogX, y: dogY, z: 99, kind: .heart, count: 3, color: Color(red: 0.91, green: 0.49, blue: 0.54))
         }
     }
 
     func walkTo(worldPoint: CGPoint) {
         let tx = min(ForestYardGeometry.groundMaxX, max(ForestYardGeometry.groundMinX, Double(worldPoint.x)))
         let ty = min(ForestYardGeometry.groundMaxY, max(ForestYardGeometry.groundMinY, Double(worldPoint.y)))
-        dogTarget = (tx, ty, nil)
-        dogState = .walk
+        walk(to: CGPoint(x: tx, y: ty), then: .roam, status: "小跑去你点的位置")
         ripples.append(YardRipple(x: tx, y: ty))
-        statusText = "小跑去你点的位置"
     }
 
     func reactPetted() {
+        if isNapping {
+            start(.trick(.stretch), status: "大饼睡醒啦")
+        }
         happyTimer = 1.8
-        if dogZ <= 1 && dogState != .sit { dogVZ = 160 }
-        spawnParticles(x: dogX, y: dogY, z: 75, kind: .heart, count: 6, color: Color(red: 0.91, green: 0.49, blue: 0.54))
-        statusText = "被摸摸好开心"
+        if canBounce { dogVZ = 160 }
+        spawnParticles(x: dogX, y: dogY, z: 105, kind: .heart, count: 6, color: Color(red: 0.91, green: 0.49, blue: 0.54))
+        if dogState.duration == nil { statusText = "被摸摸好开心" }
     }
 
     func reactEnergyPulse() {
         happyTimer = 1.6
-        if dogZ <= 1 && dogState != .sit { dogVZ = 155 }
-        spawnParticles(x: dogX, y: dogY, z: 70, kind: .star, count: 7, color: Color(red: 1.0, green: 0.89, blue: 0.52))
+        if canBounce { dogVZ = 155 }
+        spawnParticles(x: dogX, y: dogY, z: 105, kind: .star, count: 7, color: Color(red: 1.0, green: 0.89, blue: 0.52))
         spawnParticles(x: 1120, y: 580, z: 40, kind: .star, count: 8, color: Color(red: 1.0, green: 0.89, blue: 0.52))
     }
 
@@ -472,8 +544,8 @@ final class LittleForestYardSim: ObservableObject {
 
     func reactScarf(_ scarf: ForestScarfOption) {
         happyTimer = 1.6
-        if dogZ <= 1 { dogVZ = 145 }
-        spawnParticles(x: dogX, y: dogY, z: 72, kind: scarf.sparkle ? .star : .heart, count: 6, color: scarf.lightColor)
+        if canBounce { dogVZ = 145 }
+        spawnParticles(x: dogX, y: dogY, z: 103, kind: scarf.sparkle ? .star : .heart, count: 6, color: scarf.lightColor)
         statusText = "戴上了「\(scarf.name)」围巾"
     }
 
@@ -496,7 +568,7 @@ final class LittleForestYardSim: ObservableObject {
     func launchFireworkVolley(fromWorldX x: Double, y: Double, count: Int = 3, releaseLantern: Bool = true) {
         festivePropBounceTimer = 1.2
         happyTimer = max(happyTimer, 2.2)
-        if dogZ <= 1 && dogState != .sit && dogState != .homeSleep {
+        if canBounce {
             dogVZ = 165
         }
         let burstCount = min(4, max(1, count))
@@ -544,10 +616,10 @@ final class LittleForestYardSim: ObservableObject {
     }
 
     func reactSnack(_ sp: ForestTreeSpecies) {
-        happyTimer = 2.4
+        start(.roam, status: "吃到果子啦")
         followPet = true
         spawnParticles(x: dogX, y: dogY, z: 50, kind: .crumb, count: 7, color: sp.fruitColor)
-        spawnParticles(x: dogX, y: dogY, z: 78, kind: sp.rare ? .star : .heart, count: 6, color: sp.highlightColor)
+        spawnParticles(x: dogX, y: dogY, z: 104, kind: sp.rare ? .star : .heart, count: 6, color: sp.highlightColor)
         switch sp.id {
         case "peach":
             tossBall()
@@ -559,14 +631,14 @@ final class LittleForestYardSim: ObservableObject {
             triggerJump()
             statusText = sp.id == "starfruit" ? "吃了星光酥，闪闪发光蹦高高" : "吃了甜橙软糖，活力蹦高高"
         case "cherry":
-            dogState = .sit
-            statusText = "吃了樱桃果酱饼，粘着你撒娇"
+            start(.sit, status: "吃了樱桃果酱饼，粘着你撒娇")
         case "kumquat":
             triggerJump()
             statusText = "吃了蜜渍金桔糖，大吉大利蹦高高"
         default:
-            statusText = "吃了苹果脆片，摇着尾巴转圈"
+            start(.trick(.spin), status: "吃了苹果脆片，摇着尾巴转圈")
         }
+        happyTimer = 2.4
     }
 
     func spawnParticles(x: Double, y: Double, z: Double, kind: YardParticle.Kind, count: Int, color: Color) {
@@ -624,7 +696,7 @@ final class LittleForestYardSim: ObservableObject {
 
         // Dog AI (paused while desktop Dabing is walking in so target landing coordinate stays steady)
         // Keep the horizon and rear crowns in view without pushing the pet into the bottom controls.
-        let headroom = min(85.0, viewSize.height * 0.13 / zoom)
+        let headroom = min(92.0, viewSize.height * 0.15 / zoom)
         var desiredVX = 0.0
         var desiredVY = 0.0
         let walkSpd = 178.0
@@ -632,7 +704,6 @@ final class LittleForestYardSim: ObservableObject {
         if freezeDog {
             dogVX = 0
             dogVY = 0
-            dogTarget = nil
             zoom += (targetZoom - zoom) * min(1, dt * 10)
             if followPet {
                 camX += (dogX - camX) * min(1, dt * 6.0)
@@ -642,88 +713,80 @@ final class LittleForestYardSim: ObservableObject {
             return
         }
 
-        if dogState == .eat {
-            eatTimer -= dt
-            dogFlipX = -1
-            if Double.random(in: 0...1) < dt * 3.0 {
-                spawnParticles(x: 260, y: 745, z: 16, kind: .crumb, count: 1, color: Color(red: 0.78, green: 0.55, blue: 0.29))
+        if let duration = dogState.duration {
+            actionElapsed += dt
+            if (dogState == .eat || dogState == .snack) && actionElapsed < 1.9 && Double.random(in: 0...1) < dt * 4 {
+                spawnParticles(x: dogX, y: dogY, z: 59, kind: .crumb, count: 1, color: Color(red: 0.78, green: 0.55, blue: 0.29))
             }
-            if eatTimer <= 0 {
-                dogState = .roam
-                happyTimer = 1.2
-                spawnParticles(x: dogX, y: dogY, z: 70, kind: .heart, count: 4, color: Color(red: 0.91, green: 0.49, blue: 0.54))
-                statusText = "吃饱啦，心情大好"
-                roamTimer = 2.0
+            if actionElapsed >= duration {
+                let wasCare = dogState == .eat || dogState == .snack || dogState == .drink || dogState == .groom
+                start(.roam, status: autoRoam ? "大饼在小院巡游" : "等你来玩")
+                if wasCare {
+                    happyTimer = 1.2
+                    spawnParticles(x: dogX, y: dogY, z: 104, kind: .heart, count: 4, color: Color(red: 0.91, green: 0.49, blue: 0.54))
+                }
             }
-        } else if dogState == .chase && ball.active {
+        } else if dogState == .chase {
+            actionElapsed += dt
             let dist = hypot(ball.x - dogX, ball.y - dogY)
-            if dist < 44 && ball.z < 36 {
+            if !ball.active || actionElapsed > 10 {
+                start(.roam, status: "玩球真开心")
+            } else if dist < 47 * dogScale && ball.z < 44 && ball.vz <= 0 {
                 let ang = Double.random(in: 0..<(2 * .pi))
                 ball.vx = cos(ang) * 240
                 ball.vy = sin(ang) * 130
-                ball.vz = 135
-                happyTimer = 0.85
+                ball.vz = 175
                 spawnParticles(x: ball.x, y: ball.y, z: 12, kind: .dust, count: 4, color: Color.white.opacity(0.8))
                 if Double.random(in: 0...1) < 0.45 {
-                    dogState = .roam
-                    roamTimer = 2.2
-                    statusText = "玩球真开心"
+                    start(.roam, status: "接住毛线球啦")
+                    happyTimer = 1.1
                 }
             } else {
                 desiredVX = ((ball.x - dogX) / max(1, dist)) * runSpd
                 desiredVY = ((ball.y - dogY) / max(1, dist)) * runSpd * 0.76
             }
-        } else if let tgt = dogTarget {
-            let dist = hypot(tgt.x - dogX, tgt.y - dogY)
-            if dist < 18 {
-                let action = tgt.action
-                dogTarget = nil
-                if action == "eat" {
-                    dogState = .eat
-                    eatTimer = 2.6
+        } else if let target = dogTarget {
+            let dx = target.point.x - dogX
+            let dy = target.point.y - dogY
+            let dist = hypot(dx, dy)
+            if dist < 6 {
+                dogX = target.point.x
+                dogY = target.point.y
+                switch target.arrival {
+                case .eat:
+                    start(.eat, status: "在碗边香喷喷吃饭")
                     dogFlipX = -1
-                    statusText = "在碗边香喷喷吃饭"
-                } else if action == "nap" {
-                    dogState = .sit
+                case .sit:
+                    start(.sit, status: "在软垫上乖巧休息")
                     roamTimer = 4.5
-                    statusText = "在软垫上乖巧休息"
-                } else if action == "home" {
-                    dogState = .homeSleep
-                    dogX = 345
-                    dogY = 532
-                    statusText = "回「大饼家」呼呼大睡啦 Zzz"
-                } else {
-                    dogState = .roam
+                case .homeSleep:
+                    start(.homeSleep, status: "回「大饼家」呼呼大睡啦")
+                default:
+                    start(.roam, status: "停下看看院子风景")
                     roamTimer = Double.random(in: 2.4...4.2)
-                    statusText = "停下看看院子风景"
                 }
             } else {
-                let spd = dist > 110 ? walkSpd : max(85, dist * 1.6)
-                desiredVX = ((tgt.x - dogX) / dist) * spd
-                desiredVY = ((tgt.y - dogY) / dist) * spd * 0.78
+                let spd = dist > 110 ? walkSpd : max(58, dist * 1.6)
+                desiredVX = dx / dist * spd
+                desiredVY = dy / dist * spd * 0.78
             }
-        } else if dogState != .homeSleep && autoRoam {
+        } else if !isNapping && autoRoam {
             roamTimer -= dt
             if roamTimer <= 0 {
                 if dogState == .sit {
-                    dogState = .roam
+                    start(.roam, status: "大饼站起来啦")
                     roamTimer = 1.2
                 } else {
                     let r = Double.random(in: 0...1)
                     if r < 0.16 {
-                        dogTarget = (Double(ForestYardGeometry.dishSpot.x), Double(ForestYardGeometry.dishSpot.y), "eat")
-                        dogState = .walk
-                        statusText = "走回大饼家碗边进食"
+                        walk(to: ForestYardGeometry.dishSpot, then: .eat, status: "走回大饼家碗边进食")
                     } else if r < 0.30 {
-                        dogTarget = (Double(ForestYardGeometry.cushionSpot.x), Double(ForestYardGeometry.cushionSpot.y), "nap")
-                        dogState = .walk
-                        statusText = "去软垫小窝打个盹"
+                        walk(to: ForestYardGeometry.cushionSpot, then: .sit, status: "去软垫小窝休息")
                     } else {
                         let tx = Double.random(in: 220...(ForestYardGeometry.groundMaxX - 100))
                         let ty = Double.random(in: 500...830)
-                        dogTarget = (tx, ty, nil)
-                        dogState = .walk
-                        statusText = ForestYardGeometry.spec(for: ForestYardGeometry.zone(forWorldX: tx)).roamStatusText
+                        let zone = ForestYardGeometry.zone(forWorldX: tx)
+                        walk(to: CGPoint(x: tx, y: ty), then: .roam, status: ForestYardGeometry.spec(for: zone).roamStatusText)
                     }
                 }
             }
@@ -874,5 +937,42 @@ final class LittleForestYardSim: ObservableObject {
         let wx = (Double(pt.x) - Double(viewSize.width) * 0.5) / zoom + camX
         let wy = (Double(pt.y) - Double(viewSize.height) * 0.5) / zoom + camY
         return CGPoint(x: wx, y: wy)
+    }
+
+    // Sprite-local hit regions share the exact foot anchor, jump offset and depth scale used by rendering.
+    func hitsDabing(at point: CGPoint) -> Bool {
+        let x = (point.x - dogX) / dogScale
+        let y = (point.y - dogFootY) / dogScale
+        func ellipse(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) -> Bool {
+            let u = (x - cx) / rx
+            let v = (y - cy) / ry
+            return u * u + v * v <= 1
+        }
+
+        switch dogState {
+        case .nap, .homeSleep:
+            let flip = dogState == .nap && dogFlipX > 0
+            return ellipse(0, -17, 52, 23) || ellipse(flip ? 29 : -29, -21, 24, 22)
+        case .drink:
+            let lift = max(0, min(1, (actionElapsed - 2.35) / 0.55))
+            return ellipse(0, -26, 36, 32) || ellipse(-35 + 11 * lift, -31 - 32 * lift, 26, 26)
+        case .trick(.stretch):
+            return ellipse(-3 * dogFlipX, -24, 43, 30) || ellipse(28 * dogFlipX, -36, 26, 30)
+        case .trick(.spin):
+            // Match the eased turn in DabingSpriteCanvas.drawSpin as the head passes each side.
+            let t = max(0, min(1, (actionElapsed - 0.06) / 1.86))
+            let side = sin(2 * .pi * t * t * (3 - 2 * t))
+            return ellipse(0, -27, 28 + 9 * abs(side), 32) || ellipse(22 * side, -72, 30, 27)
+        case .roam, .walk, .chase:
+            if happyTimer <= 0 || hypot(dogVX, dogVY) > 14 {
+                return ellipse(0, -25, 37, 33) || ellipse(23 * dogFlipX, -72, 30, 27)
+                    || ellipse(-39 * dogFlipX, -40, 15, 10)
+            }
+            fallthrough
+        case .cheer:
+            return ellipse(0, -39, 32, 41) || ellipse(0, -81, 31, 30)
+        default:
+            return ellipse(0, -27, 34, 32) || ellipse(0, -71, 33, 26)
+        }
     }
 }

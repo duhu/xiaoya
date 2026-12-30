@@ -261,7 +261,7 @@ struct NativeGiftShopOverlay: View {
                     guard ok else { return }
                     switch chosen.product {
                     case .outfit(let outfit):
-                        dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 12, outfitId: outfit.id)
+                        dabingPet.applyLittleForestInteraction(bondDelta: 3, moodDelta: 12)
                         store.activeGiftCelebration = GiftCelebrationEvent(
                             title: chosen.title,
                             costLabel: "已使用 \(chosen.amount) 张守护兽卡",
@@ -269,7 +269,7 @@ struct NativeGiftShopOverlay: View {
                             kind: .outfit(outfitId: outfit.id)
                         )
                     case .scarf(let scarf):
-                        dabingPet.applyLittleForestInteraction(bondDelta: 2, moodDelta: 10, scarfId: scarf.id)
+                        dabingPet.applyLittleForestInteraction(bondDelta: 2, moodDelta: 10)
                         store.activeGiftCelebration = GiftCelebrationEvent(
                             title: chosen.title,
                             costLabel: "已使用 \(chosen.amount) 张守护兽卡",
@@ -629,7 +629,15 @@ struct NativeGiftShopOverlay: View {
 
             Spacer(minLength: 8)
 
-            if isEquipped {
+            if isEquipped && outfit.id == "none" {
+                Text("已穿戴")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(accentInk)
+            } else if store.cardPurchaseInFlight {
+                Text("请稍候")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(muted)
+            } else if isEquipped {
                 Button("卸下") {
                     dabingPet.selectOutfit("none")
                 }
@@ -637,17 +645,12 @@ struct NativeGiftShopOverlay: View {
                 .fixedSize()
             } else if isUnlocked {
                 Button("换上") {
-                    let res = store.buyOrEquipOutfit(outfit)
-                    if res.equipped {
-                        dabingPet.applyLittleForestInteraction(bondDelta: 1, moodDelta: 8, outfitId: outfit.id)
-                        Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
-                    }
+                    dabingPet.selectOutfit(outfit.id)
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
                 .fixedSize()
-            } else if store.cardPurchaseInFlight {
-                Text("请稍候")
-                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+            } else if useCards && cardPrice == nil {
+                Image(systemName: "lock")
                     .foregroundStyle(muted)
             } else if canAfford {
                 Button("兑换") {
@@ -693,9 +696,9 @@ struct NativeGiftShopOverlay: View {
     private func scarfCard(_ scarf: ForestScarfOption, useCards: Bool, cardBalance: Int) -> some View {
         let s = store.snapshot
         let isEquipped = s.equippedScarf == scarf.id
-        let isUnlocked = s.unlockedScarves.contains(scarf.id) || scarf.speciesId == nil
+        let isUnlocked = s.unlockedScarves.contains(scarf.id)
         let cardPrice = s.learningCards?.price(for: "scarf")
-        let fruitCount = scarf.speciesId.map { s.basket[$0]?.availableCount ?? 0 } ?? 1
+        let fruitCount = scarf.speciesId.map { s.basket[$0]?.availableCount ?? 0 } ?? store.totalAvailableFruits
         let canAfford: Bool = {
             if isUnlocked { return true }
             if useCards { return cardPrice.map { cardBalance >= $0 } ?? false }
@@ -707,7 +710,7 @@ struct NativeGiftShopOverlay: View {
             if let spId = scarf.speciesId {
                 return "1 颗\(ForestTreeSpecies.resolve(spId).fruitName)"
             }
-            return "免费"
+            return "任意 1 颗果子"
         }()
 
         return HStack(spacing: 12) {
@@ -739,17 +742,17 @@ struct NativeGiftShopOverlay: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(accentInk)
+            } else if store.cardPurchaseInFlight {
+                Text("请稍候")
+                    .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                    .foregroundStyle(muted)
             } else if isUnlocked {
                 Button("换上") {
-                    let res = store.selectOrDyeScarf(scarf)
-                    if res.equipped {
-                        dabingPet.applyLittleForestInteraction(bondDelta: 1, moodDelta: 6, scarfId: scarf.id)
-                        Task { await XiaoyaOSKernel.shared.flushPendingGrowthEvents() }
-                    }
+                    dabingPet.selectScarf(DabingScarfStyle.resolve(scarf.id))
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: brandAccent, compact: true))
                 .fixedSize()
-            } else if canAfford && !store.cardPurchaseInFlight {
+            } else if canAfford {
                 Button("兑换") {
                     if useCards, let price = cardPrice {
                         pendingCardPurchase = ForestCardPurchase(product: .scarf(scarf), amount: price)

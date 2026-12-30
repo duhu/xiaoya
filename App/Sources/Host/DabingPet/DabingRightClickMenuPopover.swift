@@ -3,15 +3,19 @@ import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
 
-// MARK: - Right-Click Floating Menu Popover (Actions + Care Status + Settings)
+// MARK: - Shared desktop popover and courtyard panel
 
 @MainActor
-struct DabingRightClickMenuPopover: View {
+struct DabingPetMenu: View {
     @ObservedObject var controller: NativeDabingPetController
-    @ObservedObject private var growth = XiaoyaOSKernel.shared.growth
-    @ObservedObject private var praiseService = XiaoyaOSKernel.shared.homeworkPraise
-    let stageSize: CGSize
+    @ObservedObject var growth: LittleForestStore
     let accent: Color
+    var yard: LittleForestYardSim? = nil
+    var maxHeight: CGFloat = 530
+    let onOpenShop: () -> Void
+    let onDismiss: () -> Void
+    @ObservedObject private var seasonalTheme = XiaoyaSeasonalTheme.shared
+    @State private var pendingAccessory: DabingAccessory?
 
     #if DEBUG
     @ObservedObject private var voiceController = XiaoyaOSKernel.shared.dabingVoice
@@ -19,257 +23,318 @@ struct DabingRightClickMenuPopover: View {
     #endif
 
     private var s: DabingPetSettings { controller.profile.settings }
+    private var contrast: Color { XiaoyaAccentContrast(accent).onFill }
+    private var textAccent: Color { XiaoyaAccentContrast(accent).onPaper }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Header + Tab Switcher
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
+                Text("大饼")
+                    .font(.system(size: 18, weight: .bold))
                 let bond = controller.bondInfo
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text("大饼 · \(controller.mode.displayLabel)")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("Lv.\(bond.level) \(bond.title)")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(accent.opacity(0.14), in: Capsule())
-                    }
-                    Text(controller.isCheckedInToday
-                         ? "今日已打卡 · 连续 \(controller.profile.streakDays) 天 · 轻蹭头顶可撸毛"
-                         : "今日未打卡 · 点「打卡」领亲密奖励")
-                        .font(.system(size: 13.5))
+                Text("Lv.\(bond.level) · \(bond.title)")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(textAccent)
+                Spacer(minLength: 0)
+                if yard == nil {
+                    Text(controller.mode.displayLabel)
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                Spacer(minLength: 4)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭大饼菜单")
+                .xiaoyaPointerHover()
             }
-
-            // Segmented Tab Bar
-            HStack(spacing: 6) {
-                tabButton("互动与照料", index: 0)
-                tabButton("宠物设置", index: 1)
+            HStack(spacing: 0) {
+                ForEach(DabingMenuTab.allCases, id: \.self) { tab in
+                    let active = controller.menuTab == tab
+                    Button {
+                        controller.menuTab = tab
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.system(size: 14, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 29)
+                            .foregroundStyle(active ? contrast : Color.primary)
+                            .background(active ? accent : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .xiaoyaPointerHover()
+                }
             }
+            .padding(3)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
 
-            Divider()
-
-            if controller.menuTab == 0 {
-                actionsTabContent
-            } else {
-                settingsTabContent
+            Group {
+                switch controller.menuTab {
+                case .care: actionsTabContent
+                case .wardrobe: wardrobeContent
+                case .settings: settingsTabContent
+                }
             }
+            .id(controller.menuTab)
+            .frame(height: max(92, min(maxHeight - 109, preferredPageHeight)))
         }
         .padding(14)
-        .frame(width: 332)
+        .frame(width: 336)
+        .alert("换下当前的套装？", isPresented: Binding(
+            get: { pendingAccessory != nil },
+            set: { if !$0 { pendingAccessory = nil } }
+        ), presenting: pendingAccessory) { accessory in
+            Button("取消", role: .cancel) {}
+            Button("换下套装") { controller.selectAccessory(accessory) }
+        } message: { accessory in
+            Text("戴上「\(accessory.label)」需要先换下「\(outfitName)」。套装仍会保留在衣橱里。")
+        }
     }
 
-    private func tabButton(_ title: String, index: Int) -> some View {
-        let active = controller.menuTab == index
-        return Button {
-            controller.menuTab = index
-        } label: {
-            Text(title)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(active ? accent.opacity(0.20) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(active ? accent : Color.clear, lineWidth: 1.2)
-                )
+    private var preferredPageHeight: CGFloat {
+        switch controller.menuTab {
+        case .care: yard == nil ? 266 : 329
+        case .wardrobe:
+            growth.snapshot.unlockedOutfits.count > 3 || growth.snapshot.unlockedScarves.count > 7 ? 411 : 368
+        case .settings: 420
         }
-        .buttonStyle(.plain)
+    }
+
+    private func run(_ action: DabingAction) {
+        onDismiss()
+        controller.performMenuAction(action, yard: yard)
     }
 
     private var actionsTabContent: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 11) {
-                // 4 Care Meters
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    miniMeter("心情", value: controller.profile.mood, color: Color(red: 0.89, green: 0.42, blue: 0.55))
-                    miniMeter("精力", value: controller.profile.energy, color: Color(red: 0.06, green: 0.72, blue: 0.50))
-                    miniMeter("水分", value: controller.profile.hydration, color: Color(red: 0.01, green: 0.52, blue: 0.78))
-                    miniMeter("蓬松", value: controller.profile.fluff, color: Color(red: 0.85, green: 0.47, blue: 0.02))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 16) {
+                    miniMeter("心情", value: controller.profile.mood, color: XiaoyaPalette.statusCoral)
+                    miniMeter("精力", value: controller.profile.energy, color: accent)
                 }
-
-                // Action Grid
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                    actionTile(
-                        controller.isCheckedInToday ? "已打卡" : "打卡",
-                        symbol: "checkmark.seal.fill",
-                        highlight: !controller.isCheckedInToday
-                    ) {
-                        controller.showMenuPopover = false
-                        controller.performDailyCheckIn()
-                    }
-                    actionTile(
-                        controller.mode == .patrol ? "停下" : "散步",
-                        symbol: "figure.walk"
-                    ) {
-                        controller.showMenuPopover = false
-                        controller.togglePatrol(stageSize: stageSize)
-                    }
-                    actionTile("玩球", symbol: "circle.dotted.circle") {
-                        controller.showMenuPopover = false
-                        controller.throwYarnBall(stageSize: stageSize)
-                    }
-                    actionTile("零食", symbol: "birthday.cake.fill") {
-                        controller.showMenuPopover = false
-                        controller.feedSnack()
-                    }
-                    actionTile("喝水", symbol: "drop.fill") {
-                        controller.showMenuPopover = false
-                        controller.drinkWater()
-                    }
-                    actionTile("梳毛", symbol: "sparkles") {
-                        controller.showMenuPopover = false
-                        controller.groomCoat()
-                    }
-                    actionTile(
-                        controller.mode == .sleep ? "叫醒" : "打盹",
-                        symbol: controller.mode == .sleep ? "sun.max.fill" : "moon.zzz.fill"
-                    ) {
-                        controller.showMenuPopover = false
-                        controller.toggleSleep()
-                    }
-                    actionTile("收起", symbol: "eye.slash") {
-                        controller.showMenuPopover = false
-                        controller.toggleVisible()
-                    }
+                HStack(spacing: 16) {
+                    miniMeter("水分", value: controller.profile.hydration, color: .blue)
+                    miniMeter("蓬松", value: controller.profile.fluff, color: .orange)
                 }
-
-                Button {
-                    controller.showMenuPopover = false
-                    praiseService.openArchive()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(accent)
-                        Text("大饼通关日记")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Text(praiseService.records.isEmpty ? "暂无记录" : "\(praiseService.records.count) 篇")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .xiaoyaPointerHover()
-
-                Divider()
-
-                // Inline Scarf Picker (auto-wraps cleanly as more scarves are added)
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("围巾装扮")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(controller.scarfStyle.name)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    DabingFlowLayout(horizontalSpacing: 10, verticalSpacing: 8) {
-                        ForEach(DabingScarfStyle.all) { style in
-                            let active = style.id == controller.profile.scarfId
-                            Button {
-                                controller.selectScarf(style)
-                            } label: {
-                                Circle()
-                                    .fill(style.main)
-                                    .frame(width: 24, height: 24)
-                                    .overlay(
-                                        Circle().stroke(active ? Color.primary : Color.white.opacity(0.65), lineWidth: active ? 2.4 : 1)
-                                    )
-                                    .shadow(color: active ? style.main.opacity(0.45) : .clear, radius: 4)
-                            }
-                            .buttonStyle(.plain)
-                            .xiaoyaPointerHover()
-                            .help(style.name)
+                Text(controller.isCheckedInToday
+                     ? "今日已打卡 · 连续 \(controller.profile.streakDays) 天"
+                     : "今日未打卡 · 点「打卡」领亲密奖励")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                    ForEach(DabingAction.care, id: \.self) { action in
+                        let active = controller.isActive(action, yard: yard)
+                        let item = action.label(active: active)
+                        actionTile(item.text, symbol: item.icon, highlight: action == .checkIn && !active) {
+                            run(action)
                         }
                     }
                 }
-
-                // Inline Outfit Picker (filters out duplicate "none" catalog entry and wraps cleanly)
-                let unlockedOutfits = growth.snapshot.outfitCatalog.filter {
-                    $0.id != "none" && growth.snapshot.unlockedOutfits.contains($0.id)
-                }
-                if !unlockedOutfits.isEmpty || controller.profile.outfitId != "none" {
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
-                            Text("节日套装")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            let currentOutfitName = unlockedOutfits.first(where: { $0.id == controller.profile.outfitId })?.name ?? "无"
-                            Text(currentOutfitName)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                HStack(spacing: 6) {
+                    ForEach(DabingAction.tricks, id: \.self) { action in
+                        let item = action.label(active: false)
+                        Button { run(action) } label: {
+                            Label(item.text, systemImage: item.icon)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 31)
+                                .background(accent.opacity(0.09), in: Capsule())
                         }
-                        DabingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                            optionChip("无", selected: controller.profile.outfitId == "none") {
-                                controller.selectOutfit("none")
-                            }
-                            ForEach(unlockedOutfits) { outfit in
-                                let shortName: String = switch outfit.id {
-                                case "santa_suit": "圣诞帽"
-                                case "winter_cape": "冬日斗篷"
-                                case "star_crown": "星光皇冠"
-                                case "newyear_tophat": "元旦礼帽"
-                                case "fortune_tang": "福运唐装"
-                                case "spring_lion": "醒狮贺岁"
-                                default: outfit.name
-                                }
-                                optionChip(shortName, selected: controller.profile.outfitId == outfit.id) {
-                                    controller.selectOutfit(outfit.id)
-                                }
-                            }
-                        }
+                        .buttonStyle(.plain)
+                        .xiaoyaPointerHover()
                     }
                 }
-
-                // Inline Head Accessory Picker (wraps cleanly and reflects active headwear state)
-                let effectiveAccessory: DabingAccessory = (
-                    DabingLookResolver.outfitsSuppressingHeadwear.contains(controller.profile.outfitId) && s.accessory != .glasses
-                ) ? .none : s.accessory
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("头饰配饰")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(effectiveAccessory.label)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    DabingFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                        ForEach(DabingAccessory.allCases) { acc in
-                            optionChip(acc.label, selected: effectiveAccessory == acc) {
-                                controller.selectAccessory(acc)
-                            }
+                if yard != nil {
+                    sectionTitle("在小院里")
+                    DabingFlowLayout(horizontalSpacing: 5) {
+                        ForEach(DabingAction.yard, id: \.self) { action in
+                            let item = action.label(active: controller.isActive(action, yard: yard))
+                            optionChip(item.text, selected: false) { run(action) }
                         }
                     }
                 }
             }
-            .padding(.trailing, 2)
+            .padding(.horizontal, 1)
         }
-        .frame(maxHeight: 460)
+    }
+
+    private var currentLook: DabingResolvedLook {
+        DabingLookResolver.resolve(
+            outfitId: controller.profile.outfitId, accessory: s.accessory, focusActive: controller.focusActive,
+            focusBehavior: s.focusBehavior, activeFestival: seasonalTheme.activeFestival,
+            suppressHolidayCap: s.suppressHolidayCap
+        )
+    }
+
+    private var outfitName: String {
+        if currentLook.showFestiveMiniCap { return "节日小帽" }
+        return growth.snapshot.outfitCatalog.first { $0.id == currentLook.outfitId }?.name ?? "自然小毛发"
+    }
+
+    private var wardrobeContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                wardrobePreview
+                let allOutfits = growth.snapshot.outfitCatalog.filter { $0.id != "none" }
+                let owned = allOutfits.filter { growth.snapshot.unlockedOutfits.contains($0.id) }
+                sectionTitle("已拥有的套装", "\(owned.count) / \(allOutfits.count)")
+                DabingFlowLayout {
+                    optionChip("不穿", selected: currentLook.outfitId == "none" && !currentLook.showFestiveMiniCap) {
+                        guard currentLook.outfitId != "none" || currentLook.showFestiveMiniCap else { return }
+                        _ = controller.selectOutfit("none")
+                    }
+                    ForEach(owned) { outfit in
+                        optionChip(outfit.name, selected: currentLook.outfitId == outfit.id) {
+                            guard currentLook.outfitId != outfit.id else { return }
+                            if controller.selectOutfit(outfit.id) { yard?.reactEnergyPulse() }
+                        }
+                    }
+                }
+                sectionTitle("围巾", controller.scarfStyle.name)
+                DabingFlowLayout(horizontalSpacing: 12, verticalSpacing: 8) {
+                    ForEach(DabingScarfStyle.all.filter { $0.id == "classic" || growth.snapshot.unlockedScarves.contains($0.id) }) { style in
+                        scarfButton(style)
+                    }
+                }
+                sectionTitle("配饰", currentLook.accessory.label)
+                DabingFlowLayout {
+                    ForEach(DabingAccessory.allCases) { accessory in
+                        optionChip(accessory.label, selected: currentLook.accessory == accessory) {
+                            chooseAccessory(accessory)
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    onDismiss()
+                    onOpenShop()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bag")
+                        Text("去礼物商城换装扮")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(textAccent)
+                    .frame(minHeight: 25)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+            }
+            .padding(.horizontal, 1)
+        }
+        .disabled(growth.cardPurchaseInFlight)
+    }
+
+    private var wardrobePreview: some View {
+        HStack(spacing: 5) {
+            DabingSpriteCanvas(
+                timeSec: 1, mode: .rest, fetchPhase: .idle, focusActive: controller.focusActive,
+                settings: previewSettings, scarf: controller.scarfStyle, outfitId: currentLook.outfitId,
+                flipX: false, isDragging: false, dragSwingAngle: 0, landingBounceAge: nil, pawSwatAge: nil,
+                lookOffset: .zero, actionElapsed: 0, snackFlight: nil, particles: [],
+                activeFestival: seasonalTheme.activeFestival
+            )
+            .frame(width: NativeDabingPetController.baseCanvasWidth, height: NativeDabingPetController.baseCanvasHeight)
+            .scaleEffect(0.55)
+            .frame(width: 108, height: 88)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("正在穿戴")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Text(outfitName)
+                    .font(.system(size: 15, weight: .semibold))
+                Text("\(controller.scarfStyle.name)围巾 · \(currentLook.accessory == .none ? "无配饰" : currentLook.accessory.label)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.trailing, 5)
+        .background(
+            LinearGradient(colors: [accent.opacity(0.10), Color.orange.opacity(0.10)], startPoint: .leading, endPoint: .trailing),
+            in: RoundedRectangle(cornerRadius: 13)
+        )
+    }
+
+    private var previewSettings: DabingPetSettings {
+        var settings = s
+        settings.scalePreset = .standard
+        settings.anglePreference = DabingPetSettings().anglePreference
+        return settings
+    }
+
+    private func chooseAccessory(_ accessory: DabingAccessory) {
+        if accessory == .none, currentLook.accessory == .none, !currentLook.showFestiveMiniCap { return }
+        if accessory == .none || accessory == .glasses || currentLook.outfitId == "none" {
+            controller.selectAccessory(accessory)
+        } else {
+            pendingAccessory = accessory
+        }
+    }
+
+    private func scarfButton(_ style: DabingScarfStyle) -> some View {
+        let active = controller.profile.scarfId == style.id
+        return Button {
+            guard !active else { return }
+            if controller.selectScarf(style) { yard?.reactScarf(.resolve(style.id)) }
+        } label: {
+            Circle()
+                .fill(style.main)
+                .frame(width: 24, height: 24)
+                .overlay {
+                    if active {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(XiaoyaAccentContrast(style.main).onFill)
+                    }
+                }
+                .padding(3)
+                .overlay(Circle().stroke(active ? style.main : Color.clear, lineWidth: 1.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(style.name + "围巾")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(style.name)
+        .xiaoyaPointerHover()
+    }
+
+    private func sectionTitle(_ title: String, _ detail: String = "") -> some View {
+        HStack {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            Spacer()
+            if !detail.isEmpty {
+                Text(detail).font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private var settingsTabContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 11) {
+                let visibility = DabingAction.hide.label(active: controller.profile.visible)
+                Button { run(.hide) } label: {
+                    Label(visibility.text, systemImage: visibility.icon)
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .background(accent.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .xiaoyaPointerHover()
+                Text("体型、待机视角、活动范围与专注陪伴在桌面生效。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 settingChipRow(title: "体型大小") {
                     ForEach(DabingScalePreset.allCases) { item in
                         optionChip(item.label, selected: s.scalePreset == item) {
@@ -392,7 +457,7 @@ struct DabingRightClickMenuPopover: View {
             }
             .padding(.trailing, 2)
         }
-        .frame(maxHeight: 390)
+
     }
 
     #if DEBUG
@@ -426,7 +491,7 @@ struct DabingRightClickMenuPopover: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 5) {
                 ForEach(samples, id: \.self) { sample in
                     Button {
-                        controller.showMenuPopover = false
+                        onDismiss()
                         voiceController.submitTextUtterance(sample)
                     } label: {
                         Text(sample)
@@ -443,7 +508,7 @@ struct DabingRightClickMenuPopover: View {
 
             HStack(spacing: 6) {
                 Button {
-                    controller.showMenuPopover = false
+                    onDismiss()
                     voiceController.debugPreviewSpeakingWithBundledVoice()
                 } label: {
                     Label("试播原声与嘴部动效", systemImage: "waveform")
@@ -456,7 +521,7 @@ struct DabingRightClickMenuPopover: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    controller.showMenuPopover = false
+                    onDismiss()
                     let today = PlatformHomeworkTask.localDay()
                     let sampleTasks = [
                         HomeworkCompletedTaskSummary(id: "dbg-1", subject: "数学", title: "口算 20 题", estimatedMinutes: 15, actualMinutes: 12),
@@ -475,7 +540,7 @@ struct DabingRightClickMenuPopover: View {
                         isPreview: true
                     )
                     Task { @MainActor in
-                        await praiseService.triggerCelebration(for: input, isOverlayBlockingDesktop: false)
+                        await XiaoyaOSKernel.shared.homeworkPraise.triggerCelebration(for: input, isOverlayBlockingDesktop: false)
                     }
                 } label: {
                     Label("试看全屏通关庆典", systemImage: "sparkles")
@@ -505,7 +570,7 @@ struct DabingRightClickMenuPopover: View {
         let trimmed = debugVoiceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         debugVoiceText = ""
-        controller.showMenuPopover = false
+        onDismiss()
         voiceController.submitTextUtterance(trimmed)
     }
     #endif
@@ -535,19 +600,22 @@ struct DabingRightClickMenuPopover: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(highlight ? contrast : textAccent)
+                    .frame(height: 22)
                 Text(title)
                     .font(.system(size: 13.5, weight: .semibold))
             }
-            .foregroundStyle(highlight ? Color.white : Color.primary)
+            .foregroundStyle(highlight ? contrast : Color.primary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .background(
-                highlight ? accent : Color.primary.opacity(0.07),
+                highlight ? accent : accent.opacity(0.08),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
         }
         .buttonStyle(.plain)
+        .xiaoyaPointerHover()
     }
 
     private func settingChipRow<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -567,7 +635,7 @@ struct DabingRightClickMenuPopover: View {
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(
                     selected ? accent.opacity(0.22) : Color.primary.opacity(0.07),
@@ -578,6 +646,7 @@ struct DabingRightClickMenuPopover: View {
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .xiaoyaPointerHover()
     }
 

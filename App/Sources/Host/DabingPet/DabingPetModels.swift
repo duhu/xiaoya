@@ -1,5 +1,55 @@
 import SwiftUI
 
+enum DabingTrick: String, Sendable {
+    case wave, spin, stretch
+
+    var duration: Double {
+        switch self {
+        case .wave: 2.4
+        case .spin: 2
+        case .stretch: 1.9
+        }
+    }
+}
+
+enum DabingMenuTab: String, CaseIterable {
+    case care = "互动照料"
+    case wardrobe = "我的衣橱"
+    case settings = "设置"
+}
+
+enum DabingAction: String, Sendable {
+    case checkIn, walk, ball, snack, drink, groom, nap, diary
+    case eat, rest, home, jump, sit, wave, spin, stretch, hide
+
+    static let care: [Self] = [.checkIn, .walk, .ball, .nap, .snack, .drink, .groom, .diary]
+    static let tricks: [Self] = [.wave, .spin, .stretch]
+    static let yard: [Self] = [.eat, .rest, .home, .jump, .sit]
+    static let shortcuts: [Self] = [.walk, .ball, .eat, .sit]
+
+    func label(active: Bool) -> (text: String, icon: String) {
+        switch self {
+        case .checkIn: (active ? "已打卡" : "打卡", "checkmark.seal.fill")
+        case .walk: (active ? "停下" : "散步", "figure.walk")
+        case .ball: ("玩球", "circle.dotted.circle")
+        case .snack: ("零食", "birthday.cake")
+        case .drink: ("喝水", "drop")
+        case .groom: ("梳毛", "sparkles")
+        case .nap: active ? ("叫醒", "sun.max") : ("打盹", "moon.zzz")
+        case .diary: ("通关日记", "book.closed")
+        case .eat: ("吃饭", "fork.knife")
+        case .rest: ("休息", "bed.double")
+        case .home: ("回家睡觉", "house")
+        case .jump: ("跳跃", "arrow.up")
+        case .sit: (active ? "站起" : "坐下", "chair")
+        case .wave: ("招手", "hand.wave")
+        case .spin: ("转圈", "arrow.triangle.2.circlepath")
+        case .stretch: ("伸懒腰", "figure.flexibility")
+        case .hide: (active ? "收起桌面大饼" : "显示桌面大饼", active ? "eye.slash" : "eye")
+        }
+    }
+}
+
 // MARK: - Dabing Scarf Styles & Pet Settings
 
 struct DabingScarfStyle: Identifiable, Equatable, Sendable {

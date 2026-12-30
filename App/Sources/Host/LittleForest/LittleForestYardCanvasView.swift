@@ -1,6 +1,39 @@
 import AppKit
 import SwiftUI
 
+// Test the live world position on mouse-down. The pet can move under a stationary pointer.
+// Returning nil for every other event keeps the canvas tap, pan and neighbouring controls intact.
+private struct YardDogSecondaryClick: NSViewRepresentable {
+    let sim: LittleForestYardSim
+    let onClick: () -> Void
+
+    final class HitView: NSView {
+        weak var sim: LittleForestYardSim?
+        var onClick: (() -> Void)?
+        override var isFlipped: Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let sim, let event = NSApp.currentEvent,
+                  event.window === window, event.type == .rightMouseDown else { return nil }
+            let local = convert(point, from: superview)
+            guard visibleRect.contains(local) else { return nil }
+            let world = sim.screenToWorld(local, viewSize: bounds.size)
+            return sim.hitsDabing(at: world) ? self : nil
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            onClick?()
+        }
+    }
+
+    func makeNSView(context: Context) -> HitView { HitView() }
+
+    func updateNSView(_ view: HitView, context: Context) {
+        view.sim = sim
+        view.onClick = onClick
+    }
+}
+
 // MARK: - 2.5D Interactive Painterly Dabing Courtyard Canvas View
 
 struct LittleForestYardCanvasView: View {
@@ -13,6 +46,7 @@ struct LittleForestYardCanvasView: View {
     let onTapFallenSeed: (ForestFruitInstance) -> Void
     let onTapTree: (ForestTreeInstance) -> Void
     var onTapPest: (() -> Void)? = nil
+    var onRightClickDog: (() -> Void)? = nil
     let onDismissDrawers: () -> Void
 
     @State private var lastDragTranslation: CGSize = .zero
@@ -59,32 +93,37 @@ struct LittleForestYardCanvasView: View {
                         }
                 )
                 .onTapGesture { location in
+                    // SwiftUI can report an unhandled secondary click as a tap on macOS.
+                    guard NSApp.currentEvent?.type != .rightMouseUp else { return }
                     onDismissDrawers()
                     handleTap(at: location, viewSize: geo.size)
                 }
+                .overlay {
+                    if let onRightClickDog, !dabingPet.isTransitioningForest {
+                        YardDogSecondaryClick(sim: sim, onClick: onRightClickDog)
+                    }
+                }
+                .accessibilityHint("点一下大饼摸摸它，右键打开互动菜单，拖动草地可逛小院。")
             }
         }
     }
 
     private func publishYardAnchor(frameInRoot: CGRect, size: CGSize) {
         guard size.width > 10, size.height > 10 else { return }
-        let sc = ForestYardGeometry.depthScale(y: sim.dogY)
         let localX = (sim.dogX - sim.camX) * sim.zoom + Double(size.width) * 0.5
-        let localY = (sim.dogY - sim.dogZ * sc - sim.camY) * sim.zoom + Double(size.height) * 0.5
+        let localY = (sim.dogFootY - sim.camY) * sim.zoom + Double(size.height) * 0.5
         let rootPt = CGPoint(
             x: frameInRoot.minX + CGFloat(localX),
             y: frameInRoot.minY + CGFloat(localY)
         )
-        let yardScale = CGFloat(0.92 * sc * sim.zoom)
-        dabingPet.updateForestAnchor(footPointInRoot: rootPt, scale: yardScale)
+        dabingPet.updateForestAnchor(footPointInRoot: rootPt, scale: sim.dogScale * sim.zoom)
     }
 
     private func handleTap(at screenPt: CGPoint, viewSize: CGSize) {
         let wp = sim.screenToWorld(screenPt, viewSize: viewSize)
 
         // 1. Tap Dabing
-        let dsc = ForestYardGeometry.depthScale(y: sim.dogY)
-        if hypot(Double(wp.x) - sim.dogX, Double(wp.y) - (sim.dogY - sim.dogZ * dsc - 44 * dsc)) <= 62 * dsc {
+        if !dabingPet.isTransitioningForest && sim.hitsDabing(at: wp) {
             sim.reactPetted()
             store.petDabingInYard()
             dabingPet.applyLittleForestInteraction(bondDelta: 1, moodDelta: 4)
@@ -2330,15 +2369,22 @@ struct LittleForestYardCanvasView: View {
     private func drawYardBall(in rawCtx: GraphicsContext) {
         let ball = sim.ball
         let sc = ForestYardGeometry.depthScale(y: ball.y)
-        let r = 12 * sc
-        let sh = max(0, 1 - ball.z / 180)
-        rawCtx.fill(Path(ellipseIn: CGRect(x: ball.x - r * 1.1 * sh, y: ball.y - r * 0.45 * sh + 2, width: r * 2.2 * sh, height: r * 0.9 * sh)), with: .color(Color(red: 0.11, green: 0.25, blue: 0.19).opacity(0.20 * sh)))
+        let r = 15 * sc
+        let sh = max(0.36, 1 - ball.z / 180)
+        let scarf = dabingPet.scarfStyle
+        yardWash(rawCtx, x: ball.x, y: ball.y + 2, rx: r * 1.4 * sh, ry: r * 0.58 * sh, color: Color(red: 0.11, green: 0.25, blue: 0.19).opacity(0.26 * sh))
         var ctx = rawCtx
-        ctx.translateBy(x: ball.x, y: ball.y - ball.z * sc - r * 0.7)
-        ctx.rotate(by: .radians(ball.spin))
+        ctx.translateBy(x: ball.x, y: ball.y - ball.z * sc - r)
         let circle = Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
-        ctx.fill(circle, with: .color(Color(red: 0.949, green: 0.722, blue: 0.400)))
-        ctx.stroke(circle, with: .color(Color(red: 0.769, green: 0.514, blue: 0.196).opacity(0.75)), lineWidth: 1.4)
+        ctx.fill(circle, with: .radialGradient(Gradient(colors: [scarf.light, scarf.main, scarf.dark]), center: CGPoint(x: -r * 0.3, y: -r * 0.3), startRadius: 1, endRadius: r * 1.2))
+        ctx.stroke(circle, with: .color(scarf.dark), lineWidth: 1.4)
+        ctx.rotate(by: .radians(ball.spin))
+        for i in 0..<3 {
+            var thread = Path()
+            thread.addArc(center: CGPoint(x: -2 * sc, y: -2 * sc), radius: r * 0.68, startAngle: .radians(0.2), endAngle: .radians(2.2), clockwise: false)
+            ctx.stroke(thread, with: .color(i == 0 ? .white.opacity(0.78) : scarf.light), lineWidth: 1.6 * sc)
+            ctx.rotate(by: .radians(.pi * 2 / 3))
+        }
     }
 
     // MARK: - Painterly Botanical Tree & Fallen Seed Renderers
@@ -2414,8 +2460,8 @@ struct LittleForestYardCanvasView: View {
     // MARK: - Unified Knitted Plush Dabing in the Yard
 
     private func drawYardDabing(in rawCtx: GraphicsContext, timeSec: Double) {
-        guard dabingPet.forestTransitionPhase != .entering else { return }
-        let sc = ForestYardGeometry.depthScale(y: sim.dogY)
+        guard !dabingPet.isTransitioningForest else { return }
+        let sc = sim.dogScale
         let isMoving = hypot(sim.dogVX, sim.dogVY) > 14
         let isSprinting = (sim.dogState == .chase)
         let facingLeft = sim.dogFlipX < 0
@@ -2423,15 +2469,31 @@ struct LittleForestYardCanvasView: View {
         let spriteMode: DabingPetMode
         let pose: DabingYardPose
         switch sim.dogState {
-        case .homeSleep:
+        case .homeSleep, .nap:
             spriteMode = .sleep
-            pose = .sleep(flipX: false)
+            pose = .sleep(flipX: sim.dogState == .nap && !facingLeft)
         case .sit:
             spriteMode = sim.happyTimer > 0 ? .petting : .rest
             pose = .sit(blissful: sim.happyTimer > 0)
-        case .eat:
+        case .eat, .snack:
             spriteMode = .snack
             pose = .eat
+        case .drink:
+            spriteMode = .drink
+            pose = .drink
+        case .groom:
+            spriteMode = .groom
+            pose = .groom
+        case .cheer:
+            spriteMode = .happy
+            pose = .cheer
+        case .trick(let trick):
+            spriteMode = trick == .stretch ? .stretch : .happy
+            switch trick {
+            case .wave: pose = .wave
+            case .spin: pose = .spin
+            case .stretch: pose = .stretch
+            }
         case .chase, .walk, .roam:
             if sim.happyTimer > 0 && !isMoving {
                 spriteMode = .happy
@@ -2456,19 +2518,24 @@ struct LittleForestYardCanvasView: View {
             landingBounceAge: nil,
             pawSwatAge: nil,
             lookOffset: .zero,
-            actionElapsed: sim.dogState == .eat ? max(0, 2.6 - sim.eatTimer) : 0,
+            actionElapsed: sim.actionElapsed,
             snackFlight: nil,
             particles: [],
             christmasSeason: seasonalTheme.isChristmasSeason,
-            activeFestival: seasonalTheme.activeFestival
+            activeFestival: seasonalTheme.activeFestival,
+            isAirborne: sim.dogZ > 0
         )
 
         var ctx = rawCtx
+        if sim.dogZ > 0 {
+            let weight = max(0.55, 1 - sim.dogZ / 130)
+            yardWash(ctx, x: sim.dogX, y: sim.dogY + 4, rx: 45 * sc * weight, ry: 13 * sc * weight, color: Color(red: 0.09, green: 0.22, blue: 0.19).opacity(0.28 * weight))
+        }
         renderer.drawInWorld(
             in: &ctx,
             x: CGFloat(sim.dogX),
-            y: CGFloat(sim.dogY - sim.dogZ * sc),
-            scale: CGFloat(0.92 * sc),
+            y: sim.dogFootY,
+            scale: sc,
             yardPose: pose
         )
     }

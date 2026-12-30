@@ -1041,11 +1041,21 @@ final class DabingVoiceController: ObservableObject {
             return defaultReply
 
         case let .petStyle(scarfId, accessory):
-            if let scarfId {
-                dabing.selectScarf(DabingScarfStyle.resolve(scarfId))
+            let requestedAccessory = accessory.flatMap(DabingAccessory.init(rawValue:))
+            if accessory != nil && requestedAccessory == nil {
+                return "大饼还没有这种头饰，换一个试试吧。"
             }
-            if let accessory, let acc = DabingAccessory(rawValue: accessory) {
-                dabing.updateSettings { $0.accessory = acc }
+            if let scarfId {
+                guard let scarf = DabingScarfStyle.all.first(where: { $0.id == scarfId }) else {
+                    return "没有找到这条围巾，换个颜色试试吧。"
+                }
+                guard growth.snapshot.unlockedScarves.contains(scarfId) else {
+                    return "「\(scarf.name)」围巾还没解锁，可以去礼物商城兑换。"
+                }
+                guard dabing.selectScarf(scarf) else { return "围巾暂时没换好，请稍后再试。" }
+            }
+            if let requestedAccessory, !dabing.selectAccessory(requestedAccessory) {
+                return "头饰暂时没换好，请稍后再试。"
             }
             return defaultReply
 
