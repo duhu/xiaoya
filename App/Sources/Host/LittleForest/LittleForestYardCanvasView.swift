@@ -278,7 +278,7 @@ struct LittleForestYardCanvasView: View {
         wCtx.translateBy(x: -sim.camX, y: -sim.camY)
 
         drawCourtyardGround(in: wCtx, viewSize: size, timeSec: timeSec, tod: tod, palette: palette, assets: assets, festival: festival)
-        drawPicnicMat(in: wCtx, x: 1045, y: 848)
+        drawPicnicMat(in: wCtx, x: 1045, y: 848, palette: palette)
         drawLotusPond(in: wCtx, x: 1235, y: 835, timeSec: timeSec, tod: tod, palette: palette)
         drawAnimatedWildflowerAccents(in: wCtx, timeSec: timeSec, tod: tod, palette: palette)
         drawFallenTreePetals(in: wCtx)
@@ -772,13 +772,35 @@ struct LittleForestYardCanvasView: View {
             drawWoodenFootbridge(in: ctx, centerX: bridgeX, centerY: 668, timeSec: timeSec, tod: tod, palette: palette, festival: festival)
         }
 
-        // 3. Keep planting slots distinct from the solid stepping stones.
+        // A shallow grass-lined bed with the back edge in shade and a lit front lip.
         let usedSlots = Set(store.snapshot.trees.map(\.slot))
         for (idx, sl) in ForestYardGeometry.treeSlots.enumerated() where !usedSlots.contains(idx) && !sl.potted {
             if sl.x + 60 < visMinX || sl.x - 60 > visMaxX { continue }
-            let bed = Path(ellipseIn: CGRect(x: sl.x - 30, y: sl.y - 12, width: 60, height: 24))
-            ctx.fill(bed, with: .color(palette.emptyBedFill.swiftUIColor))
-            ctx.stroke(bed, with: .color(palette.emptyBedStroke.swiftUIColor), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [6, 5]))
+            var bed = ctx
+            bed.translateBy(x: sl.x, y: sl.y)
+            let sc = ForestYardGeometry.depthScale(y: sl.y)
+            bed.scaleBy(x: sc, y: sc)
+            let rim = Path(ellipseIn: CGRect(x: -30, y: -11, width: 60, height: 22))
+            let shade = palette.emptyBedStroke.swiftUIColor
+            let light = palette.emptyBedFill.withAlpha(0.62).swiftUIColor
+            bed.fill(rim, with: .linearGradient(
+                Gradient(colors: [shade, palette.emptyBedFill.swiftUIColor, light]),
+                startPoint: CGPoint(x: -5, y: -11), endPoint: CGPoint(x: 0, y: 11)
+            ))
+            bed.stroke(rim, with: .color(shade.opacity(0.58)), lineWidth: 1)
+            var lip = Path()
+            lip.move(to: CGPoint(x: -27, y: 1))
+            lip.addCurve(to: CGPoint(x: 24, y: 4), control1: CGPoint(x: -25, y: 10), control2: CGPoint(x: 10, y: 12))
+            bed.stroke(lip, with: .color(light), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+            for side in [-1.0, 1.0] {
+                var tuft = Path()
+                tuft.move(to: CGPoint(x: side * 24, y: 4))
+                tuft.addQuadCurve(to: CGPoint(x: side * 20, y: -3), control: CGPoint(x: side * 21, y: 4))
+                tuft.addLine(to: CGPoint(x: side * 25, y: 1))
+                tuft.addLine(to: CGPoint(x: side * 28, y: -6))
+                tuft.addQuadCurve(to: CGPoint(x: side * 26, y: 4), control: CGPoint(x: side * 29, y: 0))
+                bed.fill(tuft, with: .color(shade))
+            }
         }
 
         // 5. Cozy segmented picket fence ONLY behind Zone 1 (大饼小院) & Zone 2 (盆栽广场),
@@ -788,12 +810,7 @@ struct LittleForestYardCanvasView: View {
 
         // 5b. Zone 5: 梅亭星畔 warm circular limestone terrace under & in front of the viewing pavilion
         if visMaxX > 3320 && visMinX < 3880 {
-            let terraceOuter = Path(ellipseIn: CGRect(x: 3580 - 178, y: 605 - 86, width: 356, height: 172))
-            ctx.fill(terraceOuter, with: .color(palette.plazaOuterFill.withAlpha(0.76).swiftUIColor))
-            ctx.stroke(terraceOuter, with: .color(palette.plazaOuterStroke.withAlpha(0.65).swiftUIColor), lineWidth: 1.8)
-            let terraceInner = Path(ellipseIn: CGRect(x: 3580 - 144, y: 605 - 66, width: 288, height: 132))
-            ctx.fill(terraceInner, with: .color(palette.plazaInnerFill.withAlpha(0.84).swiftUIColor))
-            ctx.stroke(terraceInner, with: .color(palette.plazaInnerStroke.withAlpha(0.62).swiftUIColor), lineWidth: 1.1)
+            drawStoneTerrace(in: ctx, center: CGPoint(x: 3580, y: 605), radiusX: 178, radiusY: 86, palette: palette)
             if festival == .springFestival || festival == .newYear {
                 let haloCol = festival == .springFestival
                     ? Color(red: 1.0, green: 0.84, blue: 0.42).opacity(0.26)
@@ -805,22 +822,9 @@ struct LittleForestYardCanvasView: View {
             }
         }
 
-        // 6. Center Zone: 盆栽广场 limestone-cream cobblestone oval + soft centerpiece halo
+        // 6. The potted tree sits in the warmest part of the flagstone plaza.
         if visMaxX > 900 && visMinX < 1340 {
-            let plazaOuter = Path(ellipseIn: CGRect(x: 1120 - 196, y: 665 - 109, width: 392, height: 218))
-            ctx.fill(plazaOuter, with: .color(palette.plazaOuterFill.swiftUIColor))
-            ctx.stroke(plazaOuter, with: .color(palette.plazaOuterStroke.withAlpha(0.70).swiftUIColor), lineWidth: 2.0)
-            for k in 0..<24 {
-                let ang = Double(k) * (.pi / 12.0)
-                let bx = 1120.0 + cos(ang) * 180.0
-                let by = 665.0 + sin(ang) * 98.0
-                let flag = Path(ellipseIn: CGRect(x: bx - 14, y: by - 8, width: 28, height: 16))
-                ctx.fill(flag, with: .color(k.isMultiple(of: 2) ? palette.plazaFlagA.swiftUIColor : palette.plazaFlagB.swiftUIColor))
-                ctx.stroke(flag, with: .color(palette.plazaFlagStroke.swiftUIColor), lineWidth: 0.9)
-            }
-            let plazaInner = Path(ellipseIn: CGRect(x: 1120 - 160, y: 665 - 84, width: 320, height: 168))
-            ctx.fill(plazaInner, with: .color(palette.plazaInnerFill.swiftUIColor))
-            ctx.stroke(plazaInner, with: .color(palette.plazaInnerStroke.withAlpha(0.75).swiftUIColor), lineWidth: 1.2)
+            drawStoneTerrace(in: ctx, center: CGPoint(x: 1120, y: 665), radiusX: 196, radiusY: 109, palette: palette)
             ctx.fill(
                 Path(ellipseIn: CGRect(x: 1120 - 110, y: 660 - 54, width: 220, height: 108)),
                 with: .radialGradient(
@@ -832,27 +836,25 @@ struct LittleForestYardCanvasView: View {
             )
         }
 
-        // 7. Stepping stones connecting all 4 zones (through the footbridge into 晴空花原)
-        let stones: [(Double, Double, Double, Double)] = [
-            // Zone 1 -> Zone 2
-            (350, 610, 28, 15), (415, 645, 26, 14), (485, 678, 30, 15), (560, 682, 26, 14),
-            (635, 672, 28, 14), (710, 668, 30, 15), (785, 666, 28, 14), (860, 666, 30, 15),
-            // Zone 2 -> Zone 3
-            (1345, 668, 28, 14), (1415, 670, 27, 13.5), (1485, 670, 28, 14), (1558, 658, 26, 13), (1630, 675, 28, 14),
-            (1710, 695, 26, 13), (1790, 682, 28, 14),
-            // Zone 3 -> Footbridge -> Zone 4 (晴空花原) -> Zone 5 (梅亭星畔)
-            (1895, 678, 26, 13), (1995, 672, 28, 14), (2095, 668, 26, 13), (2188, 668, 28, 14),
-            (2446, 672, 28, 14), (2515, 682, 26, 13), (2655, 674, 28, 14), (2735, 686, 26, 13),
-            (2820, 680, 27, 13.5), (2960, 674, 28, 14), (3055, 668, 26, 13), (3165, 666, 28, 14),
-            (3270, 674, 26, 13), (3385, 666, 26, 13), (3495, 684, 27, 13.5), (3620, 692, 27, 13.5),
-            (3735, 704, 25, 12.5),
-        ]
-        for (sx, sy, rx, ry) in stones {
-            if sx + 40 < visMinX || sx - 40 > visMaxX { continue }
-            ctx.fill(Path(ellipseIn: CGRect(x: sx - rx, y: sy - ry + 3, width: rx * 2, height: ry * 2)), with: .color(palette.stoneShadow.swiftUIColor))
-            let st = Path(ellipseIn: CGRect(x: sx - rx, y: sy - ry, width: rx * 2, height: ry * 2))
-            ctx.fill(st, with: .color(palette.stoneFill.swiftUIColor))
-            ctx.stroke(st, with: .color(palette.stoneStroke.withAlpha(0.65).swiftUIColor), lineWidth: 1.1)
+        // 7. Keep the two bridge landings and the planting beds clear.
+        for (i, stone) in Self.steppingStones.enumerated() {
+            if stone.x + 40 < visMinX || stone.x - 40 > visMaxX { continue }
+            var slab = ctx
+            slab.translateBy(x: stone.x, y: stone.y)
+            slab.scaleBy(x: stone.radius / 28, y: stone.radius / 28)
+            let shape = Self.stoneFaces[i % Self.stoneFaces.count]
+            slab.fill(shape.offsetBy(dx: 4, dy: 6), with: .color(palette.stoneShadow.swiftUIColor))
+            slab.fill(shape.offsetBy(dx: 0, dy: 3), with: .color(palette.stoneStroke.withAlpha(1).swiftUIColor))
+            let warm = palette.stoneFill.blended(with: palette.bridgeWoodTop, factor: i.isMultiple(of: 3) ? 0.27 : 0.14)
+            slab.fill(shape, with: .linearGradient(
+                Gradient(colors: [palette.stoneFill.withAlpha(1).swiftUIColor, warm.withAlpha(1).swiftUIColor,
+                                  warm.blended(with: palette.stoneStroke, factor: 0.48).withAlpha(1).swiftUIColor]),
+                startPoint: CGPoint(x: -12, y: -10), endPoint: CGPoint(x: 10, y: 14)
+            ))
+            slab.stroke(shape, with: .linearGradient(
+                Gradient(colors: [palette.plazaInnerFill.swiftUIColor, .clear, palette.stoneStroke.swiftUIColor]),
+                startPoint: CGPoint(x: -4, y: -8), endPoint: CGPoint(x: 8, y: 11)
+            ), lineWidth: 1.6)
         }
 
         // 8. Tap-to-walk ripples
@@ -869,6 +871,142 @@ struct LittleForestYardCanvasView: View {
         }
     }
 
+    private static let steppingStones: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
+        (350, 610, 26), (415, 645, 23), (485, 678, 29), (560, 682, 25),
+        (635, 672, 28), (710, 668, 24), (785, 666, 27), (860, 666, 29),
+        (1352, 668, 25), (1415, 670, 27), (1485, 670, 24), (1558, 658, 26), (1630, 675, 28),
+        (1710, 695, 24), (1790, 690, 27), (1895, 678, 26), (1995, 672, 28), (2095, 668, 26),
+        (2188, 668, 28), (2472, 670, 24), (2527, 682, 22), (2655, 674, 28), (2735, 686, 24),
+        (2820, 680, 27), (2960, 674, 28), (3055, 668, 26), (3165, 666, 28), (3270, 674, 26),
+        (3385, 666, 23), (3463, 687, 27), (3558, 711, 23), (3650, 701, 27)
+    ]
+
+    // A few rounded, hand-cut silhouettes, built once so camera motion never changes the edges.
+    private static let stoneFaces: [Path] = {
+        let outlines: [[(CGFloat, CGFloat)]] = [
+            [(-29, -4), (-12, -14), (15, -12), (29, -3), (23, 10), (-8, 13), (-26, 8)],
+            [(-25, -8), (-4, -12), (24, -9), (29, 3), (13, 13), (-17, 11), (-29, 3)],
+            [(-30, 1), (-19, -12), (9, -14), (27, -5), (26, 8), (6, 12), (-22, 11)]
+        ]
+        return outlines.map { corners in
+            var path = Path()
+            for (i, corner) in corners.enumerated() {
+                let next = corners[(i + 1) % corners.count]
+                let before = CGPoint(x: corner.0 * 0.82 + next.0 * 0.18, y: corner.1 * 0.82 + next.1 * 0.18)
+                if i == 0 { path.move(to: before) }
+                path.addLine(to: CGPoint(x: corner.0 * 0.18 + next.0 * 0.82, y: corner.1 * 0.18 + next.1 * 0.82))
+                let after = corners[(i + 2) % corners.count]
+                path.addQuadCurve(
+                    to: CGPoint(x: next.0 * 0.82 + after.0 * 0.18, y: next.1 * 0.82 + after.1 * 0.18),
+                    control: CGPoint(x: next.0, y: next.1)
+                )
+            }
+            path.closeSubpath()
+            return path
+        }
+    }()
+
+    // Shared by both terraces. Use staggered paving joints inside a ring of coping stones.
+    private static let terraceJoints: (coping: Path, paving: Path) = {
+        var coping = Path()
+        for i in 0..<28 {
+            let a = Double(i) * .pi / 14
+            coping.move(to: CGPoint(x: 168 * cos(a), y: 92 * sin(a)))
+            coping.addLine(to: CGPoint(x: 196 * cos(a), y: 109 * sin(a)))
+        }
+        var paving = Path()
+        for row in -4...4 {
+            let y = CGFloat(row) * 22 - 11
+            paving.move(to: CGPoint(x: -170, y: y))
+            paving.addLine(to: CGPoint(x: 170, y: y))
+            for index in -3...3 {
+                let x = CGFloat(54 * index + (row.isMultiple(of: 2) ? 12 : -15))
+                paving.move(to: CGPoint(x: x, y: y))
+                paving.addLine(to: CGPoint(x: x, y: y + 22))
+            }
+        }
+        return (coping, paving)
+    }()
+
+    private func drawStoneTerrace(
+        in rawCtx: GraphicsContext, center: CGPoint, radiusX: CGFloat, radiusY: CGFloat, palette: ForestPainterlyPalette
+    ) {
+        var ctx = rawCtx
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.scaleBy(x: radiusX / 196, y: radiusY / 109)
+        let rim = Path(ellipseIn: CGRect(x: -196, y: -109, width: 392, height: 218))
+        let field = Path(ellipseIn: CGRect(x: -168, y: -92, width: 336, height: 184))
+        let mortar = palette.plazaFlagStroke.blended(with: palette.bridgeStroke, factor: 0.28)
+        ctx.fill(rim.offsetBy(dx: 6, dy: 10), with: .color(palette.groundShadow.swiftUIColor))
+        ctx.fill(rim.offsetBy(dx: 0, dy: 5), with: .color(mortar.withAlpha(1).swiftUIColor))
+        ctx.fill(rim, with: .linearGradient(
+            Gradient(colors: [palette.plazaFlagA.swiftUIColor, palette.plazaOuterFill.swiftUIColor,
+                              palette.plazaOuterStroke.withAlpha(0.9).swiftUIColor]),
+            startPoint: CGPoint(x: -96, y: -90), endPoint: CGPoint(x: 74, y: 128)
+        ))
+        ctx.stroke(Self.terraceJoints.coping, with: .color(mortar.withAlpha(0.65).swiftUIColor), lineWidth: 1.65)
+        ctx.stroke(rim, with: .color(palette.plazaFlagA.swiftUIColor), lineWidth: 1.6)
+        ctx.fill(field, with: .linearGradient(
+            Gradient(colors: [palette.plazaInnerFill.swiftUIColor, palette.plazaFlagB.swiftUIColor]),
+            startPoint: CGPoint(x: -75, y: -76), endPoint: CGPoint(x: 65, y: 95)
+        ))
+        ctx.stroke(field, with: .color(palette.plazaInnerStroke.withAlpha(0.94).swiftUIColor), lineWidth: 2.6)
+        ctx.clip(to: field)
+        ctx.stroke(Self.terraceJoints.paving.offsetBy(dx: 1, dy: 1.2), with: .color(palette.plazaInnerFill.swiftUIColor), lineWidth: 1.5)
+        ctx.stroke(Self.terraceJoints.paving, with: .color(mortar.swiftUIColor), lineWidth: 1.15)
+    }
+
+    // Painted wood and glazed ceramics share the bridge and stone colours at each time of day.
+    private struct YardMaterials {
+        let cream, glaze, birch, oak, bark, blue, indigo, coral: Color
+
+        init(_ palette: ForestPainterlyPalette) {
+            let stone = palette.stoneFill.withAlpha(1)
+            cream = stone.swiftUIColor
+            glaze = stone.blended(with: palette.stoneStroke.withAlpha(1), factor: 0.78).swiftUIColor
+            birch = palette.bridgeWoodTop.swiftUIColor
+            oak = palette.bridgeWoodSide.swiftUIColor
+            bark = palette.bridgeStroke.withAlpha(1).swiftUIColor
+            let tint: (ForestRGBA, CGFloat)
+            switch palette.timeOfDay {
+            case .morning: tint = (ForestRGBA(hex: 0xFFE4BB), 0.08)
+            case .day: tint = (stone, 0)
+            case .sunset: tint = (ForestRGBA(hex: 0xFFB577), 0.18)
+            case .night: tint = (ForestRGBA(hex: 0x233856), 0.58)
+            }
+            blue = ForestRGBA(hex: 0x74AFC6).blended(with: tint.0, factor: tint.1).swiftUIColor
+            indigo = ForestRGBA(hex: 0x395E7C).blended(with: tint.0, factor: tint.1).swiftUIColor
+            coral = ForestRGBA(hex: 0xDF7960).blended(with: tint.0, factor: tint.1).swiftUIColor
+        }
+    }
+
+    private func yardPropContext(_ raw: GraphicsContext, x: Double, y: Double, extent: CGFloat) -> GraphicsContext? {
+        let scale = ForestYardGeometry.depthScale(y: y)
+        var ctx = raw
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: scale, y: scale)
+        let bounds = CGRect(x: -extent, y: -extent, width: 2 * extent, height: 2 * extent)
+        return ctx.clipBoundingRect.intersects(bounds) ? ctx : nil
+    }
+
+    // Transform the gradient together with its footprint so even the short edges fade to zero.
+    private func yardWash(_ raw: GraphicsContext, x: CGFloat, y: CGFloat, rx: CGFloat, ry: CGFloat, color: Color) {
+        var ctx = raw
+        ctx.translateBy(x: x, y: y)
+        ctx.scaleBy(x: 1, y: ry / rx)
+        let wash = Path(ellipseIn: CGRect(x: -rx, y: -rx, width: rx * 2, height: rx * 2))
+        ctx.fill(wash, with: .radialGradient(
+            Gradient(colors: [color, color.opacity(0.62), color.opacity(0)]),
+            center: .zero, startRadius: 0, endRadius: rx
+        ))
+    }
+
+    private func yardShadow(_ ctx: GraphicsContext, _ palette: ForestPainterlyPalette, rx: CGFloat, ry: CGFloat, y: CGFloat = 3) {
+        let shadow = palette.groundShadow
+        yardWash(ctx, x: rx * 0.18, y: y + ry * 0.25, rx: rx * 1.3, ry: ry * 1.27, color: shadow.swiftUIColor)
+        yardWash(ctx, x: 0, y: y, rx: rx, ry: ry * 0.7, color: shadow.withAlpha(shadow.a * 1.6).swiftUIColor)
+    }
+
     private func drawCozyFenceSection(
         in ctx: GraphicsContext,
         startX: Double,
@@ -880,32 +1018,47 @@ struct LittleForestYardCanvasView: View {
     ) {
         let isChristmas = (festival == .christmas)
         let width = endX - startX
-        ctx.fill(Path(CGRect(x: startX, y: 394, width: width, height: 6.5)), with: .color(palette.fenceRail.swiftUIColor))
-        ctx.fill(Path(CGRect(x: startX, y: 413, width: width, height: 6.5)), with: .color(palette.fenceRail.swiftUIColor))
+        guard ctx.clipBoundingRect.intersects(CGRect(x: startX - 16, y: 360, width: width + 32, height: 84)) else { return }
+        let edge = palette.fencePostStroke.withAlpha(0.72).swiftUIColor
+        for y in [394.0, 413.0] {
+            let rail = Path(roundedRect: CGRect(x: startX, y: y, width: width, height: 7.5), cornerRadius: 2)
+            ctx.fill(rail, with: .linearGradient(
+                Gradient(colors: [palette.fenceRail.swiftUIColor, palette.fenceRail.swiftUIColor, edge]),
+                startPoint: CGPoint(x: 0, y: y), endPoint: CGPoint(x: 0, y: y + 7.5)
+            ))
+        }
+        var posts = Path()
+        var sides = Path()
+        var caps = Path()
         var fx = startX + 10
         while fx <= endX - 6 {
-            var post = Path()
-            post.move(to: CGPoint(x: fx - 6.5, y: 428))
-            post.addLine(to: CGPoint(x: fx - 6.5, y: 386))
-            post.addLine(to: CGPoint(x: fx, y: 378))
-            post.addLine(to: CGPoint(x: fx + 6.5, y: 386))
-            post.addLine(to: CGPoint(x: fx + 6.5, y: 428))
-            post.closeSubpath()
-            ctx.fill(post, with: .color(palette.fencePostFill.swiftUIColor))
-            ctx.stroke(post, with: .color(palette.fencePostStroke.withAlpha(0.62).swiftUIColor), lineWidth: 1.0)
+            let top = 380 + 1.7 * sin(fx * 0.078)
+            let foot = max(425, ForestPainterlyAssetCache.horizonWaveY(worldX: fx) + 15)
+            posts.move(to: CGPoint(x: fx - 6.5, y: foot))
+            posts.addLine(to: CGPoint(x: fx - 6.5, y: top + 6))
+            posts.addQuadCurve(to: CGPoint(x: fx, y: top), control: CGPoint(x: fx - 2, y: top))
+            posts.addQuadCurve(to: CGPoint(x: fx + 6.5, y: top + 6), control: CGPoint(x: fx + 2, y: top))
+            posts.addLine(to: CGPoint(x: fx + 6.5, y: foot))
+            posts.closeSubpath()
+            sides.move(to: CGPoint(x: fx + 5.2, y: top + 6))
+            sides.addLine(to: CGPoint(x: fx + 5.2, y: foot - 1))
             if isChristmas {
-                // Soft painterly snow cap resting on picket tip
-                var cap = Path()
-                cap.move(to: CGPoint(x: fx - 7.0, y: 386.5))
-                cap.addLine(to: CGPoint(x: fx, y: 377.0))
-                cap.addLine(to: CGPoint(x: fx + 7.0, y: 386.5))
-                cap.addQuadCurve(to: CGPoint(x: fx - 7.0, y: 386.5), control: CGPoint(x: fx, y: 389.5))
-                cap.closeSubpath()
-                ctx.fill(cap, with: .color(Color(red: 0.96, green: 0.985, blue: 1.0).opacity(tod == .night ? 0.62 : 0.86)))
+                caps.move(to: CGPoint(x: fx - 7, y: top + 6))
+                caps.addQuadCurve(to: CGPoint(x: fx + 7, y: top + 6), control: CGPoint(x: fx, y: top - 11))
+                caps.addQuadCurve(to: CGPoint(x: fx - 7, y: top + 6), control: CGPoint(x: fx, y: top + 9))
+                caps.closeSubpath()
             }
             fx += 34
         }
+        let face = palette.fencePostFill.swiftUIColor
+        ctx.fill(posts, with: .linearGradient(
+            Gradient(colors: [face, face, palette.fencePostStroke.swiftUIColor]),
+            startPoint: CGPoint(x: 0, y: 380), endPoint: CGPoint(x: 0, y: 439)
+        ))
+        ctx.stroke(posts, with: .color(edge.opacity(0.55)), lineWidth: 0.9)
+        ctx.stroke(sides, with: .color(edge.opacity(0.48)), lineWidth: 2.1)
         if festival == .christmas {
+            ctx.fill(caps, with: .color(Color(red: 0.96, green: 0.985, blue: 1.0).opacity(tod == .night ? 0.62 : 0.86)))
             // Draping evergreen garland + warm glowing fairy-light string across the wooden fence
             let isLit = (tod == .night || tod == .sunset)
             let span: Double = 68.0
@@ -1051,7 +1204,7 @@ struct LittleForestYardCanvasView: View {
             let hw = ForestPainterlyAssetCache.streamHalfWidth(worldY: wy)
             let lane = sin(Double(i) * 2.7) * hw * 0.45
             let alpha = sin(flow * .pi) * 0.62
-            let len = 12.0 + flow * 16.0
+            let len = min(12.0 + flow * 16.0, hw * 1.05)
             var streak = Path()
             streak.move(to: CGPoint(x: cx + lane - len * 0.45, y: wy))
             streak.addQuadCurve(
@@ -1074,11 +1227,9 @@ struct LittleForestYardCanvasView: View {
         var ctx = rawCtx
         ctx.translateBy(x: centerX, y: centerY)
 
-        // Soft cast shadow on water beneath bridge
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: -78, y: -14, width: 156, height: 58)),
-            with: .color(palette.groundShadow.withAlpha(0.28).swiftUIColor)
-        )
+        let wood = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 92, ry: 35, y: 16)
+        yardWash(ctx, x: 5, y: 29, rx: 28, ry: 31, color: palette.groundShadow.withAlpha(0.4).swiftUIColor)
 
         // Arched wooden deck side beam
         var beam = Path()
@@ -1087,37 +1238,55 @@ struct LittleForestYardCanvasView: View {
         beam.addLine(to: CGPoint(x: 82, y: 24))
         beam.addQuadCurve(to: CGPoint(x: -82, y: 24), control: CGPoint(x: 0, y: 2))
         beam.closeSubpath()
-        ctx.fill(beam, with: .color(palette.bridgeWoodSide.swiftUIColor))
-        ctx.stroke(beam, with: .color(palette.bridgeStroke.withAlpha(0.65).swiftUIColor), lineWidth: 1.2)
+        ctx.fill(beam, with: .linearGradient(
+            Gradient(colors: [wood.bark, wood.oak, wood.bark]),
+            startPoint: CGPoint(x: 0, y: 2), endPoint: CGPoint(x: 2, y: 23)
+        ))
+        ctx.stroke(beam, with: .color(wood.bark.opacity(0.75)), lineWidth: 1.2)
 
-        // Individual curved warm wooden planks across the span
-        let plankCount = 11
-        for i in 0..<plankCount {
-            let t = (Double(i) + 0.5) / Double(plankCount)
-            let x = -74.0 + t * 148.0
-            let arch = -sin(t * .pi) * 11.0
-            let plank = Path(roundedRect: CGRect(x: x - 6.2, y: arch - 24, width: 12.4, height: 38), cornerRadius: 2.5)
-            let shade = i.isMultiple(of: 2) ? palette.bridgeWoodTop : palette.bridgeWoodTop.blended(with: palette.bridgeWoodSide, factor: 0.22)
-            ctx.fill(plank, with: .color(shade.swiftUIColor))
-            ctx.stroke(plank, with: .color(palette.bridgeStroke.withAlpha(0.50).swiftUIColor), lineWidth: 0.95)
-        }
-
-        // Back & front handrail posts + gently arched rails
-        let postXs: [CGFloat] = [-72, -26, 26, 72]
-        for (railY, isFront) in [(-24.0, false), (12.0, true)] {
-            for px in postXs {
-                let u = Double((px + 74) / 148)
-                let arch = -sin(u * .pi) * 11.0
-                let post = Path(roundedRect: CGRect(x: px - 3.5, y: CGFloat(railY + arch) - 26, width: 7, height: 28), cornerRadius: 2)
-                ctx.fill(post, with: .color(palette.bridgeWoodSide.swiftUIColor))
-                ctx.stroke(post, with: .color(palette.bridgeStroke.withAlpha(0.58).swiftUIColor), lineWidth: 0.9)
-            }
+        // The rear rail sits behind the deck. The upper bevel follows the arch of each rail.
+        func handrail(y: Double, front: Bool) {
             var rail = Path()
-            rail.move(to: CGPoint(x: -74, y: CGFloat(railY) - 21))
-            rail.addQuadCurve(to: CGPoint(x: 74, y: CGFloat(railY) - 21), control: CGPoint(x: 0, y: CGFloat(railY) - 36))
-            ctx.stroke(rail, with: .color(isFront ? palette.bridgeWoodTop.swiftUIColor : palette.bridgeWoodSide.swiftUIColor), style: StrokeStyle(lineWidth: 4.8, lineCap: .round))
-            ctx.stroke(rail, with: .color(palette.bridgeStroke.withAlpha(0.45).swiftUIColor), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+            rail.move(to: CGPoint(x: -76, y: y - 21))
+            rail.addQuadCurve(to: CGPoint(x: 76, y: y - 21), control: CGPoint(x: 0, y: y - 41))
+            let style = StrokeStyle(lineWidth: 5, lineCap: .round)
+            ctx.stroke(rail.offsetBy(dx: 0, dy: 1.8), with: .color(wood.bark), style: style)
+            ctx.stroke(rail, with: .color(front ? wood.birch : wood.oak), style: style)
+            ctx.stroke(rail.offsetBy(dx: 0, dy: -1.5), with: .color(wood.cream.opacity(0.56)), lineWidth: 1.2)
+            for px in [-72.0, -26.0, 26.0, 72.0] {
+                let top = y - 27 - 10 * (1 - px * px / (76 * 76))
+                let post = Path(roundedRect: CGRect(x: px - 4, y: top, width: 8, height: 30), cornerRadius: 2)
+                ctx.fill(post, with: .linearGradient(
+                    Gradient(colors: [wood.birch, wood.oak, wood.bark]),
+                    startPoint: CGPoint(x: px - 4, y: top), endPoint: CGPoint(x: px + 4, y: top)
+                ))
+                ctx.fill(Path(ellipseIn: CGRect(x: px - 4, y: top - 0.8, width: 8, height: 3)), with: .color(wood.birch))
+            }
         }
+        handrail(y: -24, front: false)
+
+        var planks = Path()
+        var grain = Path()
+        for i in -5...5 {
+            let x = Double(i) * 14.7
+            let top = -24 - 11 * (1 - x * x / (82 * 82))
+            planks.addRoundedRect(in: CGRect(x: x - 6.8, y: top, width: 13.6, height: 38), cornerSize: CGSize(width: 2, height: 2))
+            grain.move(to: CGPoint(x: x - 3.5, y: top + 3))
+            grain.addQuadCurve(to: CGPoint(x: x - 4, y: top + 33), control: CGPoint(x: x, y: top + 20))
+        }
+        var decking = Path()
+        decking.move(to: CGPoint(x: -81, y: -23))
+        decking.addQuadCurve(to: CGPoint(x: 81, y: -23), control: CGPoint(x: 0, y: -45))
+        decking.addLine(to: CGPoint(x: 81, y: 13))
+        decking.addQuadCurve(to: CGPoint(x: -81, y: 13), control: CGPoint(x: 0, y: -9))
+        decking.closeSubpath()
+        ctx.fill(decking, with: .color(wood.bark))
+        ctx.fill(planks, with: .linearGradient(
+            Gradient(colors: [wood.birch, wood.cream, wood.birch, wood.oak]),
+            startPoint: CGPoint(x: -25, y: -56), endPoint: CGPoint(x: 0, y: 12)
+        ))
+        ctx.stroke(grain, with: .color(wood.oak.opacity(0.45)), lineWidth: 1)
+        handrail(y: 12, front: true)
 
         // Festive lanterns or starlight bulbs perched on bridge corner posts
         if festival == .springFestival || festival == .newYear {
@@ -1149,17 +1318,30 @@ struct LittleForestYardCanvasView: View {
     // MARK: - Courtyard Props (Softened Painterly Outlines)
 
     private func drawLotusPond(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-
-        let rim = Path(ellipseIn: CGRect(x: -94, y: -36, width: 188, height: 74))
-        ctx.fill(rim, with: .color(palette.pondRimFill.swiftUIColor))
-        ctx.stroke(rim, with: .color(palette.pondRimStroke.withAlpha(0.65).swiftUIColor), lineWidth: 1.5)
-
-        let water = Path(ellipseIn: CGRect(x: -82, y: -28, width: 164, height: 58))
-        ctx.fill(water, with: .linearGradient(Gradient(colors: [palette.pondWaterTop.swiftUIColor, palette.pondWaterBot.swiftUIColor]), startPoint: CGPoint(x: 0, y: -28), endPoint: CGPoint(x: 0, y: 30)))
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 115) else { return }
+        yardShadow(ctx, palette, rx: 96, ry: 44, y: 6)
+        let stone = YardMaterials(palette)
+        var rim = Path()
+        rim.move(to: CGPoint(x: -94, y: 4))
+        rim.addCurve(to: CGPoint(x: -11, y: -37), control1: CGPoint(x: -99, y: -20), control2: CGPoint(x: -57, y: -40))
+        rim.addCurve(to: CGPoint(x: 94, y: -1), control1: CGPoint(x: 32, y: -33), control2: CGPoint(x: 88, y: -36))
+        rim.addCurve(to: CGPoint(x: 20, y: 37), control1: CGPoint(x: 98, y: 22), control2: CGPoint(x: 56, y: 43))
+        rim.addCurve(to: CGPoint(x: -94, y: 4), control1: CGPoint(x: -29, y: 29), control2: CGPoint(x: -85, y: 44))
+        rim.closeSubpath()
+        ctx.fill(rim.offsetBy(dx: 1, dy: 3), with: .color(palette.pondRimStroke.withAlpha(1).swiftUIColor))
+        ctx.fill(rim, with: .linearGradient(
+            Gradient(colors: [stone.cream, palette.pondRimFill.swiftUIColor, stone.glaze]),
+            startPoint: CGPoint(x: -35, y: -24), endPoint: CGPoint(x: 36, y: 35)
+        ))
+        let water = rim.applying(CGAffineTransform(scaleX: 0.91, y: 0.81))
+        ctx.fill(water, with: .linearGradient(
+            Gradient(colors: [palette.pondWaterBot.swiftUIColor, palette.pondWaterTop.swiftUIColor, palette.pondWaterBot.swiftUIColor]),
+            startPoint: CGPoint(x: -6, y: -28), endPoint: CGPoint(x: 5, y: 31)
+        ))
+        var reflection = ctx
+        reflection.clip(to: water)
+        reflection.stroke(water, with: .color(palette.groundShadow.swiftUIColor), lineWidth: 9)
+        yardWash(reflection, x: -3, y: -16, rx: 51, ry: 16, color: palette.streamHighlight.swiftUIColor)
 
         for (idx, speed, phase, bodyCol) in [
             (0, 0.52, 0.0, Color(red: 0.95, green: 0.54, blue: 0.24)),
@@ -1175,7 +1357,7 @@ struct LittleForestYardCanvasView: View {
             var kCtx = ctx
             kCtx.translateBy(x: kx, y: ky)
             kCtx.rotate(by: .radians(heading))
-            kCtx.opacity = 0.76
+            kCtx.opacity = tod == .night ? 0.48 : 0.8
             kCtx.fill(Path(ellipseIn: CGRect(x: -7, y: -3.2, width: 14, height: 6.4)), with: .color(bodyCol))
             var tail = Path()
             tail.move(to: CGPoint(x: -6, y: 0))
@@ -1185,21 +1367,28 @@ struct LittleForestYardCanvasView: View {
             kCtx.fill(tail, with: .color(bodyCol.opacity(0.85)))
         }
 
-        let shimmer = 0.22 + 0.14 * sin(timeSec * 2.3)
-        ctx.fill(Path(ellipseIn: CGRect(x: 24, y: -15, width: 28, height: 5)), with: .color(Color(red: 1.0, green: 0.98, blue: 0.88).opacity(shimmer)))
-        ctx.fill(Path(ellipseIn: CGRect(x: 32, y: -7, width: 16, height: 3.5)), with: .color(Color(red: 1.0, green: 0.98, blue: 0.88).opacity(shimmer * 0.8)))
+        let shine = palette.streamHighlight.swiftUIColor
+        let shimmer = 0.5 + 0.25 * sin(timeSec * 2.3)
+        ctx.fill(Path(ellipseIn: CGRect(x: 24, y: -15, width: 28, height: 3.5)), with: .color(shine.opacity(shimmer)))
+        ctx.fill(Path(ellipseIn: CGRect(x: 32, y: -7, width: 16, height: 2.5)), with: .color(shine.opacity(shimmer * 0.8)))
 
         let rp = (timeSec * 0.42).truncatingRemainder(dividingBy: 1.0)
         let rrx = CGFloat(10 + rp * 34)
         let rry = CGFloat(4 + rp * 12)
         ctx.stroke(
             Path(ellipseIn: CGRect(x: 18 - rrx, y: 4 - rry, width: rrx * 2, height: rry * 2)),
-            with: .color(Color.white.opacity((1 - rp) * 0.50)),
-            lineWidth: 1.4
+            with: .color(shine.opacity(1 - rp)),
+            lineWidth: 1.3
         )
 
-        for (px, py, prx, pry) in [(-78.0, 14.0, 10.0, 6.0), (-64.0, 22.0, 8.0, 5.0), (74.0, -14.0, 9.0, 5.5), (82.0, 6.0, 7.5, 4.5)] {
-            ctx.fill(Path(ellipseIn: CGRect(x: px - prx, y: py - pry, width: prx * 2, height: pry * 2)), with: .color(palette.pondPebble.swiftUIColor))
+        for (px, py, prx, pry) in [(-83.0, 14.0, 10.0, 6.0), (-69.0, 22.0, 8.0, 5.0),
+                                   (76.0, -16.0, 11.0, 6.0), (86.0, -10.0, 7.0, 4.5), (88.0, 1.0, 5.0, 3.5)] {
+            let rock = Path(ellipseIn: CGRect(x: px - prx, y: py - pry, width: prx * 2, height: pry * 2))
+            ctx.fill(rock.offsetBy(dx: 1.5, dy: 2), with: .color(palette.pondRimStroke.withAlpha(1).swiftUIColor))
+            ctx.fill(rock, with: .linearGradient(
+                Gradient(colors: [stone.cream, palette.pondPebble.swiftUIColor, stone.glaze]),
+                startPoint: CGPoint(x: px - 2, y: py - pry), endPoint: CGPoint(x: px, y: py + pry)
+            ))
         }
 
         let bob = CGFloat(sin(timeSec * 1.6) * 1.4)
@@ -1210,60 +1399,85 @@ struct LittleForestYardCanvasView: View {
         var p1Ctx = ctx
         p1Ctx.translateBy(x: -40, y: -4 + bob)
         p1Ctx.scaleBy(x: 1.15, y: 0.62)
-        p1Ctx.fill(pad1, with: .color(tod == .night ? Color(red: 0.18, green: 0.44, blue: 0.36) : Color(red: 0.275, green: 0.635, blue: 0.420)))
-        ctx.fill(Path(ellipseIn: CGRect(x: -24, y: 4 - bob * 0.7, width: 26, height: 14)), with: .color(tod == .night ? Color(red: 0.22, green: 0.49, blue: 0.40) : Color(red: 0.325, green: 0.698, blue: 0.456)))
+        p1Ctx.fill(pad1.offsetBy(dx: 1, dy: 4), with: .color(palette.groundShadow.swiftUIColor))
+        let leaf = tod == .night ? ForestRGBA(hex: 0x357C6F) : ForestRGBA(hex: 0x53A463)
+        p1Ctx.fill(pad1, with: .linearGradient(
+            Gradient(colors: [leaf.blended(with: palette.meadowGradient[1].1, factor: 0.5).swiftUIColor, leaf.swiftUIColor]),
+            startPoint: CGPoint(x: -6, y: -10), endPoint: CGPoint(x: 1, y: 5)
+        ))
+        var second = ctx
+        second.translateBy(x: -11, y: 11 - bob * 0.7)
+        second.scaleBy(x: -0.92, y: 0.48)
+        second.rotate(by: .radians(1.1))
+        second.fill(pad1, with: .color(leaf.swiftUIColor))
         let lx: CGFloat = -40
         let ly: CGFloat = -6 + bob
-        for ang in [-0.62, -0.22, 0.22, 0.62] {
-            var pCtx = ctx
-            pCtx.translateBy(x: lx, y: ly)
-            pCtx.rotate(by: .radians(ang))
-            pCtx.fill(Path(ellipseIn: CGRect(x: -5.0, y: -11, width: 10, height: 14)), with: .color(Color(red: 0.992, green: 0.875, blue: 0.914)))
+        let pink = tod == .night ? Color(red: 0.69, green: 0.59, blue: 0.76) : Color(red: 0.99, green: 0.68, blue: 0.77)
+        for ang in [-0.95, 0.95, -0.55, 0.55, 0.0] {
+            var petal = ctx
+            petal.translateBy(x: lx, y: ly)
+            petal.rotate(by: .radians(ang))
+            petal.fill(Path(ellipseIn: CGRect(x: -3.3, y: -12, width: 6.6, height: 14)), with: .linearGradient(
+                Gradient(colors: [stone.cream, pink]),
+                startPoint: CGPoint(x: 0, y: -12), endPoint: .zero
+            ))
         }
-        ctx.fill(Path(ellipseIn: CGRect(x: lx - 3.5, y: ly - 4, width: 7, height: 5)), with: .color(Color(red: 0.969, green: 0.804, blue: 0.341)))
+        ctx.fill(Path(ellipseIn: CGRect(x: lx - 3.5, y: ly - 4, width: 7, height: 5)), with: .color(palette.wildflowerCenter.swiftUIColor))
     }
 
-    private func drawPicnicMat(in rawCtx: GraphicsContext, x: Double, y: Double) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-
+    private func drawPicnicMat(in rawCtx: GraphicsContext, x: Double, y: Double, palette: ForestPainterlyPalette) {
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 76) else { return }
+        let mat = YardMaterials(palette)
         var cloth = Path()
         cloth.move(to: CGPoint(x: -58, y: -18))
         cloth.addLine(to: CGPoint(x: 48, y: -24))
         cloth.addLine(to: CGPoint(x: 64, y: 18))
         cloth.addLine(to: CGPoint(x: -44, y: 24))
         cloth.closeSubpath()
-        ctx.fill(cloth, with: .color(Color(red: 1.000, green: 0.980, blue: 0.941)))
-        ctx.stroke(cloth, with: .color(Color(red: 0.902, green: 0.761, blue: 0.635).opacity(0.65)), lineWidth: 1.3)
-        for step in stride(from: -30.0, through: 36.0, by: 22.0) {
-            var stripe = Path()
-            stripe.move(to: CGPoint(x: step - 10, y: -20))
-            stripe.addLine(to: CGPoint(x: step + 6, y: 20))
-            ctx.stroke(stripe, with: .color(Color(red: 0.949, green: 0.725, blue: 0.616).opacity(0.28)), lineWidth: 6)
+        ctx.fill(cloth.offsetBy(dx: 3, dy: 4), with: .color(palette.groundShadow.swiftUIColor))
+        ctx.fill(cloth.offsetBy(dx: 0, dy: 1.5), with: .color(mat.oak))
+        ctx.fill(cloth, with: .color(mat.cream))
+        var weave = ctx
+        weave.clip(to: cloth)
+        var warp = Path()
+        var weft = Path()
+        for x in stride(from: -46.0, through: 45, by: 16) {
+            warp.move(to: CGPoint(x: x - 10, y: -26))
+            warp.addLine(to: CGPoint(x: x + 10, y: 26))
         }
+        for y in stride(from: -15.0, through: 15, by: 10) {
+            weft.move(to: CGPoint(x: -65, y: y + 3.5))
+            weft.addLine(to: CGPoint(x: 65, y: y - 3.5))
+        }
+        weave.stroke(warp, with: .color(mat.coral.opacity(0.4)), lineWidth: 7)
+        weave.stroke(weft, with: .color(mat.coral.opacity(0.4)), lineWidth: 4.5)
+        ctx.stroke(cloth, with: .color(mat.cream), lineWidth: 1.9)
 
-        var leftPage = Path()
-        leftPage.move(to: CGPoint(x: -24, y: -4))
-        leftPage.addLine(to: CGPoint(x: -2, y: -7))
-        leftPage.addLine(to: CGPoint(x: 2, y: 9))
-        leftPage.addLine(to: CGPoint(x: -18, y: 12))
-        leftPage.closeSubpath()
-        ctx.fill(leftPage, with: .color(Color.white))
-        ctx.stroke(leftPage, with: .color(Color(red: 0.72, green: 0.68, blue: 0.62).opacity(0.65)), lineWidth: 0.9)
-        var rightPage = Path()
-        rightPage.move(to: CGPoint(x: -2, y: -7))
-        rightPage.addLine(to: CGPoint(x: 20, y: -5))
-        rightPage.addLine(to: CGPoint(x: 24, y: 11))
-        rightPage.addLine(to: CGPoint(x: 2, y: 9))
-        rightPage.closeSubpath()
-        ctx.fill(rightPage, with: .color(Color(red: 0.992, green: 0.984, blue: 0.961)))
-        ctx.stroke(rightPage, with: .color(Color(red: 0.72, green: 0.68, blue: 0.62).opacity(0.65)), lineWidth: 0.9)
-
-        ctx.fill(Path(ellipseIn: CGRect(x: 24, y: -11, width: 15, height: 10)), with: .color(Color(red: 0.97, green: 0.96, blue: 0.93)))
-        ctx.stroke(Path(ellipseIn: CGRect(x: 24, y: -11, width: 15, height: 10)), with: .color(Color(red: 0.74, green: 0.68, blue: 0.60).opacity(0.65)), lineWidth: 1.0)
-        ctx.fill(Path(ellipseIn: CGRect(x: 26.5, y: -9.5, width: 10, height: 6.2)), with: .color(Color(red: 0.78, green: 0.58, blue: 0.36)))
+        for side in [-1.0, 1.0] {
+            var page = Path()
+            page.move(to: CGPoint(x: -2, y: -7))
+            page.addQuadCurve(to: CGPoint(x: -2 + side * 21, y: -6), control: CGPoint(x: side * 7, y: -11))
+            page.addLine(to: CGPoint(x: 2 + side * 21, y: 11))
+            page.addQuadCurve(to: CGPoint(x: 2, y: 10), control: CGPoint(x: side * 8, y: 7))
+            page.closeSubpath()
+            ctx.fill(page.offsetBy(dx: 0, dy: 2.5), with: .color(mat.bark))
+            ctx.fill(page, with: .linearGradient(
+                Gradient(colors: [mat.glaze, mat.cream]), startPoint: .zero, endPoint: CGPoint(x: side * 8, y: -1)
+            ))
+            ctx.stroke(page, with: .color(mat.glaze), lineWidth: 0.85)
+            for y in [-3.0, 1.0, 5.0] {
+                var ink = Path()
+                ink.move(to: CGPoint(x: side * 4 + y * 0.22, y: y))
+                ink.addQuadCurve(to: CGPoint(x: side * 17 + y * 0.22, y: y + 0.4), control: CGPoint(x: side * 9, y: y - 2))
+                ctx.stroke(ink, with: .color(mat.bark.opacity(0.44)), lineWidth: 0.9)
+            }
+        }
+        let cup = Path(ellipseIn: CGRect(x: 25, y: -12, width: 15, height: 9))
+        ctx.fill(cup.offsetBy(dx: 2, dy: 6), with: .color(palette.groundShadow.swiftUIColor))
+        ctx.stroke(Path(ellipseIn: CGRect(x: 36, y: -8, width: 7, height: 5)), with: .color(mat.cream), lineWidth: 2)
+        ctx.fill(Path(roundedRect: CGRect(x: 25, y: -9, width: 15, height: 11), cornerRadius: 5), with: .color(mat.glaze))
+        ctx.fill(cup, with: .color(mat.cream))
+        ctx.fill(Path(ellipseIn: CGRect(x: 27, y: -10, width: 11, height: 5)), with: .color(mat.oak))
     }
 
     private func drawFallenTreePetals(in ctx: GraphicsContext) {
@@ -1310,90 +1524,102 @@ struct LittleForestYardCanvasView: View {
         }
     }
 
-    private func drawWindmill(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
+    private func drawYardWindow(_ ctx: GraphicsContext, rect: CGRect, corner: CGFloat, lit: Bool, paint: YardMaterials) {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        if lit {
+            yardWash(ctx, x: center.x, y: center.y, rx: 32, ry: 32, color: Color(red: 1, green: 0.76, blue: 0.36).opacity(0.54))
+        }
+        let pane = Path(roundedRect: rect, cornerRadius: corner)
+        let glass = lit
+            ? [Color(red: 1, green: 0.92, blue: 0.60), Color(red: 1, green: 0.69, blue: 0.30)]
+            : [paint.blue, paint.cream]
+        ctx.stroke(pane, with: .color(paint.oak), lineWidth: 5)
+        ctx.fill(pane, with: .linearGradient(Gradient(colors: glass), startPoint: CGPoint(x: rect.minX, y: rect.minY), endPoint: CGPoint(x: rect.maxX, y: rect.maxY)))
+        var bars = Path()
+        bars.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        bars.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        bars.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        bars.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        ctx.stroke(bars, with: .color(paint.cream.opacity(0.86)), lineWidth: 1.8)
+        ctx.stroke(pane, with: .color(paint.bark.opacity(0.64)), lineWidth: 1.5)
+    }
 
-        ctx.fill(Path(ellipseIn: CGRect(x: -44, y: -8, width: 92, height: 26)), with: .color(palette.groundShadow.swiftUIColor))
-        let plinth = Path(ellipseIn: CGRect(x: -32, y: -6, width: 64, height: 18))
-        ctx.fill(plinth, with: .color(Color(red: 0.945, green: 0.929, blue: 0.886)))
-        ctx.stroke(plinth, with: .color(Color(red: 0.780, green: 0.753, blue: 0.690).opacity(0.62)), lineWidth: 1.1)
+    private func drawWindmill(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 166) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 43, ry: 16)
+        ctx.fill(Path(ellipseIn: CGRect(x: -33, y: -7, width: 66, height: 19)), with: .color(paint.glaze))
 
         var tower = Path()
-        tower.move(to: CGPoint(x: -28, y: 4))
+        tower.move(to: CGPoint(x: -28, y: 3))
         tower.addLine(to: CGPoint(x: -18, y: -96))
         tower.addLine(to: CGPoint(x: 18, y: -96))
-        tower.addLine(to: CGPoint(x: 28, y: 4))
+        tower.addLine(to: CGPoint(x: 28, y: 3))
+        tower.addQuadCurve(to: CGPoint(x: -28, y: 3), control: CGPoint(x: 0, y: 14))
         tower.closeSubpath()
-        ctx.fill(tower, with: .linearGradient(Gradient(colors: [Color(red: 1.000, green: 0.988, blue: 0.953), Color(red: 0.955, green: 0.922, blue: 0.858)]), startPoint: CGPoint(x: -24, y: -50), endPoint: CGPoint(x: 24, y: -50)))
-        ctx.stroke(tower, with: .color(Color(red: 0.757, green: 0.663, blue: 0.545).opacity(0.58)), lineWidth: 1.4)
-
-        let winRect = Path(roundedRect: CGRect(x: -7, y: -56, width: 14, height: 20), cornerRadius: 6)
-        ctx.fill(winRect, with: .color(tod.isLanternLit ? Color(red: 1.0, green: 0.91, blue: 0.56) : Color(red: 0.486, green: 0.745, blue: 0.882)))
-        ctx.stroke(winRect, with: .color(Color(red: 0.663, green: 0.545, blue: 0.424).opacity(0.65)), lineWidth: 1.1)
-        if tod.isLanternLit {
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: -24, y: -70, width: 48, height: 48)),
-                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.52).opacity(0.32), Color.clear]), center: CGPoint(x: 0, y: -46), startRadius: 4, endRadius: 24)
-            )
-        }
+        ctx.fill(tower, with: .linearGradient(
+            Gradient(colors: [paint.glaze, paint.cream, paint.cream, paint.glaze, paint.birch]),
+            startPoint: CGPoint(x: -28, y: -50), endPoint: CGPoint(x: 25, y: -50)
+        ))
+        ctx.stroke(tower, with: .color(paint.bark.opacity(0.48)), lineWidth: 1.3)
+        let door = Path(roundedRect: CGRect(x: -9, y: -19, width: 18, height: 27), cornerRadius: 7)
+        ctx.fill(door, with: .linearGradient(Gradient(colors: [paint.bark, paint.oak]), startPoint: CGPoint(x: 0, y: -18), endPoint: CGPoint(x: 0, y: 8)))
+        ctx.fill(Path(ellipseIn: CGRect(x: 3, y: -6, width: 3, height: 3)), with: .color(paint.cream))
+        drawYardWindow(ctx, rect: CGRect(x: -7, y: -54, width: 14, height: 18), corner: 6, lit: tod.isLanternLit, paint: paint)
 
         var roof = Path()
-        roof.move(to: CGPoint(x: -24, y: -94))
-        roof.addLine(to: CGPoint(x: 0, y: -124))
-        roof.addLine(to: CGPoint(x: 24, y: -94))
+        roof.move(to: CGPoint(x: -26, y: -92))
+        roof.addQuadCurve(to: CGPoint(x: 0, y: -125), control: CGPoint(x: -18, y: -114))
+        roof.addQuadCurve(to: CGPoint(x: 26, y: -92), control: CGPoint(x: 18, y: -114))
+        roof.addQuadCurve(to: CGPoint(x: -26, y: -92), control: CGPoint(x: 0, y: -84))
         roof.closeSubpath()
-        ctx.fill(roof, with: .color(Color(red: 0.306, green: 0.557, blue: 0.761)))
-        ctx.stroke(roof, with: .color(Color(red: 0.196, green: 0.408, blue: 0.592).opacity(0.60)), lineWidth: 1.4)
-        let flutter = CGFloat(sin(timeSec * 4.5) * 3.0)
+        ctx.fill(roof, with: .linearGradient(Gradient(colors: [paint.blue, paint.indigo]), startPoint: CGPoint(x: -15, y: -101), endPoint: CGPoint(x: 19, y: -96)))
+        ctx.stroke(roof, with: .color(paint.indigo), style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+        let flutter = sin(timeSec * 4.5) * 3
+        ctx.fill(Path(CGRect(x: -1, y: -141, width: 2, height: 17)), with: .color(paint.bark))
         var pennant = Path()
-        pennant.move(to: CGPoint(x: 0, y: -124))
-        pennant.addLine(to: CGPoint(x: 0, y: -138))
-        pennant.addLine(to: CGPoint(x: 16, y: -133 + flutter))
-        pennant.addLine(to: CGPoint(x: 0, y: -129))
+        pennant.move(to: CGPoint(x: 0, y: -141))
+        pennant.addQuadCurve(to: CGPoint(x: 19, y: -136 + flutter), control: CGPoint(x: 8, y: -143))
+        pennant.addLine(to: CGPoint(x: 0, y: -131))
         pennant.closeSubpath()
-        ctx.fill(pennant, with: .color(Color(red: 0.941, green: 0.424, blue: 0.369)))
+        ctx.fill(pennant, with: .color(paint.coral))
 
-        var hubCtx = ctx
-        hubCtx.translateBy(x: 0, y: -96)
-        hubCtx.rotate(by: .radians(sim.windmillAngle))
-        for i in 0..<4 {
-            var bladeCtx = hubCtx
-            bladeCtx.rotate(by: .radians(Double(i) * .pi * 0.5))
-            var arm = Path()
-            arm.move(to: .zero)
-            arm.addLine(to: CGPoint(x: 0, y: -58))
-            bladeCtx.stroke(arm, with: .color(Color(red: 0.678, green: 0.486, blue: 0.298)), style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
-            let sail = Path(roundedRect: CGRect(x: 2, y: -56, width: 15, height: 38), cornerRadius: 3)
-            bladeCtx.fill(sail, with: .color(Color(red: 1.000, green: 0.996, blue: 0.976).opacity(0.95)))
-            bladeCtx.stroke(sail, with: .color(Color(red: 0.824, green: 0.745, blue: 0.624).opacity(0.65)), lineWidth: 1.0)
-            for ry in [-46.0, -34.0, -24.0] {
-                var rib = Path()
-                rib.move(to: CGPoint(x: 2, y: ry))
-                rib.addLine(to: CGPoint(x: 17, y: ry))
-                bladeCtx.stroke(rib, with: .color(Color(red: 0.824, green: 0.745, blue: 0.624).opacity(0.55)), lineWidth: 0.9)
-            }
+        var hub = ctx
+        hub.translateBy(x: 0, y: -96)
+        hub.rotate(by: .radians(sim.windmillAngle))
+        var sail = Path()
+        sail.move(to: CGPoint(x: 0, y: -56))
+        sail.addQuadCurve(to: CGPoint(x: 17, y: -55), control: CGPoint(x: 10, y: -58))
+        sail.addQuadCurve(to: CGPoint(x: 10, y: -16), control: CGPoint(x: 17, y: -36))
+        sail.addLine(to: CGPoint(x: 0, y: -18))
+        sail.closeSubpath()
+        var ribs = Path()
+        ribs.move(to: CGPoint(x: 0, y: -43))
+        ribs.addLine(to: CGPoint(x: 16, y: -42))
+        ribs.move(to: CGPoint(x: 0, y: -30))
+        ribs.addLine(to: CGPoint(x: 13, y: -29))
+        for _ in 0..<4 {
+            hub.fill(sail, with: .linearGradient(Gradient(colors: [paint.glaze, paint.cream, paint.cream]), startPoint: CGPoint(x: 0, y: -38), endPoint: CGPoint(x: 14, y: -36)))
+            hub.stroke(sail, with: .color(paint.oak.opacity(0.78)), style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
+            hub.stroke(ribs, with: .color(paint.oak.opacity(0.76)), lineWidth: 1.4)
+            hub.fill(Path(roundedRect: CGRect(x: -1.6, y: -59, width: 3.2, height: 60), cornerRadius: 1.6), with: .color(paint.bark))
+            hub.rotate(by: .radians(.pi / 2))
         }
-        ctx.fill(Path(ellipseIn: CGRect(x: -6, y: -102, width: 12, height: 12)), with: .color(Color(red: 0.678, green: 0.486, blue: 0.298)))
+        ctx.fill(Path(ellipseIn: CGRect(x: -7, y: -103, width: 14, height: 14)), with: .color(paint.bark))
+        ctx.fill(Path(ellipseIn: CGRect(x: -4, y: -101, width: 8, height: 8)), with: .color(paint.birch))
     }
 
     private func drawSignpost(in rawCtx: GraphicsContext, x: Double, y: Double, title: String, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-
-        let postFill = tod == .night ? Color(red: 0.45, green: 0.46, blue: 0.48) : Color(red: 0.855, green: 0.659, blue: 0.424)
-        let plankFill = tod == .night ? Color(red: 0.72, green: 0.77, blue: 0.82) : Color(red: 1.000, green: 0.969, blue: 0.902)
-        let strokeCol = tod == .night ? Color(red: 0.34, green: 0.41, blue: 0.48).opacity(0.75) : Color(red: 0.678, green: 0.498, blue: 0.306).opacity(0.62)
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 65) else { return }
+        let wood = YardMaterials(palette)
         let textCol = tod == .night ? Color(red: 0.16, green: 0.23, blue: 0.30) : Color(red: 0.388, green: 0.267, blue: 0.169)
-
-        ctx.fill(Path(ellipseIn: CGRect(x: -18, y: -4, width: 36, height: 12)), with: .color(palette.groundShadow.swiftUIColor))
+        yardShadow(ctx, palette, rx: 19, ry: 8, y: 1)
         let post = Path(roundedRect: CGRect(x: -5, y: -58, width: 10, height: 60), cornerRadius: 3)
-        ctx.fill(post, with: .color(postFill))
-        ctx.stroke(post, with: .color(strokeCol), lineWidth: 1.2)
+        ctx.fill(post, with: .linearGradient(
+            Gradient(colors: [wood.birch, wood.oak, wood.bark]),
+            startPoint: CGPoint(x: -5, y: 0), endPoint: CGPoint(x: 5, y: 0)
+        ))
+        ctx.fill(Path(roundedRect: CGRect(x: -5, y: -31, width: 10, height: 10), cornerRadius: 2), with: .color(wood.bark.opacity(0.54)))
 
         var plank = Path()
         plank.move(to: CGPoint(x: -36, y: -52))
@@ -1402,8 +1628,12 @@ struct LittleForestYardCanvasView: View {
         plank.addLine(to: CGPoint(x: 34, y: -28))
         plank.addLine(to: CGPoint(x: -36, y: -28))
         plank.closeSubpath()
-        ctx.fill(plank, with: .color(plankFill))
-        ctx.stroke(plank, with: .color(strokeCol), lineWidth: 1.2)
+        ctx.fill(plank.offsetBy(dx: 1, dy: 2.8), with: .color(wood.bark))
+        ctx.fill(plank, with: .linearGradient(
+            Gradient(colors: [wood.cream, wood.cream, wood.glaze]),
+            startPoint: CGPoint(x: 0, y: -52), endPoint: CGPoint(x: 3, y: -28)
+        ))
+        ctx.stroke(plank, with: .color(wood.oak), lineWidth: 1.2)
         ctx.draw(Text(title).font(.system(size: 13.5, weight: .bold, design: .rounded)).foregroundStyle(textCol), at: CGPoint(x: 1, y: -40))
     }
 
@@ -1417,49 +1647,39 @@ struct LittleForestYardCanvasView: View {
         palette: ForestPainterlyPalette,
         festival: XiaoyaActiveFestival = .none
     ) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-
-        ctx.fill(Path(ellipseIn: CGRect(x: -12, y: -3, width: 24, height: 9)), with: .color(palette.groundShadow.swiftUIColor))
-        let stem = Path(roundedRect: CGRect(x: -3, y: -30, width: 6, height: 32), cornerRadius: 2)
-        ctx.fill(stem, with: .color(Color(red: 0.32, green: 0.40, blue: 0.43)))
-        if festival == .springFestival {
-            drawMiniRedLantern(in: ctx, x: 0, y: -36, scale: 1.05)
-        } else {
-            let lamp = Path(roundedRect: CGRect(x: -7, y: -42, width: 14, height: 14), cornerRadius: 4)
-            ctx.fill(lamp, with: .color(lit ? Color(red: 1.0, green: 0.93, blue: 0.62) : Color(red: 0.98, green: 0.99, blue: 0.96)))
-            ctx.stroke(lamp, with: .color(Color(red: 0.32, green: 0.40, blue: 0.43).opacity(0.70)), lineWidth: 1.2)
-            let cap = Path(roundedRect: CGRect(x: -9, y: -45, width: 18, height: 4), cornerRadius: 2)
-            ctx.fill(cap, with: .color(Color(red: 0.26, green: 0.34, blue: 0.38)))
-        }
-
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 104) else { return }
+        let festive = festival == .springFestival
+        let paint = YardMaterials(palette)
         if lit {
-            let flicker = 0.88 + 0.12 * sin(timeSec * 2.8 + phase)
-            let haloR: CGFloat = CGFloat(64.0 * flicker)
-            let glowTint = festival == .springFestival
-                ? Color(red: 1.0, green: 0.62, blue: 0.28)
-                : Color(red: 1.0, green: 0.90, blue: 0.52)
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: -44, y: -12, width: 88, height: 28)),
-                with: .radialGradient(
-                    Gradient(colors: [glowTint.opacity(0.42 * flicker), Color.clear]),
-                    center: CGPoint(x: 0, y: 2),
-                    startRadius: 2,
-                    endRadius: 44
-                )
-            )
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: -haloR, y: -35 - haloR, width: haloR * 2, height: haloR * 2)),
-                with: .radialGradient(
-                    Gradient(colors: [glowTint.opacity(0.52 * flicker), Color.clear]),
-                    center: CGPoint(x: 0, y: -35),
-                    startRadius: 4,
-                    endRadius: haloR
-                )
-            )
+            let flicker = 0.93 + 0.07 * sin(timeSec * 2.8 + phase)
+            let strength = palette.timeOfDay.isLanternLit ? flicker : 0.32 * flicker
+            let glow = festive ? Color(red: 1, green: 0.60, blue: 0.22) : Color(red: 1, green: 0.81, blue: 0.36)
+            yardWash(ctx, x: 0, y: 1, rx: 54, ry: 17, color: glow.opacity(0.42 * strength))
+            yardWash(ctx, x: 0, y: -35, rx: 52, ry: 52, color: glow.opacity(0.32 * strength))
+            yardWash(ctx, x: 0, y: -35, rx: 23, ry: 23, color: glow.opacity(0.42 * strength))
         }
+
+        yardShadow(ctx, palette, rx: 13, ry: 5, y: 1)
+        let stem = Path(roundedRect: CGRect(x: -2.6, y: -31, width: 5.2, height: 33), cornerRadius: 2)
+        ctx.fill(stem, with: .linearGradient(Gradient(colors: [paint.blue, paint.indigo, paint.indigo]), startPoint: CGPoint(x: -3, y: 0), endPoint: CGPoint(x: 3, y: 0)))
+        ctx.fill(Path(roundedRect: CGRect(x: -6, y: -3, width: 12, height: 6), cornerRadius: 2), with: .color(paint.indigo))
+        if festive {
+            drawMiniRedLantern(in: ctx, x: 0, y: -36, scale: 1.05)
+            return
+        }
+
+        let lamp = Path(roundedRect: CGRect(x: -7.5, y: -43, width: 15, height: 16), cornerRadius: 3)
+        let glass = lit ? [Color(red: 1, green: 0.99, blue: 0.84), Color(red: 1, green: 0.67, blue: 0.21)] : [paint.cream, paint.glaze]
+        ctx.fill(lamp, with: .radialGradient(Gradient(colors: glass), center: CGPoint(x: -1.5, y: -34), startRadius: 2, endRadius: 12))
+        ctx.stroke(lamp, with: .color(paint.indigo), lineWidth: 1.8)
+        ctx.fill(Path(roundedRect: CGRect(x: -9, y: -29, width: 18, height: 3.4), cornerRadius: 1.7), with: .color(paint.indigo))
+        var cap = Path()
+        cap.move(to: CGPoint(x: -11, y: -42))
+        cap.addQuadCurve(to: CGPoint(x: 0, y: -51), control: CGPoint(x: -5, y: -44))
+        cap.addQuadCurve(to: CGPoint(x: 11, y: -42), control: CGPoint(x: 5, y: -44))
+        cap.closeSubpath()
+        ctx.fill(cap, with: .linearGradient(Gradient(colors: [paint.blue, paint.indigo, paint.indigo]), startPoint: CGPoint(x: -8, y: -46), endPoint: CGPoint(x: 8, y: -46)))
+        ctx.fill(Path(ellipseIn: CGRect(x: -2.4, y: -52.5, width: 4.8, height: 4.8)), with: .color(paint.oak))
     }
 
     private func drawAmbientWildlife(in ctx: GraphicsContext, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
@@ -1525,74 +1745,106 @@ struct LittleForestYardCanvasView: View {
     }
 
     private func drawDoghouse(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette, festival: XiaoyaActiveFestival = .none) {
-        let isChristmas = (festival == .christmas)
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 212) else { return }
+        let paint = YardMaterials(palette)
+        let isChristmas = festival == .christmas
+        yardShadow(ctx, palette, rx: 99, ry: 33, y: 12)
 
-        ctx.fill(Path(ellipseIn: CGRect(x: -96, y: -22, width: 204, height: 68)), with: .color(palette.groundShadow.swiftUIColor))
+        var mat = Path()
+        mat.move(to: CGPoint(x: -35, y: 7))
+        mat.addLine(to: CGPoint(x: -43, y: 32))
+        mat.addQuadCurve(to: CGPoint(x: 43, y: 32), control: CGPoint(x: 0, y: 38))
+        mat.addLine(to: CGPoint(x: 35, y: 7))
+        mat.closeSubpath()
+        ctx.fill(mat, with: .linearGradient(Gradient(colors: [paint.bark, paint.birch]), startPoint: .zero, endPoint: CGPoint(x: 0, y: 31)))
+        ctx.stroke(mat, with: .color(paint.bark.opacity(0.74)), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+        var stripe = Path()
+        stripe.move(to: CGPoint(x: -41, y: 26))
+        stripe.addQuadCurve(to: CGPoint(x: 41, y: 26), control: CGPoint(x: 0, y: 31))
+        ctx.stroke(stripe, with: .color(paint.cream.opacity(0.85)), lineWidth: 3)
 
-        let mat = Path(roundedRect: CGRect(x: -38, y: 12, width: 76, height: 22), cornerRadius: 6)
-        ctx.fill(mat, with: .color(Color(red: 0.929, green: 0.788, blue: 0.588)))
-        ctx.stroke(mat, with: .color(Color(red: 0.729, green: 0.569, blue: 0.388).opacity(0.62)), lineWidth: 1.2)
-
-        let chimney = Path(roundedRect: CGRect(x: 34, y: -148, width: 20, height: 34), cornerRadius: 3)
-        ctx.fill(chimney, with: .color(Color(red: 0.882, green: 0.588, blue: 0.459)))
-        ctx.stroke(chimney, with: .color(Color(red: 0.663, green: 0.412, blue: 0.314).opacity(0.60)), lineWidth: 1.2)
+        let chimney = Path(roundedRect: CGRect(x: 34, y: -148, width: 20, height: 42), cornerRadius: 3)
+        ctx.fill(chimney, with: .linearGradient(Gradient(colors: [paint.coral, paint.bark]), startPoint: CGPoint(x: 35, y: -140), endPoint: CGPoint(x: 54, y: -130)))
+        ctx.fill(Path(roundedRect: CGRect(x: 31, y: -149, width: 26, height: 8), cornerRadius: 2), with: .color(paint.coral))
         if tod.isLanternLit || isChristmas {
             for k in 0..<3 {
                 let p = (timeSec * 0.26 + Double(k) * 0.33).truncatingRemainder(dividingBy: 1.0)
                 let px = 44.0 + sin(p * 4.0 + Double(k)) * 8.0 + p * 10.0
                 let py = -154.0 - p * 38.0
-                let r = CGFloat(5.0 + p * 7.5)
-                ctx.fill(Path(ellipseIn: CGRect(x: px - Double(r), y: py - Double(r), width: Double(r * 2), height: Double(r * 2))), with: .color(Color.white.opacity((1 - p) * 0.38)))
+                let r = CGFloat(7.0 + p * 10.5)
+                yardWash(ctx, x: px, y: py, rx: r, ry: r, color: paint.cream.opacity((1 - p) * 0.52))
             }
         }
 
-        let wall = Path(roundedRect: CGRect(x: -78, y: -96, width: 156, height: 104), cornerRadius: 8)
-        ctx.fill(wall, with: .color(Color(red: 0.976, green: 0.894, blue: 0.753)))
-        for ly in [-72.0, -48.0, -24.0] {
-            var seam = Path()
-            seam.move(to: CGPoint(x: -76, y: ly))
-            seam.addLine(to: CGPoint(x: 76, y: ly))
-            ctx.stroke(seam, with: .color(Color(red: 0.816, green: 0.678, blue: 0.494).opacity(0.42)), lineWidth: 1.0)
+        // One continuous gable and wall stops the fence showing through behind the nameplate.
+        var wall = Path()
+        wall.move(to: CGPoint(x: -78, y: -88))
+        wall.addLine(to: CGPoint(x: -6, y: -146))
+        wall.addLine(to: CGPoint(x: 78, y: -88))
+        wall.addLine(to: CGPoint(x: 78, y: 1))
+        wall.addQuadCurve(to: CGPoint(x: 71, y: 8), control: CGPoint(x: 78, y: 8))
+        wall.addLine(to: CGPoint(x: -71, y: 8))
+        wall.addQuadCurve(to: CGPoint(x: -78, y: 1), control: CGPoint(x: -78, y: 8))
+        wall.closeSubpath()
+        ctx.fill(wall, with: .linearGradient(
+            Gradient(colors: [paint.birch, paint.cream, paint.birch, paint.oak]),
+            startPoint: CGPoint(x: -58, y: -116), endPoint: CGPoint(x: 103, y: 18)
+        ))
+        ctx.stroke(wall, with: .color(paint.bark.opacity(0.58)), lineWidth: 1.6)
+        var seams = Path()
+        for ly in [-72.0, -48.0, -24.0, 0] {
+            seams.move(to: CGPoint(x: -77, y: ly))
+            seams.addQuadCurve(to: CGPoint(x: 77, y: ly), control: CGPoint(x: 12, y: ly + 1.8))
         }
-        ctx.stroke(wall, with: .color(Color(red: 0.722, green: 0.549, blue: 0.365).opacity(0.62)), lineWidth: 1.6)
+        ctx.stroke(seams, with: .color(paint.bark.opacity(0.35)), lineWidth: 1.5)
+        var bevel = ctx
+        bevel.translateBy(x: 0, y: 1.5)
+        bevel.stroke(seams, with: .color(paint.cream.opacity(0.56)), lineWidth: 1)
+        var underside = Path()
+        underside.move(to: CGPoint(x: -77, y: -83))
+        underside.addLine(to: CGPoint(x: -6, y: -134))
+        underside.addLine(to: CGPoint(x: 76, y: -77))
+        ctx.stroke(underside, with: .color(paint.bark.opacity(0.28)), style: StrokeStyle(lineWidth: 15, lineJoin: .round))
 
-        let porthole = Path(ellipseIn: CGRect(x: 44, y: -64, width: 22, height: 22))
-        ctx.fill(porthole, with: .color(tod.isLanternLit ? Color(red: 1.0, green: 0.92, blue: 0.58) : Color(red: 0.64, green: 0.85, blue: 0.94)))
-        ctx.stroke(porthole, with: .color(Color(red: 0.678, green: 0.514, blue: 0.341).opacity(0.65)), lineWidth: 1.4)
-        if tod.isLanternLit {
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: 24, y: -84, width: 62, height: 62)),
-                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.52).opacity(0.38), Color.clear]), center: CGPoint(x: 55, y: -53), startRadius: 4, endRadius: 31)
-            )
+        if festival != .springFestival {
+            drawYardWindow(ctx, rect: CGRect(x: 44, y: -64, width: 22, height: 22), corner: 11, lit: tod.isLanternLit, paint: paint)
         }
-
         var door = Path()
-        door.move(to: CGPoint(x: -36, y: 8))
-        door.addLine(to: CGPoint(x: -36, y: -42))
-        door.addArc(center: CGPoint(x: 0, y: -42), radius: 36, startAngle: .radians(.pi), endAngle: .radians(0), clockwise: false)
-        door.addLine(to: CGPoint(x: 36, y: 8))
+        door.move(to: CGPoint(x: -35, y: 8))
+        door.addLine(to: CGPoint(x: -35, y: -41))
+        door.addArc(center: CGPoint(x: 0, y: -41), radius: 35, startAngle: .radians(.pi), endAngle: .radians(0), clockwise: false)
+        door.addLine(to: CGPoint(x: 35, y: 8))
+        ctx.stroke(door, with: .color(paint.cream), lineWidth: 13)
+        ctx.stroke(door, with: .color(paint.bark), lineWidth: 6)
         door.closeSubpath()
-        ctx.fill(door, with: .color(Color(red: 0.255, green: 0.212, blue: 0.196)))
+        let interior = tod == .night ? Color(red: 0.09, green: 0.14, blue: 0.23) : Color(red: 0.26, green: 0.18, blue: 0.17)
+        ctx.fill(door, with: .linearGradient(Gradient(colors: [interior, interior, paint.bark]), startPoint: CGPoint(x: 0, y: -64), endPoint: CGPoint(x: 0, y: 8)))
+        ctx.fill(Path(roundedRect: CGRect(x: -38, y: 4, width: 76, height: 7), cornerRadius: 3), with: .color(paint.oak))
+        ctx.fill(Path(roundedRect: CGRect(x: -39, y: 3, width: 78, height: 4), cornerRadius: 2), with: .color(paint.birch))
 
         var roof = Path()
         roof.move(to: CGPoint(x: -98, y: -86))
-        roof.addLine(to: CGPoint(x: -6, y: -158))
+        roof.addLine(to: CGPoint(x: -12, y: -155))
+        roof.addQuadCurve(to: CGPoint(x: 0, y: -155), control: CGPoint(x: -6, y: -160))
         roof.addLine(to: CGPoint(x: 94, y: -86))
-        roof.addLine(to: CGPoint(x: 74, y: -76))
+        roof.addQuadCurve(to: CGPoint(x: 74, y: -76), control: CGPoint(x: 91, y: -72))
         roof.addLine(to: CGPoint(x: -6, y: -134))
         roof.addLine(to: CGPoint(x: -82, y: -76))
+        roof.addQuadCurve(to: CGPoint(x: -98, y: -86), control: CGPoint(x: -95, y: -73))
         roof.closeSubpath()
-        ctx.fill(roof, with: .linearGradient(Gradient(colors: [Color(red: 0.337, green: 0.592, blue: 0.796), Color(red: 0.251, green: 0.490, blue: 0.706)]), startPoint: CGPoint(x: 0, y: -158), endPoint: CGPoint(x: 0, y: -76)))
-        ctx.stroke(roof, with: .color(Color(red: 0.180, green: 0.376, blue: 0.561).opacity(0.60)), lineWidth: 1.7)
+        ctx.fill(roof, with: .linearGradient(Gradient(colors: [paint.blue, paint.indigo]), startPoint: CGPoint(x: -28, y: -138), endPoint: CGPoint(x: 6, y: -77)))
+        ctx.stroke(roof, with: .color(paint.indigo.opacity(0.9)), lineWidth: 1.7)
+        var ridge = Path()
+        ridge.move(to: CGPoint(x: -93, y: -86))
+        ridge.addLine(to: CGPoint(x: -6, y: -154))
+        ridge.addLine(to: CGPoint(x: 88, y: -86))
+        ctx.stroke(ridge, with: .color(paint.cream.opacity(0.45)), style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round))
 
-        let plate = Path(roundedRect: CGRect(x: -27, y: -107, width: 54, height: 18), cornerRadius: 9)
-        ctx.fill(plate, with: .color(Color(red: 1.0, green: 0.992, blue: 0.969)))
-        ctx.stroke(plate, with: .color(Color(red: 0.722, green: 0.549, blue: 0.365).opacity(0.62)), lineWidth: 1.2)
-        ctx.draw(Text("大饼家").font(.system(size: 14, weight: .bold)).foregroundStyle(Color(red: 0.365, green: 0.247, blue: 0.161)), at: CGPoint(x: 0, y: -98))
+        let plate = Path(roundedRect: CGRect(x: -28, y: -107, width: 56, height: 18), cornerRadius: 8)
+        ctx.fill(plate, with: .color(paint.cream))
+        ctx.stroke(plate, with: .color(paint.bark.opacity(0.66)), lineWidth: 1.2)
+        let ink = tod == .night ? Color(red: 0.13, green: 0.20, blue: 0.26) : Color(red: 0.365, green: 0.247, blue: 0.161)
+        ctx.draw(Text("大饼家").font(.system(size: 14, weight: .bold)).foregroundStyle(ink), at: CGPoint(x: 0, y: -98))
 
         if isChristmas {
             // Soft winter snow drift resting along the pitched blue roof + chimney rim
@@ -1880,102 +2132,181 @@ struct LittleForestYardCanvasView: View {
     }
 
     private func drawCushion(in rawCtx: GraphicsContext, x: Double, y: Double, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-        ctx.fill(Path(ellipseIn: CGRect(x: -62, y: -21, width: 124, height: 54)), with: .color(palette.groundShadow.swiftUIColor))
-        let outer = Path(ellipseIn: CGRect(x: -56, y: -26, width: 112, height: 48))
-        ctx.fill(outer, with: .color(Color(red: 0.388, green: 0.655, blue: 0.808)))
-        ctx.stroke(outer, with: .color(Color(red: 0.255, green: 0.486, blue: 0.635).opacity(0.62)), lineWidth: 1.4)
-        ctx.fill(Path(ellipseIn: CGRect(x: -42, y: -21, width: 84, height: 34)), with: .color(Color(red: 1.000, green: 0.992, blue: 0.969)))
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 96) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 62, ry: 24, y: 10)
+        let base = Path(roundedRect: CGRect(x: -56, y: -23, width: 112, height: 47), cornerRadius: 23)
+        ctx.fill(base, with: .color(paint.indigo))
+        let rim = Path(roundedRect: CGRect(x: -56, y: -29, width: 112, height: 45), cornerRadius: 22)
+        ctx.fill(rim, with: .linearGradient(Gradient(colors: [paint.blue, paint.blue, paint.indigo]), startPoint: CGPoint(x: -25, y: -28), endPoint: CGPoint(x: 31, y: 21)))
+        ctx.stroke(rim, with: .color(paint.cream.opacity(0.66)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [5, 5]))
+        let pillow = Path(roundedRect: CGRect(x: -43, y: -22, width: 86, height: 31), cornerRadius: 15)
+        ctx.fill(pillow, with: .linearGradient(Gradient(colors: [paint.glaze, paint.cream, paint.cream]), startPoint: CGPoint(x: 0, y: -22), endPoint: CGPoint(x: 0, y: 10)))
+        yardWash(ctx, x: 0, y: -5, rx: 28, ry: 11, color: paint.oak.opacity(0.30))
+        ctx.fill(Path(ellipseIn: CGRect(x: -4, y: -7, width: 8, height: 4)), with: .color(paint.glaze))
     }
 
     private func drawFoodDish(in rawCtx: GraphicsContext, x: Double, y: Double, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-        ctx.fill(Path(ellipseIn: CGRect(x: -42, y: -11, width: 84, height: 32)), with: .color(palette.groundShadow.swiftUIColor))
-        let tray = Path(roundedRect: CGRect(x: -36, y: -12, width: 72, height: 18), cornerRadius: 6)
-        ctx.fill(tray, with: .color(Color(red: 0.910, green: 0.741, blue: 0.522)))
-        ctx.stroke(tray, with: .color(Color(red: 0.678, green: 0.498, blue: 0.314).opacity(0.62)), lineWidth: 1.2)
-        ctx.fill(Path(ellipseIn: CGRect(x: -31, y: -17, width: 30, height: 14)), with: .color(Color(red: 0.306, green: 0.557, blue: 0.761)))
-        ctx.fill(Path(ellipseIn: CGRect(x: 1, y: -17, width: 30, height: 14)), with: .color(Color(red: 0.306, green: 0.557, blue: 0.761)))
-        ctx.fill(Path(ellipseIn: CGRect(x: 4.5, y: -14.8, width: 23, height: 9.6)), with: .color(Color(red: 0.522, green: 0.878, blue: 0.965)))
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 76) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 47, ry: 17, y: 6)
+        ctx.fill(Path(roundedRect: CGRect(x: -39, y: -11, width: 78, height: 21), cornerRadius: 9), with: .color(paint.bark))
+        ctx.fill(Path(roundedRect: CGRect(x: -39, y: -15, width: 78, height: 20), cornerRadius: 9), with: .color(paint.birch))
+        for cx in [-18.0, 18.0] {
+            var bowl = ctx
+            bowl.translateBy(x: cx, y: -14)
+            var body = Path()
+            body.move(to: CGPoint(x: -16, y: 0))
+            body.addQuadCurve(to: CGPoint(x: -10, y: 13), control: CGPoint(x: -15, y: 10))
+            body.addQuadCurve(to: CGPoint(x: 10, y: 13), control: CGPoint(x: 0, y: 17))
+            body.addQuadCurve(to: CGPoint(x: 16, y: 0), control: CGPoint(x: 15, y: 10))
+            body.closeSubpath()
+            bowl.fill(body, with: .linearGradient(Gradient(colors: [paint.blue, paint.blue, paint.indigo]), startPoint: CGPoint(x: -11, y: 0), endPoint: CGPoint(x: 13, y: 8)))
+            bowl.fill(Path(ellipseIn: CGRect(x: -16, y: -7, width: 32, height: 14)), with: .color(paint.cream))
+            let inside = Path(ellipseIn: CGRect(x: -13, y: -5, width: 26, height: 10))
+            if cx < 0 {
+                bowl.fill(inside, with: .color(paint.bark))
+                for (px, py) in [(-7.0, 0.0), (0, -3), (7, 0), (0, 2)] {
+                    bowl.fill(Path(ellipseIn: CGRect(x: px - 3, y: py - 2.4, width: 6, height: 4.8)), with: .color(paint.oak))
+                }
+            } else {
+                bowl.fill(inside, with: .linearGradient(Gradient(colors: [palette.pondWaterBot.swiftUIColor, palette.pondWaterTop.swiftUIColor]), startPoint: CGPoint(x: 0, y: -5), endPoint: CGPoint(x: 0, y: 4)))
+                bowl.fill(Path(ellipseIn: CGRect(x: -8, y: -3, width: 9, height: 2.5)), with: .color(palette.streamHighlight.swiftUIColor))
+            }
+        }
     }
 
     private func drawToyBasket(in rawCtx: GraphicsContext, x: Double, y: Double, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-        ctx.fill(Path(ellipseIn: CGRect(x: -30, y: -9, width: 60, height: 26)), with: .color(palette.groundShadow.swiftUIColor))
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 67) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 33, ry: 13, y: 6)
+        let opening = Path(ellipseIn: CGRect(x: -28, y: -30, width: 56, height: 15))
+        ctx.fill(opening, with: .color(paint.bark))
+        ctx.stroke(opening, with: .color(paint.birch), lineWidth: 4)
+        // The two balls sit behind the front lip, with a single broad strand on each.
+        for (cx, cy, color) in [(-10.0, -27.0, paint.blue), (10.0, -31.0, paint.coral)] {
+            var ball = ctx
+            ball.translateBy(x: cx, y: cy)
+            let shape = Path(ellipseIn: CGRect(x: -12, y: -12, width: 24, height: 24))
+            ball.fill(shape, with: .color(color))
+            yardWash(ball, x: -3, y: -5, rx: 7, ry: 7, color: paint.cream.opacity(0.47))
+            var strand = Path()
+            strand.move(to: CGPoint(x: -10, y: 5))
+            strand.addQuadCurve(to: CGPoint(x: 6, y: -10), control: CGPoint(x: 4, y: 2))
+            ball.stroke(strand, with: .color(paint.cream.opacity(0.75)), lineWidth: 2.6)
+        }
         var body = Path()
-        body.move(to: CGPoint(x: -26, y: -20))
-        body.addLine(to: CGPoint(x: -20, y: 4))
-        body.addQuadCurve(to: CGPoint(x: 20, y: 4), control: CGPoint(x: 0, y: 12))
-        body.addLine(to: CGPoint(x: 26, y: -20))
+        body.move(to: CGPoint(x: -27, y: -22))
+        body.addLine(to: CGPoint(x: -21, y: 3))
+        body.addQuadCurve(to: CGPoint(x: 21, y: 3), control: CGPoint(x: 0, y: 13))
+        body.addLine(to: CGPoint(x: 27, y: -22))
+        body.addQuadCurve(to: CGPoint(x: -27, y: -22), control: CGPoint(x: 0, y: -11))
         body.closeSubpath()
-        ctx.fill(body, with: .color(Color(red: 0.933, green: 0.745, blue: 0.486)))
-        ctx.stroke(body, with: .color(Color(red: 0.706, green: 0.514, blue: 0.286).opacity(0.62)), lineWidth: 1.3)
+        ctx.fill(body, with: .linearGradient(Gradient(colors: [paint.oak, paint.birch, paint.oak, paint.bark]), startPoint: CGPoint(x: -27, y: 0), endPoint: CGPoint(x: 30, y: 3)))
+        var weave = Path()
+        for row in 0..<3 {
+            let y = -16.0 + Double(row) * 7
+            let w = 25.0 - Double(row) * 2
+            weave.move(to: CGPoint(x: -w, y: y))
+            weave.addQuadCurve(to: CGPoint(x: w, y: y), control: CGPoint(x: 0, y: y + 10))
+        }
+        ctx.stroke(weave, with: .color(paint.bark.opacity(0.58)), lineWidth: 1.5)
+        var lip = Path()
+        lip.move(to: CGPoint(x: -28, y: -22))
+        lip.addQuadCurve(to: CGPoint(x: 28, y: -22), control: CGPoint(x: 0, y: -10))
+        ctx.stroke(lip, with: .color(paint.oak), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+        ctx.stroke(lip, with: .color(paint.birch), style: StrokeStyle(lineWidth: 3, lineCap: .round))
     }
 
     private func drawSideTable(in rawCtx: GraphicsContext, x: Double, y: Double, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-        ctx.fill(Path(ellipseIn: CGRect(x: -52, y: -18, width: 112, height: 48)), with: .color(palette.groundShadow.swiftUIColor))
-        for (lx, ly) in [(-34.0, -8.0), (34.0, -8.0), (0.0, 12.0)] {
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 100) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 59, ry: 25, y: 6)
+        for (lx, ly) in [(-35.0, -7.0), (35, -7), (0, 13)] {
             var leg = Path()
-            leg.move(to: CGPoint(x: lx, y: ly - 44))
+            leg.move(to: CGPoint(x: lx * 0.74, y: ly - 43))
             leg.addLine(to: CGPoint(x: lx, y: ly))
-            ctx.stroke(leg, with: .color(Color(red: 0.808, green: 0.529, blue: 0.306)), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+            let shade = Gradient(colors: [paint.bark, paint.oak])
+            ctx.stroke(leg, with: .linearGradient(shade, startPoint: CGPoint(x: 0, y: ly - 32), endPoint: CGPoint(x: 0, y: ly)), style: StrokeStyle(lineWidth: 8, lineCap: .round))
         }
-        ctx.fill(Path(ellipseIn: CGRect(x: -54, y: -71, width: 108, height: 48)), with: .color(Color(red: 0.902, green: 0.620, blue: 0.376)))
-        ctx.fill(Path(ellipseIn: CGRect(x: -46, y: -66.5, width: 92, height: 39)), with: .color(Color(red: 0.996, green: 0.992, blue: 0.976).opacity(0.96)))
+        let edge = Path(ellipseIn: CGRect(x: -54, y: -64, width: 108, height: 45))
+        ctx.fill(edge, with: .linearGradient(Gradient(colors: [paint.oak, paint.bark]), startPoint: CGPoint(x: -32, y: 0), endPoint: CGPoint(x: 46, y: 0)))
+        let top = Path(ellipseIn: CGRect(x: -54, y: -71, width: 108, height: 44))
+        ctx.fill(top, with: .linearGradient(Gradient(colors: [paint.birch, paint.oak]), startPoint: CGPoint(x: -21, y: -64), endPoint: CGPoint(x: 50, y: -22)))
+        ctx.stroke(top, with: .color(paint.cream.opacity(0.54)), lineWidth: 1.7)
+        var grain = Path()
+        grain.move(to: CGPoint(x: -41, y: -58))
+        grain.addQuadCurve(to: CGPoint(x: 45, y: -55), control: CGPoint(x: 8, y: -54))
+        grain.move(to: CGPoint(x: -43, y: -41))
+        grain.addQuadCurve(to: CGPoint(x: 37, y: -40), control: CGPoint(x: -6, y: -44))
+        ctx.stroke(grain, with: .color(paint.bark.opacity(0.39)), lineWidth: 1.3)
+
+        yardWash(ctx, x: 7, y: -46, rx: 22, ry: 8, color: paint.bark.opacity(0.65))
+        ctx.fill(Path(ellipseIn: CGRect(x: -16, y: -55, width: 33, height: 13)), with: .color(paint.glaze))
+        ctx.stroke(Path(ellipseIn: CGRect(x: 6, y: -64, width: 11, height: 11)), with: .color(paint.cream), lineWidth: 3.5)
+        let cup = Path(roundedRect: CGRect(x: -11, y: -66, width: 22, height: 18), cornerRadius: 6)
+        ctx.fill(cup, with: .linearGradient(Gradient(colors: [paint.cream, paint.cream, paint.glaze]), startPoint: CGPoint(x: -8, y: -64), endPoint: CGPoint(x: 10, y: -55)))
+        ctx.fill(Path(ellipseIn: CGRect(x: -11, y: -70, width: 22, height: 9)), with: .color(paint.cream))
+        ctx.fill(Path(ellipseIn: CGRect(x: -8, y: -68, width: 16, height: 5)), with: .color(paint.bark))
+        ctx.fill(Path(ellipseIn: CGRect(x: -4, y: -59, width: 6, height: 6)), with: .color(paint.coral))
     }
 
     private func drawGardenBench(in rawCtx: GraphicsContext, x: Double, y: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-        let woodA = tod == .night ? Color(red: 0.56, green: 0.57, blue: 0.59) : Color(red: 0.929, green: 0.745, blue: 0.514)
-        let woodB = tod == .night ? Color(red: 0.62, green: 0.64, blue: 0.66) : Color(red: 0.965, green: 0.808, blue: 0.588)
-        let woodStroke = tod == .night ? Color(red: 0.34, green: 0.39, blue: 0.46).opacity(0.68) : Color(red: 0.678, green: 0.498, blue: 0.306).opacity(0.62)
-        ctx.fill(Path(ellipseIn: CGRect(x: -72, y: -12, width: 144, height: 40)), with: .color(palette.groundShadow.swiftUIColor))
-        for lx in [-50.0, 50.0] {
-            var leg = Path()
-            leg.move(to: CGPoint(x: lx, y: -44))
-            leg.addLine(to: CGPoint(x: lx, y: 6))
-            ctx.stroke(leg, with: .color(Color(red: 0.282, green: 0.392, blue: 0.416)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 112) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 72, ry: 18, y: 8)
+        var frame = Path()
+        for side in [-1.0, 1.0] {
+            frame.move(to: CGPoint(x: side * 48, y: -52))
+            frame.addLine(to: CGPoint(x: side * 48, y: 0))
+            frame.move(to: CGPoint(x: side * 48, y: -15))
+            frame.addQuadCurve(to: CGPoint(x: side * 56, y: 9), control: CGPoint(x: side * 55, y: -6))
         }
-        let back = Path(roundedRect: CGRect(x: -64, y: -50, width: 128, height: 16), cornerRadius: 4)
-        ctx.fill(back, with: .color(woodA))
-        ctx.stroke(back, with: .color(woodStroke), lineWidth: 1.3)
-        let seat = Path(roundedRect: CGRect(x: -68, y: -26, width: 136, height: 16), cornerRadius: 4)
-        ctx.fill(seat, with: .color(woodB))
-        ctx.stroke(seat, with: .color(woodStroke), lineWidth: 1.3)
+        ctx.stroke(frame, with: .color(paint.indigo), style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
+        let back = Path(roundedRect: CGRect(x: -64, y: -54, width: 128, height: 22), cornerRadius: 5)
+        ctx.fill(back, with: .linearGradient(Gradient(colors: [paint.birch, paint.oak]), startPoint: CGPoint(x: -8, y: -53), endPoint: CGPoint(x: 2, y: -29)))
+        ctx.stroke(back, with: .color(paint.bark.opacity(0.65)), lineWidth: 1.5)
+        for lx in [-48.0, 48.0] {
+            ctx.fill(Path(ellipseIn: CGRect(x: lx - 2.2, y: -45, width: 4.4, height: 4.4)), with: .color(paint.bark))
+        }
+        let front = Path(roundedRect: CGRect(x: -68, y: -21, width: 136, height: 12), cornerRadius: 4)
+        ctx.fill(front, with: .color(paint.bark))
+        var seat = Path()
+        seat.move(to: CGPoint(x: -63, y: -27))
+        seat.addLine(to: CGPoint(x: 63, y: -27))
+        seat.addLine(to: CGPoint(x: 68, y: -17))
+        seat.addLine(to: CGPoint(x: -68, y: -17))
+        seat.closeSubpath()
+        ctx.fill(seat, with: .linearGradient(Gradient(colors: [paint.oak, paint.birch]), startPoint: CGPoint(x: 0, y: -27), endPoint: CGPoint(x: 0, y: -17)))
+        ctx.stroke(seat, with: .color(paint.birch), style: StrokeStyle(lineWidth: 3.4, lineJoin: .round))
     }
 
     private func drawBirdbath(in rawCtx: GraphicsContext, x: Double, y: Double, tod: ForestTimeOfDay, palette: ForestPainterlyPalette) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-        let stoneFill = tod == .night ? Color(red: 0.64, green: 0.72, blue: 0.80) : Color(red: 0.961, green: 0.973, blue: 0.965)
-        let stoneStroke = tod == .night ? Color(red: 0.42, green: 0.52, blue: 0.62).opacity(0.70) : Color(red: 0.729, green: 0.784, blue: 0.773).opacity(0.62)
-        let waterFill = tod == .night ? palette.pondWaterTop.swiftUIColor : Color(red: 0.459, green: 0.863, blue: 0.941)
-        ctx.fill(Path(ellipseIn: CGRect(x: -32, y: -7, width: 64, height: 26)), with: .color(palette.groundShadow.swiftUIColor))
-        let stem = Path(roundedRect: CGRect(x: -10, y: -44, width: 20, height: 48), cornerRadius: 6)
-        ctx.fill(stem, with: .color(stoneFill))
-        ctx.stroke(stem, with: .color(stoneStroke), lineWidth: 1.3)
-        let basin = Path(ellipseIn: CGRect(x: -34, y: -58, width: 68, height: 28))
-        ctx.fill(basin, with: .color(stoneFill))
-        ctx.stroke(basin, with: .color(stoneStroke), lineWidth: 1.3)
-        ctx.fill(Path(ellipseIn: CGRect(x: -27, y: -55, width: 54, height: 20)), with: .color(waterFill))
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 82) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 32, ry: 13)
+        let stone = Gradient(colors: [paint.glaze, paint.cream, paint.glaze])
+        let foot = Path(ellipseIn: CGRect(x: -21, y: -6, width: 42, height: 14))
+        ctx.fill(foot, with: .linearGradient(Gradient(colors: [paint.cream, paint.glaze]), startPoint: CGPoint(x: 0, y: -4), endPoint: CGPoint(x: 0, y: 5)))
+        var stem = Path()
+        stem.move(to: CGPoint(x: -13, y: -37))
+        stem.addQuadCurve(to: CGPoint(x: -14, y: 1), control: CGPoint(x: -2, y: -12))
+        stem.addQuadCurve(to: CGPoint(x: 14, y: 1), control: CGPoint(x: 0, y: 7))
+        stem.addQuadCurve(to: CGPoint(x: 13, y: -37), control: CGPoint(x: 2, y: -12))
+        stem.closeSubpath()
+        ctx.fill(stem, with: .linearGradient(stone, startPoint: CGPoint(x: -12, y: 0), endPoint: CGPoint(x: 7, y: 0)))
+        var basin = Path()
+        basin.move(to: CGPoint(x: -34, y: -47))
+        basin.addCurve(to: CGPoint(x: 34, y: -47), control1: CGPoint(x: -28, y: -16), control2: CGPoint(x: 28, y: -16))
+        basin.closeSubpath()
+        ctx.fill(basin, with: .linearGradient(stone, startPoint: CGPoint(x: -38, y: -44), endPoint: CGPoint(x: 22, y: -30)))
+        let rim = Path(ellipseIn: CGRect(x: -35, y: -60, width: 70, height: 26))
+        ctx.fill(rim, with: .color(paint.cream))
+        ctx.stroke(rim, with: .color(paint.glaze), lineWidth: 1.6)
+        let water = Path(ellipseIn: CGRect(x: -29, y: -56, width: 58, height: 18))
+        let reflection = Gradient(colors: [palette.pondWaterBot.swiftUIColor, palette.pondWaterTop.swiftUIColor])
+        ctx.fill(water, with: .linearGradient(reflection, startPoint: CGPoint(x: 0, y: -56), endPoint: CGPoint(x: 0, y: -39)))
+        ctx.stroke(Path(ellipseIn: CGRect(x: -18, y: -52, width: 21, height: 6)), with: .color(palette.streamHighlight.swiftUIColor), lineWidth: 1.5)
     }
 
     private func drawBird(in rawCtx: GraphicsContext, timeSec: Double) {
@@ -2022,6 +2353,9 @@ struct LittleForestYardCanvasView: View {
     ) {
         let pos = ForestYardGeometry.treeSlotPosition(tree.slot)
         let sc = ForestYardGeometry.depthScale(y: pos.y) * pos.scale
+        // Include the widest wind-blown crown, its ground shadow and the tree label.
+        let bounds = CGRect(x: pos.x - 280 * sc, y: pos.y - 510 * sc, width: 560 * sc, height: 580 * sc)
+        guard rawCtx.clipBoundingRect.intersects(bounds) else { return }
         let wind = ForestYardGeometry.meadowWind(timeSec: timeSec, normX: pos.x / ForestYardGeometry.worldW)
         ForestTreeRenderer.drawTree(
             in: rawCtx,
@@ -2231,127 +2565,90 @@ struct LittleForestYardCanvasView: View {
         palette: ForestPainterlyPalette,
         festival: XiaoyaActiveFestival
     ) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-
-        // Ground shadow
-        ctx.fill(Path(ellipseIn: CGRect(x: -136, y: -14, width: 272, height: 64)), with: .color(palette.groundShadow.swiftUIColor))
-
-        // Two-tier warm limestone stepped plinth
-        let stoneA = tod == .night ? Color(red: 0.56, green: 0.65, blue: 0.74) : Color(red: 0.95, green: 0.93, blue: 0.87)
-        let stoneB = tod == .night ? Color(red: 0.42, green: 0.50, blue: 0.60) : Color(red: 0.85, green: 0.81, blue: 0.73)
-        let stoneStroke = Color(red: 0.62, green: 0.56, blue: 0.48).opacity(0.55)
-
-        let base1 = Path(roundedRect: CGRect(x: -120, y: -6, width: 240, height: 28), cornerRadius: 8)
-        ctx.fill(base1, with: .linearGradient(Gradient(colors: [stoneA, stoneB]), startPoint: CGPoint(x: 0, y: -6), endPoint: CGPoint(x: 0, y: 22)))
-        ctx.stroke(base1, with: .color(stoneStroke), lineWidth: 1.2)
-
-        let base2 = Path(roundedRect: CGRect(x: -102, y: -18, width: 204, height: 18), cornerRadius: 6)
-        ctx.fill(base2, with: .color(stoneA))
-        ctx.stroke(base2, with: .color(stoneStroke), lineWidth: 1.1)
-
-        // Front central stone entry steps
-        let step1 = Path(roundedRect: CGRect(x: -32, y: 12, width: 64, height: 14), cornerRadius: 3)
-        ctx.fill(step1, with: .color(stoneA))
-        ctx.stroke(step1, with: .color(stoneStroke), lineWidth: 1.0)
-
-        // Cozy wooden interior bench & back railing
-        let pillarMain = tod == .night ? Color(red: 0.52, green: 0.22, blue: 0.22) : Color(red: 0.74, green: 0.24, blue: 0.22)
-        let pillarDark = tod == .night ? Color(red: 0.34, green: 0.14, blue: 0.15) : Color(red: 0.52, green: 0.15, blue: 0.14)
-        let woodWarm = tod == .night ? Color(red: 0.58, green: 0.44, blue: 0.36) : Color(red: 0.86, green: 0.66, blue: 0.44)
-
-        // Back pillars (slightly recessed)
-        for px in [-66.0, 66.0] {
-            let p = Path(roundedRect: CGRect(x: px - 5.5, y: -122, width: 11, height: 106), cornerRadius: 3)
-            ctx.fill(p, with: .color(pillarDark))
-        }
-        // Back balustrade + cozy bench
-        let backRail = Path(roundedRect: CGRect(x: -72, y: -46, width: 144, height: 6), cornerRadius: 2.5)
-        ctx.fill(backRail, with: .color(woodWarm))
-        let bench = Path(roundedRect: CGRect(x: -54, y: -32, width: 108, height: 9), cornerRadius: 3)
-        ctx.fill(bench, with: .color(woodWarm))
-        ctx.stroke(bench, with: .color(pillarDark.opacity(0.45)), lineWidth: 1.0)
-
-        // Front main vermilion timber columns
-        for px in [-84.0, 84.0] {
-            let col = Path(roundedRect: CGRect(x: px - 6.5, y: -128, width: 13, height: 114), cornerRadius: 3)
-            ctx.fill(col, with: .linearGradient(Gradient(colors: [pillarMain, pillarDark]), startPoint: CGPoint(x: px - 6.5, y: -120), endPoint: CGPoint(x: px + 6.5, y: -120)))
-            ctx.stroke(col, with: .color(pillarDark.opacity(0.65)), lineWidth: 1.0)
-            // Carved stone column plinth
-            ctx.fill(Path(roundedRect: CGRect(x: px - 9.5, y: -20, width: 19, height: 8), cornerRadius: 2.5), with: .color(stoneB))
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 242) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 137, ry: 32, y: 20)
+        let stone = Gradient(colors: [paint.cream, paint.glaze])
+        for (w, y, h) in [(120.0, -8.0, 29.0), (104, -20, 20), (31, 3, 12), (37, 15, 12)] {
+            let block = Path(roundedRect: CGRect(x: -w, y: y, width: 2 * w, height: h), cornerRadius: min(6, h / 4))
+            ctx.fill(block, with: .linearGradient(stone, startPoint: CGPoint(x: 0, y: y), endPoint: CGPoint(x: 0, y: y + h * 0.68)))
+            ctx.stroke(block, with: .color(paint.bark.opacity(0.42)), lineWidth: 1.2)
+            ctx.fill(Path(roundedRect: CGRect(x: -w, y: y, width: 2 * w, height: h * 0.44), cornerRadius: 4), with: .color(paint.cream))
         }
 
-        // Front side railings (leaving center steps open)
-        for (rx0, rx1) in [(-82.0, -34.0), (34.0, 82.0)] {
-            let rail = Path(roundedRect: CGRect(x: rx0, y: -44, width: rx1 - rx0, height: 6), cornerRadius: 2.5)
-            ctx.fill(rail, with: .color(woodWarm))
-            ctx.stroke(rail, with: .color(pillarDark.opacity(0.5)), lineWidth: 0.9)
-            for bx in stride(from: rx0 + 8, through: rx1 - 6, by: 14) {
-                ctx.fill(Path(CGRect(x: bx - 2, y: -38, width: 4, height: 22)), with: .color(woodWarm.opacity(0.9)))
+        // Shade the timber under the eaves. Keep a clear opening above the entrance steps.
+        let timber = tod == .night ? Color(red: 0.35, green: 0.19, blue: 0.20) : Color(red: 0.57, green: 0.26, blue: 0.18)
+        let dark = tod == .night ? Color(red: 0.20, green: 0.14, blue: 0.20) : Color(red: 0.39, green: 0.17, blue: 0.15)
+        let wood = Gradient(colors: [timber, paint.coral, timber, dark])
+        for side in [-1.0, 1.0] {
+            let px = side * 84
+            ctx.fill(Path(CGRect(x: side * 65 - 5, y: -116, width: 10, height: 97)), with: .color(dark))
+            let pillar = Path(CGRect(x: px - 7, y: -116, width: 14, height: 101))
+            ctx.fill(pillar, with: .linearGradient(wood, startPoint: CGPoint(x: px - 7, y: 0), endPoint: CGPoint(x: px + 7, y: 0)))
+            ctx.fill(Path(roundedRect: CGRect(x: px - 11, y: -22, width: 22, height: 11), cornerRadius: 3), with: .color(paint.glaze))
+            ctx.fill(Path(roundedRect: CGRect(x: px - 9, y: -25, width: 18, height: 5), cornerRadius: 2), with: .color(paint.oak))
+            var bracket = Path()
+            bracket.move(to: CGPoint(x: px, y: -76))
+            bracket.addQuadCurve(to: CGPoint(x: side * 45, y: -110), control: CGPoint(x: side * 78, y: -103))
+            bracket.addLine(to: CGPoint(x: px, y: -110))
+            bracket.closeSubpath()
+            ctx.fill(bracket, with: .color(timber))
+            ctx.fill(Path(roundedRect: CGRect(x: px - 15, y: -107, width: 30, height: 8), cornerRadius: 2), with: .color(paint.oak))
+        }
+        ctx.fill(Path(roundedRect: CGRect(x: -69, y: -56, width: 138, height: 7), cornerRadius: 3), with: .color(paint.bark))
+        ctx.fill(Path(roundedRect: CGRect(x: -57, y: -35, width: 114, height: 9), cornerRadius: 3), with: .color(paint.oak))
+        for start in [-84.0, 32.0] {
+            for bx in stride(from: start + 8, through: start + 48, by: 13) {
+                ctx.fill(Path(CGRect(x: bx - 2, y: -39, width: 4, height: 24)), with: .color(paint.bark))
             }
+            let rail = Path(roundedRect: CGRect(x: start, y: -45, width: 52, height: 7), cornerRadius: 2.5)
+            ctx.fill(rail, with: .linearGradient(Gradient(colors: [paint.birch, paint.bark]), startPoint: CGPoint(x: 0, y: -45), endPoint: CGPoint(x: 0, y: -38)))
         }
-
-        // Carved timber lintel beam + golden-framed pavilion nameplate ("望星亭")
-        let beam = Path(roundedRect: CGRect(x: -94, y: -132, width: 188, height: 14), cornerRadius: 3.5)
-        ctx.fill(beam, with: .color(pillarMain))
-        ctx.stroke(beam, with: .color(Color(red: 0.95, green: 0.78, blue: 0.34).opacity(0.65)), lineWidth: 1.1)
-
-        // Central hanging palace lantern beneath the beam (always warmly lit at sunset/night or Spring Festival)
-        let centerLit = tod.isLanternLit || festival == .springFestival || festival == .newYear
-        let lanternSway = sin(timeSec * 2.0) * 2.6
-        if centerLit {
-            let glowR: CGFloat = tod.isLanternLit ? 46 : 24
-            let gCol = festival == .springFestival
-                ? Color(red: 1.0, green: 0.62, blue: 0.24)
-                : Color(red: 1.0, green: 0.88, blue: 0.48)
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: lanternSway - Double(glowR), y: -96 - Double(glowR), width: Double(glowR * 2), height: Double(glowR * 2))),
-                with: .radialGradient(Gradient(colors: [gCol.opacity(tod.isLanternLit ? 0.50 : 0.26), .clear]), center: CGPoint(x: lanternSway, y: -96), startRadius: 3, endRadius: glowR)
-            )
+        let beam = Path(roundedRect: CGRect(x: -101, y: -122, width: 202, height: 17), cornerRadius: 4)
+        ctx.fill(beam, with: .color(dark))
+        ctx.fill(Path(CGRect(x: -95, y: -110, width: 190, height: 3)), with: .color(paint.oak))
+        let sway = sin(timeSec * 2.0) * 2.6
+        if tod.isLanternLit || festival == .springFestival || festival == .newYear {
+            let light = Color(red: 1, green: 0.77, blue: 0.34)
+            yardWash(ctx, x: sway, y: -84, rx: 48, ry: 49, color: light.opacity(tod.isLanternLit ? 0.52 : 0.22))
         }
-        drawMiniRedLantern(in: ctx, x: lanternSway, y: -96, scale: 1.12)
+        drawMiniRedLantern(in: ctx, x: sway, y: -84, scale: 1.2)
 
-        // Sweeping double-eave upturned storybook roof (slate-jade tiles with warm gold ridge trim)
-        let roofLight = tod == .night ? Color(red: 0.22, green: 0.40, blue: 0.48) : Color(red: 0.24, green: 0.50, blue: 0.52)
-        let roofDeep = tod == .night ? Color(red: 0.12, green: 0.24, blue: 0.32) : Color(red: 0.14, green: 0.34, blue: 0.38)
-        let roofStroke = Color(red: 0.10, green: 0.24, blue: 0.28).opacity(0.75)
+        // Both tiers share a curved fascia and fine raised seams that fan out with the roof pitch.
+        let slate = tod == .night ? Color(red: 0.13, green: 0.25, blue: 0.34) : Color(red: 0.17, green: 0.35, blue: 0.39)
+        let jade = tod == .night ? Color(red: 0.26, green: 0.42, blue: 0.48) : Color(red: 0.32, green: 0.55, blue: 0.55)
+        func roofTier(peak: CGFloat, neck: CGFloat, width: CGFloat, edge: CGFloat, ribs: Int) {
+            var roof = Path()
+            roof.move(to: CGPoint(x: -width, y: edge - 13))
+            roof.addQuadCurve(to: CGPoint(x: -neck, y: peak), control: CGPoint(x: -width * 0.74, y: edge - 16))
+            roof.addLine(to: CGPoint(x: neck, y: peak))
+            roof.addQuadCurve(to: CGPoint(x: width, y: edge - 13), control: CGPoint(x: width * 0.74, y: edge - 16))
+            var lip = Path()
+            lip.move(to: CGPoint(x: width, y: edge - 13))
+            lip.addCurve(to: CGPoint(x: -width, y: edge - 13), control1: CGPoint(x: width * 0.77, y: edge + 5), control2: CGPoint(x: -width * 0.77, y: edge + 5))
+            roof.addCurve(to: CGPoint(x: -width, y: edge - 13), control1: CGPoint(x: width * 0.77, y: edge + 5), control2: CGPoint(x: -width * 0.77, y: edge + 5))
+            roof.closeSubpath()
+            ctx.fill(roof, with: .linearGradient(Gradient(colors: [jade, slate]), startPoint: CGPoint(x: -width * 0.58, y: peak), endPoint: CGPoint(x: width * 0.72, y: edge)))
+            var ridges = Path()
+            for i in -ribs...ribs {
+                let t = CGFloat(i) / CGFloat(ribs)
+                ridges.move(to: CGPoint(x: neck * t * 0.88, y: peak + 3))
+                ridges.addQuadCurve(to: CGPoint(x: width * 0.84 * t, y: edge - 6 * t * t), control: CGPoint(x: width * 0.43 * t, y: edge - 11))
+            }
+            ctx.stroke(ridges, with: .color(paint.cream.opacity(0.21)), lineWidth: 2.3)
+            ctx.stroke(lip, with: .color(slate), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+            ctx.stroke(lip, with: .color(paint.birch.opacity(0.84)), lineWidth: 1.8)
+        }
+        roofTier(peak: -166, neck: 68, width: 134, edge: -117, ribs: 7)
+        roofTier(peak: -214, neck: 3, width: 86, edge: -155, ribs: 4)
+        ctx.fill(Path(roundedRect: CGRect(x: -9, y: -217, width: 18, height: 6), cornerRadius: 3), with: .color(paint.oak))
+        ctx.fill(Path(ellipseIn: CGRect(x: -5.5, y: -226, width: 11, height: 11)), with: .color(paint.birch))
 
-        // Lower sweeping roof tier
-        var lowerRoof = Path()
-        lowerRoof.move(to: CGPoint(x: -136, y: -124))
-        lowerRoof.addQuadCurve(to: CGPoint(x: -74, y: -164), control: CGPoint(x: -102, y: -136))
-        lowerRoof.addLine(to: CGPoint(x: 74, y: -164))
-        lowerRoof.addQuadCurve(to: CGPoint(x: 136, y: -124), control: CGPoint(x: 102, y: -136))
-        lowerRoof.addQuadCurve(to: CGPoint(x: 106, y: -116), control: CGPoint(x: 124, y: -112))
-        lowerRoof.addLine(to: CGPoint(x: -106, y: -116))
-        lowerRoof.addQuadCurve(to: CGPoint(x: -136, y: -124), control: CGPoint(x: -124, y: -112))
-        lowerRoof.closeSubpath()
-        ctx.fill(lowerRoof, with: .linearGradient(Gradient(colors: [roofLight, roofDeep]), startPoint: CGPoint(x: -80, y: -164), endPoint: CGPoint(x: 80, y: -116)))
-        ctx.stroke(lowerRoof, with: .color(roofStroke), lineWidth: 1.5)
-
-        // Upper graceful pyramid tier with upturned corner tips
-        var upperRoof = Path()
-        upperRoof.move(to: CGPoint(x: -88, y: -160))
-        upperRoof.addQuadCurve(to: CGPoint(x: 0, y: -214), control: CGPoint(x: -44, y: -176))
-        upperRoof.addQuadCurve(to: CGPoint(x: 88, y: -160), control: CGPoint(x: 44, y: -176))
-        upperRoof.addQuadCurve(to: CGPoint(x: 0, y: -154), control: CGPoint(x: 44, y: -152))
-        upperRoof.addQuadCurve(to: CGPoint(x: -88, y: -160), control: CGPoint(x: -44, y: -152))
-        upperRoof.closeSubpath()
-        ctx.fill(upperRoof, with: .linearGradient(Gradient(colors: [roofLight, roofDeep]), startPoint: CGPoint(x: -50, y: -214), endPoint: CGPoint(x: 50, y: -154)))
-        ctx.stroke(upperRoof, with: .color(roofStroke), lineWidth: 1.5)
-
-        // Golden roof finial pearl at apex
-        ctx.fill(Path(ellipseIn: CGRect(x: -6, y: -224, width: 12, height: 12)), with: .color(Color(red: 0.96, green: 0.78, blue: 0.28)))
-        ctx.stroke(Path(ellipseIn: CGRect(x: -6, y: -224, width: 12, height: 12)), with: .color(Color(red: 0.70, green: 0.48, blue: 0.10)), lineWidth: 1.1)
-
-        // Pavilion carved wooden nameplate
-        let plaque = Path(roundedRect: CGRect(x: -36, y: -140, width: 72, height: 22), cornerRadius: 6)
-        ctx.fill(plaque, with: .color(festival == .springFestival ? Color(red: 0.80, green: 0.14, blue: 0.16) : Color(red: 0.18, green: 0.29, blue: 0.34)))
-        ctx.stroke(plaque, with: .color(Color(red: 0.97, green: 0.82, blue: 0.34)), lineWidth: 1.5)
+        let plaque = Path(roundedRect: CGRect(x: -36, y: -122, width: 72, height: 22), cornerRadius: 5)
+        ctx.fill(plaque, with: .color(festival == .springFestival ? timber : Color(red: 0.18, green: 0.29, blue: 0.34)))
+        ctx.stroke(plaque, with: .color(paint.birch), lineWidth: 2)
         let plaqueTitle = festival == .springFestival ? "迎春亭" : (festival == .newYear ? "星愿亭" : "望星亭")
-        ctx.draw(Text(plaqueTitle).font(.system(size: 13.5, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.99, green: 0.90, blue: 0.56)), at: CGPoint(x: 0, y: -129))
+        ctx.draw(Text(plaqueTitle).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 1, green: 0.91, blue: 0.67)), at: CGPoint(x: 0, y: -111))
 
         // Festival-specific pavilion roof accents
         if festival == .springFestival {
@@ -2361,9 +2658,8 @@ struct LittleForestYardCanvasView: View {
             }
         } else if festival == .newYear {
             // Twinkling champagne-gold starlight bulbs along lower roof eaves
-            for idx in 0..<7 {
-                let bx = -108.0 + Double(idx) * 36.0
-                let by = -117.0
+            for (idx, bx) in [-108.0, -76, -46, 46, 76, 108].enumerated() {
+                let by = -116.0 - 6 * pow(bx / 108, 2)
                 let pulse = 0.55 + 0.45 * sin(timeSec * 3.0 + Double(idx) * 0.9)
                 ctx.fill(
                     Path(ellipseIn: CGRect(x: bx - 8, y: by - 8, width: 16, height: 16)),
@@ -2383,49 +2679,50 @@ struct LittleForestYardCanvasView: View {
 
     /// Graceful swaying emerald bamboo cluster framing Zone 5's pavilion
     private func drawBambooCluster(in rawCtx: GraphicsContext, x: Double, y: Double, timeSec: Double, tod: ForestTimeOfDay, seed: Int) {
-        let sc = ForestYardGeometry.depthScale(y: y)
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 190) else { return }
         let wind = ForestYardGeometry.meadowWind(timeSec: timeSec, normX: x / ForestYardGeometry.worldW)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
+        let dark = tod == .night ? Color(red: 0.13, green: 0.31, blue: 0.30) : Color(red: 0.21, green: 0.46, blue: 0.32)
+        let green = tod == .night ? Color(red: 0.22, green: 0.47, blue: 0.41) : Color(red: 0.33, green: 0.60, blue: 0.36)
+        let light = tod == .night ? Color(red: 0.36, green: 0.55, blue: 0.44) : Color(red: 0.58, green: 0.75, blue: 0.41)
+        yardWash(ctx, x: 5, y: 2, rx: 49, ry: 11, color: dark.opacity(0.33))
 
-        let culmDark = tod == .night ? Color(red: 0.14, green: 0.36, blue: 0.30) : Color(red: 0.24, green: 0.56, blue: 0.34)
-        let culmLight = tod == .night ? Color(red: 0.24, green: 0.52, blue: 0.42) : Color(red: 0.44, green: 0.74, blue: 0.42)
-        let leafCol = tod == .night ? Color(red: 0.20, green: 0.48, blue: 0.40) : Color(red: 0.34, green: 0.68, blue: 0.36)
-
-        let stalks: [(dx: CGFloat, h: CGFloat, w: CGFloat, lean: CGFloat)] = [
-            (-16, 128, 5.2, -7), (-4, 152, 6.0, 4), (10, 136, 5.4, 9), (22, 110, 4.6, 13),
-        ]
-        for (i, st) in stalks.enumerated() {
-            let sway = CGFloat(wind * 6.5 + sin(timeSec * 1.8 + Double(seed + i)) * 2.2)
-            let topX = st.dx + st.lean + sway
-            let topY = -st.h
-            var stalk = Path()
-            stalk.move(to: CGPoint(x: st.dx, y: 2))
-            stalk.addQuadCurve(to: CGPoint(x: topX, y: topY), control: CGPoint(x: st.dx + st.lean * 0.45 + sway * 0.4, y: -st.h * 0.52))
-            ctx.stroke(stalk, with: .color(i.isMultiple(of: 2) ? culmDark : culmLight), style: StrokeStyle(lineWidth: st.w, lineCap: .round))
-
-            // Bamboo nodes & delicate leaves along upper half
-            for nodeIdx in 1...4 {
-                let t = CGFloat(nodeIdx) / 5.0
-                let nx = st.dx + (topX - st.dx) * t
-                let ny = -st.h * t
-                var ring = Path()
-                ring.move(to: CGPoint(x: nx - st.w * 0.65, y: ny))
-                ring.addLine(to: CGPoint(x: nx + st.w * 0.65, y: ny))
-                ctx.stroke(ring, with: .color(Color.white.opacity(tod == .night ? 0.20 : 0.42)), lineWidth: 1.3)
-
-                if nodeIdx >= 2 {
-                    for dir in [-1.0, 1.0] as [CGFloat] {
-                        var leaf = Path()
-                        leaf.move(to: CGPoint(x: nx, y: ny))
-                        leaf.addQuadCurve(to: CGPoint(x: nx + dir * 20, y: ny - 8 + dir * 4), control: CGPoint(x: nx + dir * 10, y: ny - 10))
-                        leaf.addQuadCurve(to: CGPoint(x: nx, y: ny), control: CGPoint(x: nx + dir * 10, y: ny - 2))
-                        ctx.fill(leaf, with: .color(leafCol.opacity(0.88)))
-                    }
+        // A small fan of pointed leaves, repeated at alternating nodes on the swaying culms.
+        struct Bamboo {
+            static let spray: Path = {
+                var path = Path()
+                for (dx, dy) in [(18.0, -19.0), (30, -7), (23, 8)] {
+                    path.move(to: .zero)
+                    path.addQuadCurve(to: CGPoint(x: dx, y: dy), control: CGPoint(x: dx * 0.43, y: dy * 0.5 - 10))
+                    path.addQuadCurve(to: .zero, control: CGPoint(x: dx * 0.48, y: dy * 0.5 + 3))
+                    path.closeSubpath()
                 }
+                return path
+            }()
+        }
+        let stalks: [(x: CGFloat, h: CGFloat, lean: CGFloat)] = [(-18, 119, -17), (-5, 144, -5), (8, 129, 12), (21, 100, 21)]
+        var nodes = Path()
+        var leaves = [Path(), Path(), Path()]
+        for (i, st) in stalks.enumerated() {
+            let tip = st.lean + wind * 6 + sin(timeSec * 1.8 + Double(seed + i)) * 2
+            var stem = Path()
+            stem.move(to: CGPoint(x: st.x, y: 1))
+            stem.addQuadCurve(to: CGPoint(x: st.x + tip, y: -st.h), control: CGPoint(x: st.x + tip * 0.36, y: -st.h * 0.5))
+            ctx.stroke(stem, with: .linearGradient(Gradient(colors: [dark, green, light]), startPoint: CGPoint(x: st.x, y: 0), endPoint: CGPoint(x: st.x, y: -st.h)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            for n in 1...5 {
+                let t = CGFloat(n) * 0.2
+                let nx = st.x + tip * (0.72 * t + 0.28 * t * t)
+                let ny = -st.h * t
+                nodes.move(to: CGPoint(x: nx - 3, y: ny))
+                nodes.addLine(to: CGPoint(x: nx + 3, y: ny))
+                guard n >= 2 else { continue }
+                let sign: CGFloat = (n + i).isMultiple(of: 2) ? 1 : -1
+                let size = 0.8 + 0.08 * CGFloat((i + n) % 4)
+                let transform = CGAffineTransform(translationX: nx, y: ny).scaledBy(x: sign * size, y: size)
+                leaves[(i + n) % 3].addPath(Bamboo.spray, transform: transform)
             }
         }
+        ctx.stroke(nodes, with: .color(light), lineWidth: 2)
+        for (path, tint) in zip(leaves, [dark, green, light]) { ctx.fill(path, with: .color(tint)) }
     }
 
     /// Sculptural winter crimson plum blossom tree (红梅) framing Zone 5's pavilion
@@ -2439,49 +2736,74 @@ struct LittleForestYardCanvasView: View {
         flip: Bool,
         festival: XiaoyaActiveFestival
     ) {
-        let sc = ForestYardGeometry.depthScale(y: y)
+        guard var ctx = yardPropContext(rawCtx, x: x, y: y, extent: 184) else { return }
         let wind = ForestYardGeometry.meadowWind(timeSec: timeSec, normX: x / ForestYardGeometry.worldW)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: (flip ? -1 : 1) * sc, y: sc)
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 39, ry: 11)
+        ctx.scaleBy(x: flip ? -1 : 1, y: 1)
+        let bark = tod == .night ? Color(red: 0.21, green: 0.17, blue: 0.23) : Color(red: 0.35, green: 0.21, blue: 0.18)
+        let sway = CGFloat(wind * (flip ? -3.5 : 3.5))
 
-        ctx.fill(Path(ellipseIn: CGRect(x: -44, y: -8, width: 88, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
-
-        let barkCol = tod == .night ? Color(red: 0.24, green: 0.20, blue: 0.24) : Color(red: 0.36, green: 0.24, blue: 0.20)
-        let sway = CGFloat(wind * 3.5)
-
-        // Gnarled artistic trunk & reaching boughs
         var trunk = Path()
-        trunk.move(to: CGPoint(x: -6, y: 2))
-        trunk.addQuadCurve(to: CGPoint(x: 10, y: -58), control: CGPoint(x: -10, y: -32))
-        trunk.addQuadCurve(to: CGPoint(x: -18 + sway * 0.6, y: -116), control: CGPoint(x: 12, y: -86))
-        ctx.stroke(trunk, with: .color(barkCol), style: StrokeStyle(lineWidth: 10.5, lineCap: .round))
+        trunk.move(to: CGPoint(x: -21, y: 3))
+        trunk.addCurve(to: CGPoint(x: 5, y: -57), control1: CGPoint(x: -10, y: -9), control2: CGPoint(x: -18, y: -37))
+        trunk.addQuadCurve(to: CGPoint(x: 6, y: -87), control: CGPoint(x: 17, y: -69))
+        trunk.addQuadCurve(to: CGPoint(x: 16, y: -55), control: CGPoint(x: 23, y: -72))
+        trunk.addCurve(to: CGPoint(x: 7, y: 3), control1: CGPoint(x: 3, y: -39), control2: CGPoint(x: -7, y: -9))
+        trunk.addQuadCurve(to: CGPoint(x: -21, y: 3), control: CGPoint(x: -9, y: 7))
+        ctx.fill(trunk, with: .linearGradient(Gradient(colors: [paint.bark, bark, bark]), startPoint: CGPoint(x: -14, y: -23), endPoint: CGPoint(x: 8, y: -12)))
+        ctx.translateBy(x: 8, y: -57)
+        ctx.rotate(by: .radians(sway / 91))
+        ctx.translateBy(x: -8, y: 57)
+        var limbs = Path()
+        limbs.move(to: CGPoint(x: 10, y: -56))
+        limbs.addQuadCurve(to: CGPoint(x: -22, y: -129), control: CGPoint(x: 14, y: -93))
+        limbs.move(to: CGPoint(x: 8, y: -53))
+        limbs.addQuadCurve(to: CGPoint(x: 54, y: -100), control: CGPoint(x: 40, y: -69))
+        limbs.move(to: CGPoint(x: 3, y: -84))
+        limbs.addQuadCurve(to: CGPoint(x: -58, y: -101), control: CGPoint(x: -29, y: -77))
+        ctx.stroke(limbs, with: .color(bark), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+        var twigs = Path()
+        for (sx, sy, ex, ey) in [(-24.0, -85.0, -47.0, -132.0), (-49, -96, -77, -91), (-13, -116, -4, -151), (-9, -108, 23, -123), (35, -75, 38, -134), (41, -84, 64, -78), (-24, -84, -37, -68)] {
+            twigs.move(to: CGPoint(x: sx, y: sy))
+            twigs.addQuadCurve(to: CGPoint(x: ex, y: ey), control: CGPoint(x: sx + (ex - sx) * 0.75, y: sy - 7))
+        }
+        ctx.stroke(twigs, with: .color(bark), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
 
-        var boughR = Path()
-        boughR.move(to: CGPoint(x: 6, y: -56))
-        boughR.addQuadCurve(to: CGPoint(x: 52 + sway, y: -96), control: CGPoint(x: 34, y: -64))
-        ctx.stroke(boughR, with: .color(barkCol), style: StrokeStyle(lineWidth: 6.2, lineCap: .round))
-
-        var boughL = Path()
-        boughL.move(to: CGPoint(x: -4, y: -82))
-        boughL.addQuadCurve(to: CGPoint(x: -54 + sway, y: -108), control: CGPoint(x: -28, y: -82))
-        ctx.stroke(boughL, with: .color(barkCol), style: StrokeStyle(lineWidth: 5.2, lineCap: .round))
-
-        // Lush clusters of crimson & blush-pink plum blossoms
-        let blossomDark = tod == .night ? Color(red: 0.72, green: 0.22, blue: 0.38) : Color(red: 0.88, green: 0.22, blue: 0.38)
-        let blossomMid = tod == .night ? Color(red: 0.84, green: 0.42, blue: 0.56) : Color(red: 0.96, green: 0.46, blue: 0.60)
-        let blossomLight = tod == .night ? Color(red: 0.94, green: 0.70, blue: 0.78) : Color(red: 1.0, green: 0.82, blue: 0.88)
-        let clusters: [(CGFloat, CGFloat, CGFloat)] = [
-            (-48, -108, 16), (-28, -94, 15), (-16, -120, 19), (6, -110, 17),
-            (28, -88, 16), (48, -98, 18), (18, -72, 14), (-34, -120, 14), (36, -112, 15),
-        ]
-        for (idx, (bx, by, br)) in clusters.enumerated() {
-            let cx = bx + sway * 0.8
-            let cy = by + CGFloat(sin(timeSec * 1.9 + Double(idx)) * 1.4)
-            ctx.fill(Path(ellipseIn: CGRect(x: cx - br, y: cy - br * 0.78, width: br * 2, height: br * 1.56)), with: .color(blossomDark.opacity(0.86)))
-            ctx.fill(Path(ellipseIn: CGRect(x: cx - br * 0.75, y: cy - br * 0.68, width: br * 1.45, height: br * 1.15)), with: .color(blossomMid.opacity(0.92)))
-            ctx.fill(Path(ellipseIn: CGRect(x: cx - br * 0.45, y: cy - br * 0.55, width: br * 0.85, height: br * 0.72)), with: .color(blossomLight.opacity(0.92)))
-            ctx.fill(Path(ellipseIn: CGRect(x: cx - 2.0, y: cy - 2.0, width: 4.0, height: 4.0)), with: .color(Color(red: 1.0, green: 0.88, blue: 0.36)))
+        // Cache the small five-lobed flowers by colour. Only the bough transform changes per frame.
+        struct Plum {
+            static let flowers: [Path] = {
+                var bloom = Path()
+                bloom.move(to: CGPoint(x: 0, y: -0.55))
+                for i in 0..<5 {
+                    let angle = CGFloat(i) * .pi * 0.4
+                    let a = angle + .pi * 0.2
+                    let b = angle + .pi * 0.4
+                    bloom.addQuadCurve(to: CGPoint(x: sin(b) * 0.55, y: -cos(b) * 0.55), control: CGPoint(x: sin(a) * 1.74, y: -cos(a) * 1.74))
+                }
+                bloom.closeSubpath()
+                var layers = [Path(), Path(), Path(), Path()]
+                let groups: [(CGFloat, CGFloat)] = [(-60, -99), (-36, -119), (-37, -81), (-18, -100), (-10, -132), (10, -116), (37, -112), (48, -87), (23, -70)]
+                for (i, center) in groups.enumerated() {
+                    let shift = CGFloat(i % 3) * 0.7
+                    for (j, radius) in [9.0, 7.0, 5.4, 8.4, 5.0].enumerated() {
+                        let angle = shift + CGFloat(j) * 1.53
+                        let d: CGFloat = j == 4 ? 0 : 9.5
+                        let px = center.0 + cos(angle) * d
+                        let py = center.1 + sin(angle) * d
+                        let stamp = CGAffineTransform(translationX: px, y: py).rotated(by: angle).scaledBy(x: radius, y: radius)
+                        layers[(i + j) % 3].addPath(bloom, transform: stamp)
+                        if radius > 6 { layers[3].addEllipse(in: CGRect(x: px - 1.7, y: py - 1.7, width: 3.4, height: 3.4)) }
+                    }
+                }
+                return layers
+            }()
+        }
+        let tint = tod == .night ? 0.38 : 0.08
+        let colors = [0xBA3759, 0xEC637B, 0xFFB1B4, 0xFFDD86] as [UInt32]
+        for (path, hex) in zip(Plum.flowers, colors) {
+            let color = ForestRGBA(hex: hex).blended(with: palette.bridgeWoodTop, factor: tint)
+            ctx.fill(path, with: .color(color.swiftUIColor))
         }
 
         // Red wish ribbons flutter on plum branches during Spring Festival
@@ -2489,8 +2811,8 @@ struct LittleForestYardCanvasView: View {
             for (rx, ry) in [(-32.0, -90.0), (34.0, -84.0)] {
                 let rSway = sin(timeSec * 3.4 + rx) * 3.2
                 var rib = Path()
-                rib.move(to: CGPoint(x: rx + Double(sway * 0.6), y: ry))
-                rib.addQuadCurve(to: CGPoint(x: rx + Double(sway * 0.6) + rSway, y: ry + 20), control: CGPoint(x: rx + Double(sway * 0.6) + rSway * 0.4, y: ry + 10))
+                rib.move(to: CGPoint(x: rx, y: ry))
+                rib.addQuadCurve(to: CGPoint(x: rx + rSway, y: ry + 20), control: CGPoint(x: rx + rSway * 0.4, y: ry + 10))
                 ctx.stroke(rib, with: .color(Color(red: 0.90, green: 0.18, blue: 0.22)), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
             }
         }
@@ -2506,69 +2828,48 @@ struct LittleForestYardCanvasView: View {
         palette: ForestPainterlyPalette,
         festival: XiaoyaActiveFestival
     ) {
-        let sc = ForestYardGeometry.depthScale(y: y)
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-
-        ctx.fill(Path(ellipseIn: CGRect(x: -50, y: -8, width: 100, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
-
-        let woodMain = tod == .night ? Color(red: 0.48, green: 0.36, blue: 0.30) : Color(red: 0.74, green: 0.52, blue: 0.34)
-        let woodDark = tod == .night ? Color(red: 0.32, green: 0.24, blue: 0.22) : Color(red: 0.54, green: 0.36, blue: 0.22)
-
-        // Two timber posts + overhanging top lintel bar
+        guard let ctx = yardPropContext(rawCtx, x: x, y: y, extent: 118) else { return }
+        let paint = YardMaterials(palette)
+        let wood = Gradient(colors: [paint.birch, paint.oak, paint.bark])
+        yardShadow(ctx, palette, rx: 49, ry: 10)
         for px in [-38.0, 38.0] {
-            let post = Path(roundedRect: CGRect(x: px - 4.5, y: -92, width: 9, height: 96), cornerRadius: 3)
-            ctx.fill(post, with: .color(woodMain))
-            ctx.stroke(post, with: .color(woodDark), lineWidth: 1.1)
+            let post = Path(roundedRect: CGRect(x: px - 4.5, y: -99, width: 9, height: 102), cornerRadius: 3)
+            ctx.fill(post, with: .linearGradient(wood, startPoint: CGPoint(x: px - 5, y: 0), endPoint: CGPoint(x: px + 4, y: 0)))
+            ctx.fill(Path(roundedRect: CGRect(x: px - 7, y: -6, width: 14, height: 10), cornerRadius: 3), with: .color(paint.glaze))
+            ctx.fill(Path(roundedRect: CGRect(x: px - 7, y: -85, width: 14, height: 4), cornerRadius: 2), with: .color(paint.bark))
         }
-        let bar = Path(roundedRect: CGRect(x: -48, y: -96, width: 96, height: 10), cornerRadius: 4)
-        ctx.fill(bar, with: .color(woodMain))
-        ctx.stroke(bar, with: .color(woodDark), lineWidth: 1.1)
+        var bar = Path()
+        bar.move(to: CGPoint(x: -51, y: -94))
+        bar.addQuadCurve(to: CGPoint(x: 51, y: -94), control: CGPoint(x: 0, y: -86))
+        ctx.stroke(bar, with: .linearGradient(wood, startPoint: CGPoint(x: 0, y: -98), endPoint: CGPoint(x: 0, y: -85)), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+        ctx.stroke(bar, with: .color(paint.cream.opacity(0.37)), lineWidth: 1.3)
 
-        // 4 hanging glass/ceramic wind chimes with swaying wish ribbons
         let swingBoost = sim.chimeSwingTimer > 0 ? sin(sim.chimeSwingTimer * 16.0) * min(1.0, sim.chimeSwingTimer) * 0.32 : 0.0
-        let bellColors: [Color] = festival == .springFestival
-            ? [
-                Color(red: 0.88, green: 0.18, blue: 0.22),
-                Color(red: 0.96, green: 0.76, blue: 0.24),
-                Color(red: 0.90, green: 0.22, blue: 0.26),
-                Color(red: 0.96, green: 0.76, blue: 0.24),
-            ]
-            : [
-                Color(red: 0.68, green: 0.88, blue: 0.96),
-                Color(red: 0.99, green: 0.82, blue: 0.86),
-                Color(red: 0.98, green: 0.90, blue: 0.56),
-                Color(red: 0.76, green: 0.92, blue: 0.80),
-            ]
-        let slipColors: [Color] = festival == .springFestival
-            ? [Color(red: 0.90, green: 0.18, blue: 0.22), Color(red: 0.98, green: 0.82, blue: 0.30)]
-            : [Color(red: 1.0, green: 0.97, blue: 0.90), Color(red: 0.99, green: 0.88, blue: 0.91)]
-
+        let festive = festival == .springFestival
+        let bellColors = festive ? [paint.coral, paint.birch, paint.coral, paint.birch] : [paint.blue, paint.coral, paint.birch, palette.midWoodTones[0].swiftUIColor]
         for i in 0..<4 {
-            let cx = -25.5 + Double(i) * 17.0
-            let naturalSway = sin(timeSec * 2.1 + Double(i) * 0.85) * 0.08
-            var cCtx = ctx
-            cCtx.translateBy(x: cx, y: -86)
-            cCtx.rotate(by: .radians(naturalSway + swingBoost * (i.isMultiple(of: 2) ? 1.0 : -0.85)))
-
-            var string = Path()
-            string.move(to: .zero)
-            string.addLine(to: CGPoint(x: 0, y: 12))
-            cCtx.stroke(string, with: .color(Color.white.opacity(0.75)), lineWidth: 1.0)
-
-            // Bell dome
-            var bell = Path()
-            bell.move(to: CGPoint(x: -6.5, y: 24))
-            bell.addQuadCurve(to: CGPoint(x: 6.5, y: 24), control: CGPoint(x: 0, y: 8))
-            bell.closeSubpath()
-            cCtx.fill(bell, with: .color(bellColors[i]))
-            cCtx.stroke(bell, with: .color(Color.white.opacity(0.7)), lineWidth: 0.9)
-
-            // Hanging wish card / ribbon slip
-            let slip = Path(roundedRect: CGRect(x: -3.4, y: 27, width: 6.8, height: 19), cornerRadius: 1.5)
-            cCtx.fill(slip, with: .color(slipColors[i % slipColors.count]))
-            cCtx.stroke(slip, with: .color(Color(red: 0.82, green: 0.62, blue: 0.44).opacity(0.55)), lineWidth: 0.8)
+            var chime = ctx
+            let a = sin(timeSec * 2.1 + Double(i) * 0.85) * 0.08
+            let long = i.isMultiple(of: 2)
+            chime.translateBy(x: -25.5 + Double(i) * 17, y: -86)
+            chime.rotate(by: .radians(a + swingBoost * (long ? 1 : -0.85)))
+            let length: CGFloat = long ? 23 : 14
+            chime.fill(Path(CGRect(x: -0.8, y: 0, width: 1.6, height: length + 19)), with: .color(paint.bark))
+            chime.translateBy(x: 0, y: length)
+            var dome = Path()
+            dome.move(to: CGPoint(x: -7, y: 10))
+            dome.addCurve(to: CGPoint(x: 7, y: 10), control1: CGPoint(x: -7, y: -7), control2: CGPoint(x: 7, y: -7))
+            dome.closeSubpath()
+            let glass = Gradient(colors: [paint.cream, bellColors[i]])
+            chime.fill(dome, with: .radialGradient(glass, center: CGPoint(x: -2, y: 2), startRadius: 1, endRadius: 7))
+            chime.stroke(dome, with: .color(paint.bark.opacity(0.65)), lineWidth: 1.2)
+            chime.fill(Path(ellipseIn: CGRect(x: -7, y: 8, width: 14, height: 4)), with: .color(paint.bark))
+            chime.fill(Path(ellipseIn: CGRect(x: -2.4, y: 10, width: 4.8, height: 4.8)), with: .color(paint.birch))
+            chime.rotate(by: .radians(a * 1.6))
+            let slip = Path(roundedRect: CGRect(x: -4, y: 18, width: 8, height: 22), cornerRadius: 1.6)
+            chime.fill(slip, with: .color(festive ? paint.coral : paint.cream))
+            chime.fill(Path(ellipseIn: CGRect(x: -2.1, y: 21, width: 4.2, height: 4.2)), with: .color(festive ? paint.birch : bellColors[i]))
+            chime.fill(Path(CGRect(x: -3.8, y: 35, width: 7.6, height: 2)), with: .color(festive ? paint.birch : bellColors[i]))
         }
     }
 
@@ -2582,49 +2883,46 @@ struct LittleForestYardCanvasView: View {
         palette: ForestPainterlyPalette,
         festival: XiaoyaActiveFestival
     ) {
-        let sc = ForestYardGeometry.depthScale(y: y)
+        guard var ctx = yardPropContext(rawCtx, x: x, y: y, extent: 109) else { return }
+        let paint = YardMaterials(palette)
+        yardShadow(ctx, palette, rx: 43, ry: 13, y: 5)
         let bounce = sim.festivePropBounceTimer > 0 ? (1.0 + abs(sin(sim.festivePropBounceTimer * 14.0)) * 0.08 * min(1.0, sim.festivePropBounceTimer)) : 1.0
-        var ctx = rawCtx
-        ctx.translateBy(x: x, y: y)
-        ctx.scaleBy(x: sc, y: sc)
-
-        ctx.fill(Path(ellipseIn: CGRect(x: -40, y: -8, width: 80, height: 22)), with: .color(palette.groundShadow.swiftUIColor))
-
         ctx.scaleBy(x: 1.0 / bounce, y: bounce)
+        let wood = Gradient(colors: [paint.birch, paint.oak, paint.bark])
+        ctx.fill(Path(ellipseIn: CGRect(x: -36, y: -34, width: 72, height: 19)), with: .color(paint.bark))
 
-        // Warm wooden & stone circular launch pedestal
-        let stone = tod == .night ? Color(red: 0.56, green: 0.64, blue: 0.72) : Color(red: 0.94, green: 0.91, blue: 0.85)
-        let pedestal = Path(roundedRect: CGRect(x: -32, y: -22, width: 64, height: 24), cornerRadius: 6)
-        ctx.fill(pedestal, with: .color(stone))
-        ctx.stroke(pedestal, with: .color(Color(red: 0.64, green: 0.58, blue: 0.50).opacity(0.6)), lineWidth: 1.2)
-
-        // Festive firework tubes in red, navy-gold & amber
-        let tubes: [(dx: CGFloat, h: CGFloat, col: Color)] = [
-            (-16, 30, Color(red: 0.86, green: 0.22, blue: 0.24)),
-            (-4, 38, Color(red: 0.18, green: 0.32, blue: 0.60)),
-            (8, 34, Color(red: 0.94, green: 0.68, blue: 0.22)),
-            (19, 27, Color(red: 0.86, green: 0.22, blue: 0.24)),
-        ]
-        for (idx, tb) in tubes.enumerated() {
-            let r = Path(roundedRect: CGRect(x: tb.dx - 5, y: -22 - tb.h, width: 10, height: tb.h), cornerRadius: 2.5)
-            ctx.fill(r, with: .color(tb.col))
-            ctx.stroke(r, with: .color(Color(red: 0.98, green: 0.84, blue: 0.36)), lineWidth: 1.0)
-            // Sparkling fuse glow tip
-            let spark = 0.55 + 0.45 * sin(timeSec * 6.0 + Double(idx) * 1.4)
-            ctx.fill(
-                Path(ellipseIn: CGRect(x: tb.dx - 5, y: -24 - tb.h - 5, width: 10, height: 10)),
-                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.92, blue: 0.46).opacity(0.70 * spark), .clear]), center: CGPoint(x: tb.dx, y: -24 - tb.h), startRadius: 0.5, endRadius: 5)
-            )
+        // A fan of three paper rockets above a wooden box, with the label on its front face.
+        let festive = festival == .springFestival
+        let gold = Color(red: 1, green: 0.85, blue: 0.48)
+        for i in -1...1 {
+            var rocket = ctx
+            rocket.translateBy(x: CGFloat(i) * 15, y: -19)
+            rocket.rotate(by: .radians(Double(i) * 0.27))
+            let length: CGFloat = i == 0 ? 43 : 31
+            let paper = i == 0 && !festive ? paint.indigo : paint.coral
+            let body = Path(roundedRect: CGRect(x: -7, y: -length, width: 14, height: length), cornerRadius: 2)
+            rocket.fill(body, with: .color(paper))
+            rocket.fill(body, with: .linearGradient(Gradient(colors: [paint.cream.opacity(0.35), .clear, paint.bark.opacity(0.38)]), startPoint: CGPoint(x: -7, y: 0), endPoint: CGPoint(x: 7, y: 0)))
+            rocket.fill(Path(CGRect(x: -7, y: -length + 5, width: 14, height: 3)), with: .color(paint.birch))
+            rocket.fill(Path(CGRect(x: -7, y: -length + 15, width: 14, height: 2)), with: .color(paint.birch))
+            var cap = Path()
+            cap.move(to: CGPoint(x: -10, y: -length))
+            cap.addLine(to: CGPoint(x: 0, y: -length - 14))
+            cap.addLine(to: CGPoint(x: 10, y: -length))
+            cap.addQuadCurve(to: CGPoint(x: -10, y: -length), control: CGPoint(x: 0, y: -length + 3))
+            rocket.fill(cap, with: .linearGradient(wood, startPoint: CGPoint(x: -6, y: 0), endPoint: CGPoint(x: 10, y: 0)))
+            let spark = 0.62 + 0.38 * sin(timeSec * 3.8 + Double(i) * 1.4)
+            yardWash(rocket, x: 0, y: -length - 15, rx: 9, ry: 9, color: gold.opacity((tod.isLanternLit ? 0.74 : 0.40) * spark))
+            rocket.fill(Path(ellipseIn: CGRect(x: -2, y: -length - 17, width: 4, height: 4)), with: .color(gold.opacity(spark)))
         }
-
-        // Small inviting label tag ("点放烟花")
-        let tag = Path(roundedRect: CGRect(x: -30, y: -15, width: 60, height: 15), cornerRadius: 7.5)
-        ctx.fill(tag, with: .color(festival == .springFestival ? Color(red: 0.84, green: 0.16, blue: 0.18) : Color(red: 0.18, green: 0.30, blue: 0.54)))
-        ctx.stroke(tag, with: .color(Color(red: 0.98, green: 0.84, blue: 0.36)), lineWidth: 1.0)
-        var tagTxtCtx = ctx
-        tagTxtCtx.translateBy(x: 0, y: -7.5)
-        tagTxtCtx.scaleBy(x: 0.76, y: 0.76)
-        tagTxtCtx.draw(Text("点放烟花").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.58)), at: .zero)
+        let base = Path(roundedRect: CGRect(x: -35, y: -24, width: 70, height: 28), cornerRadius: 5)
+        ctx.fill(base, with: .linearGradient(wood, startPoint: CGPoint(x: -26, y: -24), endPoint: CGPoint(x: 25, y: 6)))
+        ctx.fill(Path(roundedRect: CGRect(x: -38, y: -27, width: 76, height: 7), cornerRadius: 3), with: .color(paint.birch))
+        let tag = Path(roundedRect: CGRect(x: -31, y: -18, width: 62, height: 19), cornerRadius: 4)
+        let enamel = festive ? Color(red: 0.67, green: 0.14, blue: 0.13) : Color(red: 0.17, green: 0.27, blue: 0.39)
+        ctx.fill(tag, with: .color(enamel))
+        ctx.stroke(tag, with: .color(gold), lineWidth: 1.3)
+        ctx.draw(Text("点放烟花").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 1, green: 0.94, blue: 0.75)), at: CGPoint(x: 0, y: -8.5))
     }
 
     /// Seasonal Front-Courtyard Interactive Prop (New Year): 跨年星光礼花箱

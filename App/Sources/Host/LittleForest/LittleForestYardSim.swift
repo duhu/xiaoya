@@ -137,11 +137,6 @@ enum ForestYardGeometry {
         zone(forWorldX: treeSlotPosition(slot).x)
     }
 
-    static let fruitBranchOffsets: [(Double, Double)] = [
-        (-0.30, -0.56), (0.27, -0.60), (-0.10, -0.76),
-        (0.08, -0.48), (-0.42, -0.68), (0.38, -0.72),
-    ]
-
     static let dishSpot = CGPoint(x: 315, y: 748)
     static let cushionSpot = CGPoint(x: 525, y: 615)
     static let doghouseDoor = CGPoint(x: 345, y: 572)
@@ -270,7 +265,7 @@ final class LittleForestYardSim: ObservableObject {
     }
 
     @Published var camX: Double = 760
-    @Published var camY: Double = 640
+    @Published var camY: Double = 590
     @Published var zoom: Double = 0.80
     @Published var targetZoom: Double = 0.80
     @Published var followPet: Bool = true
@@ -316,7 +311,7 @@ final class LittleForestYardSim: ObservableObject {
     func jumpToZone(_ zone: ForestYardZone) {
         followPet = false
         camTargetX = ForestYardGeometry.spec(for: zone).cameraCenterX
-        camTargetY = 635
+        camTargetY = 590
     }
 
     func focusOnTree(slot: Int) {
@@ -628,6 +623,8 @@ final class LittleForestYardSim: ObservableObject {
         }
 
         // Dog AI (paused while desktop Dabing is walking in so target landing coordinate stays steady)
+        // Keep the horizon and rear crowns in view without pushing the pet into the bottom controls.
+        let headroom = min(85.0, viewSize.height * 0.13 / zoom)
         var desiredVX = 0.0
         var desiredVY = 0.0
         let walkSpd = 178.0
@@ -639,7 +636,7 @@ final class LittleForestYardSim: ObservableObject {
             zoom += (targetZoom - zoom) * min(1, dt * 10)
             if followPet {
                 camX += (dogX - camX) * min(1, dt * 6.0)
-                camY += ((dogY - 32) - camY) * min(1, dt * 6.0)
+                camY += (dogY - headroom - camY) * min(1, dt * 6.0)
             }
             clampCamera(viewSize: viewSize)
             return
@@ -792,7 +789,7 @@ final class LittleForestYardSim: ObservableObject {
         zoom += (targetZoom - zoom) * min(1, dt * 10)
         if followPet {
             camX += (dogX - camX) * min(1, dt * 4.5)
-            camY += ((dogY - 32) - camY) * min(1, dt * 4.5)
+            camY += (dogY - headroom - camY) * min(1, dt * 4.5)
         } else if let tx = camTargetX, let ty = camTargetY {
             camX += (tx - camX) * min(1, dt * 6.5)
             camY += (ty - camY) * min(1, dt * 6.5)

@@ -881,7 +881,7 @@ struct NativeLittleForestOverlay: View {
     }
 
     private func treeGrowthDialog(_ tree: ForestTreeInstance) -> some View {
-        let stageLabels = ["破土嫩芽", "舒展小苗", "枝繁小树", "满树开花", "青涩挂果", "硕果成熟"]
+        let previewEnergy = [18, 56, 128, 204, 260, 300]
         let ripeCount = store.snapshot.fruits.filter { $0.treeId == tree.id && $0.state == .ripe }.count
         return ZStack {
             Color.black.opacity(0.22)
@@ -921,19 +921,28 @@ struct NativeLittleForestOverlay: View {
                 }
 
                 HStack(spacing: 4) {
-                    ForEach(1...6, id: \.self) { lv in
+                    ForEach(previewEnergy, id: \.self) { energy in
+                        let lv = GrowthStageRules.stage(forEnergy: energy)
                         let reached = lv <= tree.stage
                         let isCur = lv == tree.stage
                         VStack(spacing: 4) {
+                            ForestGrowthIllustration(tree: tree, energy: energy)
+                                .equatable()
+                                .frame(height: 58)
+                                .opacity(reached ? 1 : 0.42)
+                                .accessibilityHidden(true)
                             Capsule()
                                 .fill(reached ? brandAccent : XiaoyaPalette.ink.opacity(0.10))
+                                .frame(height: isCur ? 5 : 3)
                                 .frame(height: 5)
-                            Text(stageLabels[lv - 1])
+                            Text(GrowthStageRules.stageName(forStage: lv))
                                 .font(.system(size: 13, weight: isCur ? .bold : .medium, design: .rounded))
                                 .foregroundStyle(isCur ? brandAccent : (reached ? ink.opacity(0.75) : XiaoyaPalette.tertiaryInk))
                                 .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityValue(isCur ? "当前阶段" : (reached ? "已达成" : "未达成"))
                     }
                 }
 
@@ -1286,5 +1295,26 @@ struct NativeLittleForestOverlay: View {
                 }
             }
         )
+    }
+}
+
+/// Static examples for the growth strip. Keep the actual tree's seed and never mutate its harvest.
+private struct ForestGrowthIllustration: View, Equatable {
+    let tree: ForestTreeInstance
+    let energy: Int
+
+    var body: some View {
+        Canvas { ctx, size in
+            var sample = tree
+            sample.energy = energy
+            let fruit: [ForestFruitInstance] = sample.stage == 6 ? (0..<3).map { slot in
+                ForestFruitInstance(id: slot, treeId: tree.id, speciesId: tree.speciesId, branchSlot: slot,
+                                    state: .ripe, sproutEnergy: 0, groundX: 0, groundY: 0)
+            } : []
+            ForestTreeRenderer.drawTree(
+                in: ctx, x: size.width / 2, y: size.height - 5, scale: min(size.width / 456, size.height / 425),
+                tree: sample, potted: false, ripeFruits: fruit, timeSec: 0, wind: 0, showLabel: false
+            )
+        }
     }
 }

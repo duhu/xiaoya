@@ -822,87 +822,112 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
     private static func bakeMeadowBrook(in ctx: CGContext, palette: ForestPainterlyPalette) {
         let minY: Double = 408
         let maxY: Double = 1140
-        let steps = 44
-
-        func traceBand(extraWidth: Double) -> CGPath {
+        // Vary bank width with depth. Keep the same water centre and bridge alignment as the live canvas.
+        func edge(at y: Double, side: Double, bank: Double = 0) -> Double {
+            let depth = min(1, (y - minY) / 550)
+            let scallop = sin(y * 0.058 + side) + 0.6 * sin(y * 0.135 - side * 0.7)
+            let shore = (0.4 + depth) * (4 + 1.6 * sin(y * 0.08 + side * 3))
+            return streamCenterX(worldY: y) + side * (streamHalfWidth(worldY: y) + scallop * depth * 2 + bank * shore)
+        }
+        func traceBand(bank: Double = 0) -> CGPath {
             let path = CGMutablePath()
-            var leftPts: [CGPoint] = []
-            var rightPts: [CGPoint] = []
-            leftPts.reserveCapacity(steps + 1)
-            rightPts.reserveCapacity(steps + 1)
-            for i in 0...steps {
-                let y = minY + (maxY - minY) * Double(i) / Double(steps)
-                let cx = streamCenterX(worldY: y)
-                let hw = streamHalfWidth(worldY: y) + extraWidth
-                leftPts.append(CGPoint(x: cx - hw, y: y))
-                rightPts.append(CGPoint(x: cx + hw, y: y))
+            path.move(to: CGPoint(x: edge(at: minY, side: -1, bank: bank), y: minY))
+            for side in [-1.0, 1.0] {
+                for i in 0...144 {
+                    let t = Double(side < 0 ? i : 144 - i) / 144
+                    let y = minY + (maxY - minY) * t
+                    path.addLine(to: CGPoint(x: edge(at: y, side: side, bank: bank), y: y))
+                }
             }
-            path.move(to: leftPts[0])
-            for p in leftPts.dropFirst() { path.addLine(to: p) }
-            for p in rightPts.reversed() { path.addLine(to: p) }
             path.closeSubpath()
             return path
         }
 
-        // Sandy pebble bank rim (perspective-tapered)
         ctx.saveGState()
-        ctx.addPath(traceBand(extraWidth: 8.5))
-        ctx.setFillColor(palette.streamBankFill.withAlpha(0.84).cgColor)
+        ctx.addPath(traceBand(bank: 1.65))
+        ctx.setFillColor(palette.groundShadow.cgColor)
         ctx.fillPath()
-        ctx.restoreGState()
+        ctx.addPath(traceBand(bank: 1))
+        ctx.setFillColor(palette.streamBankFill.cgColor)
+        ctx.fillPath()
 
-        // Translucent brook water gradient
+        // Sunlit shallows on the right, a cooler undercut edge on the left, and a deeper meandering run.
+        let water = traceBand()
+        let bounds = CGRect(x: 2180, y: minY, width: 340, height: maxY - minY)
+        let deep = palette.streamWaterBot.blended(with: palette.groundShadow, factor: 0.31)
+        let shallows = palette.streamWaterTop.blended(with: palette.streamHighlight, factor: 0.28)
         ctx.saveGState()
-        ctx.addPath(traceBand(extraWidth: 0))
+        ctx.addPath(water)
         ctx.clip()
         drawLinearGradient(
-            ctx,
-            in: CGRect(x: 2180, y: minY, width: 340, height: maxY - minY),
-            stops: [(0.0, palette.streamWaterTop), (1.0, palette.streamWaterBot)],
-            start: CGPoint(x: 2320, y: minY),
-            end: CGPoint(x: 2320, y: maxY)
+            ctx, in: bounds,
+            stops: [(0, palette.streamWaterTop), (0.32, palette.streamWaterTop), (1, palette.streamWaterBot)],
+            start: CGPoint(x: 2320, y: minY), end: CGPoint(x: 2320, y: 975)
         )
-        ctx.restoreGState()
+        for y in stride(from: 442.0, through: 1100, by: 34) {
+            let cx = streamCenterX(worldY: y)
+            let hw = streamHalfWidth(worldY: y)
+            drawSoftRadialClearing(
+                ctx, centerX: cx - hw * (0.24 + 0.32 * sin(y / 42)), centerY: y,
+                rx: hw * 1.14, ry: 67, color: deep.withAlpha(0.58)
+            )
+            drawSoftRadialClearing(
+                ctx, centerX: edge(at: y, side: 1) - hw * 0.16, centerY: y,
+                rx: hw * 0.76, ry: 42, color: shallows.withAlpha(0.6)
+            )
+        }
+        ctx.addPath(water)
+        ctx.setStrokeColor(deep.withAlpha(0.62).cgColor)
+        ctx.setLineWidth(3.5)
+        ctx.strokePath()
 
-        // Soft sunlit horizon haze blending BOTH sandy banks and stream top gently into the distant meadow horizon
-        ctx.saveGState()
-        ctx.addPath(traceBand(extraWidth: 10))
-        ctx.clip()
-        let topGrass = palette.meadowGradient[0].1
-        drawLinearGradient(
-            ctx,
-            in: CGRect(x: 2180, y: minY, width: 340, height: 64),
-            stops: [(0.0, topGrass.withAlpha(0.98)), (0.50, topGrass.withAlpha(0.55)), (1.0, topGrass.withAlpha(0.0))],
-            start: CGPoint(x: 2320, y: minY),
-            end: CGPoint(x: 2320, y: minY + 64)
-        )
-        ctx.restoreGState()
-
-        // Perspective-scaled shoreline pebbles & bank grass reeds
-        var prng = ForestSeededRNG(seed: 5517)
-        let pebbleCol = palette.pondPebble.cgColor
-        let reedCol = palette.meadowGrassBlades[min(2, palette.meadowGrassBlades.count - 1)].cgColor
-        for i in 0..<28 {
-            let t = Double(i) / 27.0
-            let y = 448.0 + t * 520.0 + Double(prng.range(-6, 6))
-            let side: Double = i.isMultiple(of: 2) ? -1 : 1
-            let cx = streamCenterX(worldY: y) + side * (streamHalfWidth(worldY: y) + Double(prng.range(2, 7)))
-            let pScale = CGFloat(0.45 + t * 0.85)
-            fillEllipse(ctx, x: CGFloat(cx), y: CGFloat(y), rx: prng.range(4.0, 8.2) * pScale, ry: prng.range(2.2, 4.4) * pScale, color: pebbleCol)
-            if i.isMultiple(of: 3) {
-                for b in -1...1 {
-                    drawGrassBlade(
-                        ctx,
-                        x: CGFloat(cx + Double(b) * 3.0),
-                        y: CGFloat(y + 2),
-                        h: prng.range(7, 14) * pScale,
-                        w: 1.5 * pScale,
-                        tiltFactor: CGFloat(side * 0.25) + prng.range(-0.2, 0.2),
-                        color: reedCol
-                    )
-                }
+        var rng = ForestSeededRNG(seed: 5517)
+        for y in stride(from: 478.0, through: 980, by: 48) {
+            let hw = streamHalfWidth(worldY: y)
+            let x = streamCenterX(worldY: y) + rng.range(-0.64, 0.64) * hw
+            for i in 0..<3 {
+                drawPointedDab(
+                    ctx, x: x + rng.range(-0.2, 0.2) * hw, y: y + CGFloat(i) * 4,
+                    len: hw * rng.range(0.14, 0.47), w: rng.range(0.8, 1.7),
+                    angle: rng.range(-0.1, 0.1), color: palette.streamHighlight.withAlpha(0.34).cgColor
+                )
             }
         }
+        ctx.restoreGState()
+
+        // Small groups of reeds and partially submerged stones leave open stretches of bank.
+        for (y, side) in [(486.0, -1.0), (534.0, 1.0), (578.0, -1.0), (607.0, 1.0),
+                          (726.0, -1.0), (760.0, 1.0), (831.0, 1.0), (860.0, -1.0), (947.0, 1.0)] {
+            let scale = 0.46 + (y - minY) / 740
+            let x = edge(at: y, side: side, bank: 0.45)
+            drawSoftRadialClearing(ctx, centerX: x, centerY: y + 3, rx: 28 * scale, ry: 10 * scale,
+                                   color: palette.groundShadow.withAlpha(0.4))
+            for b in -3...3 {
+                let lean = CGFloat(b) * 0.22
+                drawGrassBlade(
+                    ctx, x: x + scale * (side * 7 + lean * 9), y: y + rng.range(-2, 2),
+                    h: rng.range(10, 23) * scale, w: 2.5 * scale, tiltFactor: lean,
+                    color: rng.pick(palette.foregroundGrassBlades).cgColor
+                )
+            }
+            for i in 0..<3 {
+                let px = x + side * rng.range(-2, 6) * scale
+                let py = y + CGFloat(i) * 5 * scale
+                let r = (i == 0 ? 10.0 : 6.5) * scale
+                fillEllipse(ctx, x: px + 0.8, y: py + 1.8, rx: r, ry: r * 0.56, color: palette.pondRimStroke.withAlpha(1).cgColor)
+                fillEllipse(ctx, x: px, y: py, rx: r, ry: r * 0.51, color: palette.pondPebble.cgColor)
+                fillEllipse(ctx, x: px - 0.2 * r, y: py - 0.14 * r, rx: 0.52 * r, ry: 0.21 * r, color: palette.streamHighlight.cgColor)
+            }
+        }
+
+        ctx.addPath(traceBand(bank: 1.65))
+        ctx.clip()
+        let horizon = palette.meadowGradient[0].1
+        drawLinearGradient(
+            ctx, in: bounds, stops: [(0, horizon), (1, horizon.withAlpha(0))],
+            start: CGPoint(x: 2320, y: minY), end: CGPoint(x: 2320, y: minY + 68)
+        )
+        ctx.restoreGState()
     }
 
     private static func isInsideStreamWater(x: Double, y: Double) -> Bool {
@@ -1065,83 +1090,81 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
         for exposure in 0..<4 {
             for variant in 0..<2 {
                 let seed = speciesHash &+ UInt32(exposure * 997 + variant * 353)
-                sprites.append(bakeSingleCrownSprite(exposure: CGFloat(exposure), ramp: ramp, seed: seed))
+                sprites.append(bakeSingleCrownSprite(speciesId: speciesId, exposure: CGFloat(exposure), ramp: ramp, seed: seed))
             }
         }
         return sprites
     }
 
-    private static func bakeSingleCrownSprite(exposure: CGFloat, ramp: [CGColor], seed: UInt32) -> CGImage {
+    private static func bakeSingleCrownSprite(speciesId: String, exposure: CGFloat, ramp: [CGColor], seed: UInt32) -> CGImage {
         let dim = 168
-        let radius: CGFloat = 46
         guard let ctx = makeFlippedContext(pixelWidth: dim, pixelHeight: dim) else {
             return fallbackImage()
         }
         var rng = ForestSeededRNG(seed: seed)
         ctx.translateBy(x: CGFloat(dim) * 0.5, y: CGFloat(dim) * 0.5)
 
-        // Build mass from overlapping bunches sorted bottom-right (shade) to top-left (sunlit)
-        var bunches: [(CGFloat, CGFloat, CGFloat)] = [(0, 0, 0.66)]
-        bunches.reserveCapacity(25)
-        for j in 0..<14 {
-            let a = CGFloat(j) / 14.0 * .pi * 2.0
-            let d = rng.range(0.52, 0.82)
-            bunches.append((cos(a) * d, sin(a) * d * 0.72, rng.range(0.26, 0.45)))
-        }
-        for _ in 0..<10 {
-            let a = rng.range(0, .pi * 2.0)
-            let d = rng.range(0.15, 0.67)
-            bunches.append((cos(a) * d, sin(a) * d * 0.75, rng.range(0.21, 0.47)))
-        }
-        bunches.sort { ($0.1 + 0.35 * $0.0) > ($1.1 + 0.35 * $1.0) }
-
         func tone(_ value: CGFloat) -> CGColor {
-            let idx = max(0, min(ramp.count - 1, Int(floor(value))))
-            return ramp[idx]
+            ramp[max(0, min(ramp.count - 1, Int(value.rounded())))]
         }
 
-        for (u, v, s) in bunches {
-            let x = radius * u
-            let y = radius * v
-            let size = radius * s
-            let brightness = exposure * 1.12 + 1.35 - 3.1 * v - u * 1.3 + rng.range(-0.85, 0.80)
-            fillEllipse(ctx, x: x, y: y, rx: size * 0.86, ry: size * 0.59, color: tone(brightness - 0.6), angle: -0.25)
-
-            for _ in 0..<24 {
-                let a = rng.range(0, .pi * 2.0)
-                let d = rng.range(0.49, 0.91)
-                let k = cos(a) * d
-                let j = sin(a) * d
-                fillEllipse(
-                    ctx,
-                    x: x + k * size,
-                    y: y + j * size * 0.73,
-                    rx: size * rng.range(0.125, 0.31),
-                    ry: size * rng.range(0.10, 0.23),
-                    color: tone(brightness - 0.68 - j * 1.9 - k * 0.78 + rng.range(-0.5, 0.5)),
-                    angle: rng.range(-1, 1)
-                )
-            }
-
-            for i in 0..<105 {
-                let a = rng.range(0, .pi * 2.0)
-                let d = sqrt(rng.next()) * (i < 86 ? 1.02 : 1.30)
-                let k = cos(a) * d
-                let j = sin(a) * d
-                let value = brightness + 0.52 - 2.08 * j - 0.78 * k + rng.range(-1.35, 1.70)
-                let len = rng.range(1.6, 4.8) * 0.88
-                drawPointedDab(
-                    ctx,
-                    x: x + k * size,
-                    y: y + j * size * 0.75,
-                    len: len,
-                    w: len * rng.range(0.38, 0.78),
-                    angle: rng.range(-1.6, 1.1),
-                    color: tone(value)
-                )
-            }
+        // Paint one continuous volume through the lobed silhouette. Keeping the
+        // shadow on the lower right makes adjoining masses read as one crown.
+        let lobes = speciesId == "cherry" ? 16 : 11
+        let centerTone = 1.7 + exposure * 1.5
+        let outline = CGMutablePath()
+        outline.addEllipse(in: CGRect(x: -58, y: -56, width: 116, height: 112))
+        for i in 0..<lobes {
+            let angle = CGFloat(i) * .pi * 2 / CGFloat(lobes)
+            let x = 48 * cos(angle)
+            let y = 45 * sin(angle)
+            let r = rng.range(19, 30)
+            outline.addEllipse(in: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+        }
+        ctx.saveGState()
+        ctx.addPath(outline)
+        ctx.clip()
+        let colors = [tone(centerTone + 3.2), tone(centerTone + 0.6), tone(centerTone - 2.2), tone(centerTone - 3.4)]
+        if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors as CFArray, locations: [0, 0.44, 0.82, 1]) {
+            ctx.drawLinearGradient(gradient, start: CGPoint(x: -34, y: -57), end: CGPoint(x: 32, y: 65),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
 
+        // Small overlapping patches echo the contour without outlining each lobe.
+        ctx.setAlpha(0.42)
+        for _ in 0..<36 {
+            let x = rng.range(-72, 72)
+            let y = rng.range(-62, 67)
+            let value = centerTone - (0.5 * x + y) / 22 + rng.range(-1.4, 1.6)
+            fillEllipse(ctx, x: x, y: y, rx: rng.range(13, 31), ry: rng.range(8, 17),
+                        color: tone(value), angle: rng.range(-0.65, 0.35))
+        }
+        ctx.restoreGState()
+
+        // Broad apple leaves, slender peach fans, round cherry petals and
+        // paired citrus leaves are still distinguishable on the desktop widget.
+        let slender = speciesId == "peach" || speciesId == "starfruit"
+        let round = speciesId == "cherry" || speciesId == "pear"
+        for i in 0..<54 {
+            let a = rng.range(0, .pi * 2)
+            let distance = i < 18 ? rng.range(56, 63) : sqrt(rng.next()) * 58
+            let x = cos(a) * distance
+            let y = sin(a) * distance * 0.96
+            let angle = atan2(y, x) + rng.range(-0.55, 0.55)
+            let brightness = centerTone - (0.5 * x + y) / 22 + rng.range(-0.7, 1.7)
+            let len = rng.range(6, 11) * (slender ? 1.28 : 1)
+            for side: CGFloat in [-1, 1] {
+                let tilt = angle + side * 0.56
+                let u = x + cos(tilt) * len * 0.45
+                let v = y + sin(tilt) * len * 0.45
+                let col = tone(brightness + side * 0.65)
+                if round {
+                    fillEllipse(ctx, x: u, y: v, rx: len * 0.83, ry: len * 0.56, color: col, angle: tilt)
+                } else {
+                    drawPointedDab(ctx, x: u, y: v, len: len, w: len * (slender ? 0.38 : 0.66), angle: tilt, color: col)
+                }
+            }
+        }
         return ctx.makeImage() ?? fallbackImage()
     }
 

@@ -59,6 +59,12 @@ enum ForestTreeRenderer {
         let exposure: Int    // 0 = deep shade, 1 = mid, 2 = warm lit, 3 = sunlit crown tip
         let variant: Int     // 0 or 1
         let phase: Float
+
+        func diameter(opening: Float, energy: Float) -> CGFloat {
+            // Young crowns leave space between forks, filling in as the tree flowers.
+            let fullness = 0.72 + 0.28 * smooth(90, 195, energy)
+            return CGFloat(size * (0.36 + 0.64 * opening) * fullness)
+        }
     }
 
     private struct Bloom {
@@ -71,26 +77,43 @@ enum ForestTreeRenderer {
         var angle: Float = 0
     }
 
+    /// Crown centres in local points, measured up from the soil. The first pair
+    /// defines the main forks. The first six tips also carry the six fruit slots.
     private struct TreeProfile {
-        let spread, reach, leader: Float
-        var leafLength: Float = 1
-        var leafWidth: Float = 1
-        var flowerSize: Float = 0.84
-        var flowerFade: Float = 0.84
-        var crownFullness: Float = 1.24
-        static let original = Self(spread: 1, reach: 1, leader: 0.54)
+        let trunk, girth, bend, fork: Float
+        let leafLength, leafWidth, aspect: Float
+        let centres: [(x: Float, height: Float, radius: Float)]
 
         static func species(_ id: String) -> Self {
             switch id {
-            case "apple": return Self(spread: 1.12, reach: 1.04, leader: 0.51, flowerSize: 0.82, flowerFade: 0.86, crownFullness: 1.30)
-            case "peach": return Self(spread: 1.47, reach: 1.15, leader: 0.38, leafLength: 1.14, leafWidth: 0.55, flowerSize: 0.96, flowerFade: 0.74, crownFullness: 1.22)
-            case "pear": return Self(spread: 0.71, reach: 0.96, leader: 0.77, leafLength: 0.8, leafWidth: 1.13, flowerSize: 0.74, flowerFade: 0.82, crownFullness: 1.20)
-            case "orange": return Self(spread: 0.98, reach: 0.9, leader: 0.5, flowerSize: 0.78, flowerFade: 0.88, crownFullness: 1.28)
-            case "cherry": return Self(spread: 1.28, reach: 1.06, leader: 0.48, flowerSize: 0.84, flowerFade: 0.84, crownFullness: 1.30)
-            case "starfruit": return Self(spread: 1.16, reach: 1.09, leader: 0.6, flowerSize: 0.78, flowerFade: 0.86, crownFullness: 1.26)
-            case "christmas": return Self(spread: 0.85, reach: 0.92, leader: 0.72)
-            case "kumquat": return Self(spread: 1.02, reach: 0.94, leader: 0.56, leafLength: 0.88, leafWidth: 0.85, flowerSize: 0.76, flowerFade: 0.86, crownFullness: 1.32)
-            default: return .original
+            case "peach": // Low, open vase with a gap between the two fans.
+                return Self(trunk: 115, girth: 12, bend: 17, fork: 0.39, leafLength: 1.38, leafWidth: 0.64, aspect: 0.74,
+                            centres: [(-82, 132, 56), (88, 127, 54), (-63, 209, 54), (49, 172, 52),
+                                      (-31, 154, 46), (107, 196, 51), (-112, 174, 52), (9, 116, 40)])
+            case "pear": // Upright leader with a narrow spire.
+                return Self(trunk: 192, girth: 12, bend: -6, fork: 0.46, leafLength: 0.88, leafWidth: 1.24, aspect: 1.1,
+                            centres: [(-50, 130, 49), (54, 139, 47), (0, 246, 40), (3, 120, 47),
+                                      (-32, 196, 49), (32, 195, 44), (0, 160, 52)])
+            case "orange": // Short bole and a dense cushion of glossy leaves.
+                return Self(trunk: 116, girth: 15, bend: -11, fork: 0.44, leafLength: 0.85, leafWidth: 1.12, aspect: 1,
+                            centres: [(-62, 119, 54), (60, 117, 54), (-9, 190, 49), (0, 99, 47),
+                                      (-53, 169, 50), (52, 166, 52), (1, 141, 47)])
+            case "cherry": // Raised umbrella with two overhanging ends.
+                return Self(trunk: 168, girth: 13, bend: 22, fork: 0.53, leafLength: 1.08, leafWidth: 0.90, aspect: 0.69,
+                            centres: [(-98, 153, 61), (103, 145, 60), (-8, 224, 61), (14, 160, 63),
+                                      (-54, 197, 65), (68, 194, 65), (-119, 131, 37), (125, 122, 37)])
+            case "starfruit": // Alternating shelves, ending in a luminous topknot.
+                return Self(trunk: 182, girth: 11, bend: -24, fork: 0.32, leafLength: 1.14, leafWidth: 0.82, aspect: 0.70,
+                            centres: [(-77, 124, 63), (74, 139, 60), (-4, 244, 51), (2, 112, 48),
+                                      (-44, 192, 58), (44, 203, 52), (12, 166, 37)])
+            case "kumquat": // A compact standard above a long, curving stem.
+                return Self(trunk: 167, girth: 10, bend: 24, fork: 0.66, leafLength: 0.73, leafWidth: 0.83, aspect: 0.86,
+                            centres: [(-58, 152, 42), (57, 155, 43), (9, 216, 49), (0, 136, 43),
+                                      (-45, 202, 47), (56, 204, 40), (0, 175, 51)])
+            default: // Apple: broad round crown, a slight dip on the right.
+                return Self(trunk: 153, girth: 16, bend: -12, fork: 0.44, leafLength: 1, leafWidth: 1, aspect: 0.94,
+                            centres: [(-71, 155, 64), (78, 148, 59), (-13, 229, 65), (1, 131, 56),
+                                      (-66, 207, 56), (56, 206, 60), (0, 179, 68)])
             }
         }
     }
@@ -105,155 +128,66 @@ enum ForestTreeRenderer {
 
         init(seed: Int, profile: TreeProfile) {
             self.profile = profile
-            var random = Random(state: UInt32(truncatingIfNeeded: seed == 0 ? 104729 : seed))
-            let heading = -.pi / 2 + (random.next() - 0.5) * 0.14
-            addBranch(&random, at: .zero, angle: heading, length: 152, thickness: 16.5,
-                      depth: 0, birth: 0, span: 58, parent: nil, attachment: 0)
-            // Sort clusters within each layer bottom-to-top, right-to-left so sunlit upper-left
-            // gouache bunches naturally overlap shaded lower-right bunches.
-            clusters.sort { a, b in
-                if a.layer != b.layer { return a.layer < b.layer }
-                if a.exposure != b.exposure { return a.exposure < b.exposure }
-                return a.birth < b.birth
-            }
-        }
+            var rng = Random(state: UInt32(truncatingIfNeeded: seed == 0 ? 104729 : seed))
+            let lean = (rng.next() - 0.5) * 16
+            let stem = Curve(origin: .zero, control: V(profile.bend, -profile.trunk * 0.52), end: V(lean, -profile.trunk))
+            branches.append(Branch(curve: stem, radii: V(profile.girth, 3), depth: 0,
+                                   birth: -47, span: 142, parent: nil, attachment: 0, phase: rng.next() * 6))
 
-        mutating func addBranch(_ random: inout Random, at start: V, angle: Float, length: Float,
-                                thickness: Float, depth: Int, birth: Float, span: Float,
-                                parent: Int?, attachment: Float) {
-            let bend = (random.next() - 0.5) * (depth == 0 ? 0.24 : 0.42)
-            let endAngle = angle + bend * 0.65 - (angle + .pi / 2) * (depth > 0 ? 0.14 : 0)
-            let control = start + ForestTreeRenderer.unit(angle + bend * 0.55) * (length * 0.52)
-            let curve = Curve(origin: start, control: control, end: start + ForestTreeRenderer.unit(endAngle) * length)
-            let branch = Branch(curve: curve, radii: V(thickness, thickness * (depth == 0 ? 0.58 : 0.52)),
-                                depth: depth, birth: birth, span: span, parent: parent,
-                                attachment: attachment, phase: random.next() * 2 * .pi)
-            let index = branches.count
-            branches.append(branch)
-
-            // Early Lv.1-2 tender cotyledon & sapling crown sprouts on the main stem
-            if depth == 0 {
-                let sprouts: [(Float, Float, Float, Float)] = [
-                    (0.46, -1, 2, 18), (0.50, 1, 4, 19),
-                    (0.74, -1, 10, 21), (0.78, 1, 14, 21),
-                    (0.92, -1, 24, 20), (0.95, 1, 28, 20),
-                ]
-                for (t, side, birth, size) in sprouts {
-                    leaves.append(Leaf(branch: index, t: t, angle: side * (0.85 + random.next() * 0.25),
-                                       size: size, birth: birth, layer: 2, cotyledon: true))
-                }
-                // Soft young crown puff right at sapling tip so Lv.2-3 look lively and leafy
-                clusters.append(CrownCluster(
-                    branch: index,
-                    t: 0.96,
-                    offset: V(0, -14),
-                    size: 56 * profile.crownFullness,
-                    birth: 36,
-                    layer: 2,
-                    exposure: 2,
-                    variant: 0,
-                    phase: random.next() * 2 * .pi
-                ))
+            // A terminal bud and two staggered pairs grow with the leading shoot.
+            for (i, t) in [Float(0.96), 1, 0.60, 0.68, 1].enumerated() {
+                let side: Float = i.isMultiple(of: 2) ? -1 : 1
+                let angle: Float = i == 4 ? 0.12 : side * (0.94 + rng.next() * 0.30)
+                leaves.append(Leaf(branch: 0, t: t, angle: angle, size: i == 4 ? 21 : 28,
+                                   birth: [-18, -14, 7, 13, 20][i], layer: 2, cotyledon: true))
             }
 
-            if depth < 3 {
-                let count = depth == 0 ? 4 : depth == 1 ? 3 : 2
-                for i in 0..<count {
-                    let t = min(0.98, depth == 0 ? 0.44 + Float(i) * 0.175
-                                : 0.42 + Float(i) * (0.52 / Float(max(1, count - 1))))
-                    let (point, tangent) = curve.at(t)
-                    let side: Float = (i.isMultiple(of: 2) ? -1 : 1) * (random.next() > 0.12 ? 1 : -1)
-                    let spread: Float = (depth == 0 ? 0.56 : 0.50) + random.next() * 0.30
-                    let heading = (tangent + side * spread * profile.spread) * 0.82 - Float.pi * 0.5 * 0.18
-                    let childLength = length * (depth == 0 ? profile.reach : 1) * (depth == 0 ? 0.64 - Float(i) * 0.06 : 0.66 + random.next() * 0.12)
-                    let childThickness = max(2.2, ForestTreeRenderer.mix(branch.radii.x, branch.radii.y, t) * 0.70)
-                    let childBirth = birth + span * (0.35 + t * 0.55) + Float(depth * 12 + i * 7)
-                    let childSpan = 38 + random.next() * 18
-                    addBranch(&random, at: point, angle: heading, length: childLength, thickness: childThickness,
-                              depth: depth + 1, birth: childBirth, span: childSpan, parent: index, attachment: t)
-                }
-                if depth == 0 {
-                    let heading = -.pi / 2 + (random.next() - 0.5) * 0.22
-                    addBranch(&random, at: curve.at(0.99).point, angle: heading, length: length * profile.leader,
-                              thickness: branch.radii.y * 0.84, depth: 1, birth: 34, span: 42,
-                              parent: index, attachment: 0.99)
-                }
-            }
+            let tallest = profile.centres.map(\.height).max() ?? 220
+            for (i, site) in profile.centres.enumerated() {
+                let side: Float = site.x < 0 ? -1 : 1
+                let onFork = i >= 2 && abs(site.x) > 38
+                let parent = onFork ? (side < 0 ? 1 : 2) : 0
+                let joint: Float = i < 2 ? profile.fork + Float(i) * 0.08 : (onFork ? 0.68 : 0.88)
+                let start = branches[parent].curve.at(joint).point
+                let end = V(site.x + (rng.next() - 0.5) * 14 + lean, -site.height + (rng.next() - 0.5) * 13)
+                let elbow = start + (end - start) * 0.52 + V(side * (i < 2 ? 16 : 7), i < 2 ? 12 : -5)
+                let curve = Curve(origin: start, control: elbow, end: end)
+                let birth: Float = i < 2 ? 18 + Float(i) * 6 : 44 + rng.next() * 18
+                let index = branches.count
+                branches.append(Branch(curve: curve, radii: V(profile.girth * (i < 2 ? 0.54 : 0.26), 1.2),
+                                       depth: onFork ? 2 : 1, birth: birth, span: 56,
+                                       parent: parent, attachment: joint, phase: rng.next() * 6))
 
-            // Delicate early-stage leaves & airy outer sprigs
-            if depth > 0 {
-                let leafCount = depth == 1 ? 4 : depth == 2 ? 5 : 6
-                for i in 0..<leafCount {
-                    let t = min(1, 0.28 + Float(i) / Float(leafCount) * 0.72 + random.next() * 0.06)
-                    let angle = (i.isMultiple(of: 2) ? -1 : 1) * (0.45 + random.next() * 0.95)
-                    let size = (depth == 3 ? 12.5 : 15.5) + random.next() * 8.0
-                    let leafBirth = min(210, birth * 0.75 + 6 + t * 28 + random.next() * 32)
-                    leaves.append(Leaf(branch: index, t: t, angle: angle, size: size, birth: leafBirth, layer: i % 3))
+                for j in 0..<4 {
+                    let sign: Float = j.isMultiple(of: 2) ? -1 : 1
+                    leaves.append(Leaf(branch: index, t: 0.57 + Float(j) * 0.14, angle: sign * (0.7 + rng.next() * 0.56),
+                                       size: 16 + rng.next() * 7, birth: birth + Float(j) * 4, layer: j % 3))
                 }
 
-                // Painterly gouache crown cluster sprites (creates lush Ghibli volumetric dome)
-                let clusterCount = depth == 1 ? 3 : depth == 2 ? 4 : 3
-                for c in 0..<clusterCount {
-                    let t = min(1.0, (depth == 1 ? 0.52 : 0.36) + Float(c) / Float(max(1, clusterCount)) * 0.60 + (random.next() - 0.5) * 0.08)
-                    let anchor = curve.at(t).point
-                    let jitter = V((random.next() - 0.5) * (depth == 1 ? 26 : 22), (random.next() - 0.5) * 20)
-                    let approx = anchor + jitter
-
-                    // Sun comes from upper-left: higher (-y) and further left (-x) yields higher exposure
-                    let heightFactor = max(0, min(1, (-approx.y - 110) / 165))
-                    let sunSideFactor = max(0, min(1, (85 - approx.x) / 210))
-                    let lightScore = heightFactor * 0.62 + sunSideFactor * 0.38 + (random.next() - 0.5) * 0.14
-
-                    let layer: Int
-                    let exposure: Int
-                    if depth == 1 && c == 0 {
-                        layer = 0 // deep rear shadow volume behind boughs
-                        exposure = lightScore > 0.56 ? 1 : 0
-                    } else if lightScore > 0.62 {
-                        layer = 2 // sunlit top/left canopy clouds
-                        exposure = lightScore > 0.76 ? 3 : 2
-                    } else {
-                        layer = 1 // mid lush foliage volume
-                        exposure = lightScore > 0.45 ? 2 : 1
-                    }
-
-                    let baseSize: Float = depth == 1 ? 76 : depth == 2 ? 68 : 56
-                    let size = (baseSize + random.next() * 20) * profile.crownFullness
-                    let clusterBirth = min(172, max(28, birth * 0.62 + 10 + t * 26 + Float(layer) * 8 + random.next() * 24))
-                    let variant = random.next() > 0.5 ? 1 : 0
+                let upper = site.height > tallest * 0.76
+                let exposure = (upper ? 2 : 1) + (site.x < 0 ? 1 : 0)
+                let radius = site.radius * (0.96 + rng.next() * 0.08)
+                // A dark inner cushion sits behind each branch, a lit lobe at the tip.
+                for rear in [true, false] {
                     clusters.append(CrownCluster(
-                        branch: index,
-                        t: t,
-                        offset: jitter,
-                        size: size,
-                        birth: clusterBirth,
-                        layer: layer,
-                        exposure: exposure,
-                        variant: variant,
-                        phase: random.next() * 2 * .pi
+                        branch: index, t: rear ? 0.76 : 1, offset: rear ? V(0, 6) : .zero,
+                        size: radius * (rear ? 2.0 : 2.34), birth: birth + (rear ? 22 : 29),
+                        layer: rear ? 0 : (upper ? 2 : 1), exposure: rear ? 0 : exposure,
+                        variant: rng.next() > 0.5 ? 1 : 0, phase: rng.next() * 6
                     ))
                 }
-            }
-
-            // Lv.4+ blossoms & Lv.5 immature buds
-            if depth >= 2 && random.next() > 0.22 {
-                for _ in 0..<(depth == 3 ? 2 : 1) {
-                    let t = 0.55 + random.next() * 0.43
-                    let offset = V((random.next() - 0.5) * 14, (random.next() - 0.5) * 12)
-                    let size = 6.5 + random.next() * 4
-                    let flowerBirth = 152 + random.next() * 78
-                    let light = random.next() > 0.45
-                    let angle = random.next() * 2 * .pi
-                    flowers.append(Bloom(branch: index, t: t, offset: offset, size: size,
-                                         birth: flowerBirth, light: light, angle: angle))
-                    if random.next() > 0.46 {
-                        let budOffset = V((random.next() - 0.5) * 10, 5 + random.next() * 7)
-                        let budSize = 4.8 + random.next() * 2.4
-                        buds.append(Bloom(branch: index, t: t, offset: budOffset, size: budSize,
-                                          birth: 228 + random.next() * 46))
-                    }
+                // Blossoms open in small sprays, offset from the fruit-bearing centre.
+                let sideX = (rng.next() - 0.5) * radius * 0.9
+                for j in 0..<4 {
+                    let a = Float(j) * 2.4 + rng.next() * 0.42
+                    let d = (j == 0 ? 0 : 13 + rng.next() * 6)
+                    let offset = V(sideX + cos(a) * d, (sin(a) * d - 8) * profile.aspect)
+                    flowers.append(Bloom(branch: index, t: 1, offset: offset, size: 6.5 + rng.next() * 3.0,
+                                         birth: j == 0 ? 138 : 150 + rng.next() * 39, light: j == 1, angle: a))
                 }
+                buds.append(Bloom(branch: index, t: 1, offset: V(0, 8), size: 8 + rng.next() * 2, birth: 220 + rng.next() * 14))
             }
+            clusters.sort { $0.exposure < $1.exposure }
         }
     }
 
@@ -271,15 +205,15 @@ enum ForestTreeRenderer {
         private let lock = NSLock()
         private var storage: [String: Blueprint] = [:]
 
-        func blueprint(seed: Int, speciesId: String, isPrimary: Bool) -> Blueprint {
-            let key = "\(seed)|\(isPrimary ? "primary" : speciesId)"
+        func blueprint(seed: Int, speciesId: String) -> Blueprint {
+            let key = "\(seed)|\(speciesId)"
             lock.lock()
             if let cached = storage[key] {
                 lock.unlock()
                 return cached
             }
             lock.unlock()
-            let profile: TreeProfile = isPrimary ? .original : .species(speciesId)
+            let profile = TreeProfile.species(speciesId)
             let built = Blueprint(seed: seed, profile: profile)
             lock.lock()
             storage[key] = built
@@ -288,19 +222,41 @@ enum ForestTreeRenderer {
         }
     }
 
+    private struct TreePose {
+        let energy: Float
+        let zoom: Double
+        let live: [LiveBranch?]
+        let isPine: Bool
+        let wind: Float
+
+        // Both drawing and picking follow the same local anchors, including the
+        // smaller evergreen, which does not use the orchard branch layout.
+        func fruitPoint(slot: Int) -> CGPoint {
+            let i = max(0, slot) % 6
+            if isPine {
+                let sites: [V] = [V(-60, -67), V(52, -81), V(-32, -120), V(31, -143), V(-16, -181), V(2, -213)]
+                let p = sites[i]
+                return CGPoint(x: CGFloat(p.x + wind * 2), y: CGFloat(p.y))
+            }
+            let tip = live[i + 1]?.curve.end ?? live[0]?.curve.end ?? .zero
+            return CGPoint(x: CGFloat(tip.x + wind * 3.8), y: CGFloat(tip.y + 9))
+        }
+    }
+
     private static func evaluateLive(
         blueprint: Blueprint,
-        energyRaw: Int,
+        tree: ForestTreeInstance,
         wind: Float,
         time: Float
-    ) -> (energy: Float, zoom: Float, live: [LiveBranch?], minPt: V, maxPt: V) {
-        let amount = Float(max(0, energyRaw))
-        let energy = 24 + min(300, amount) * (276.0 / 300.0)
-        let zoom = (1.30 - smooth(0.05, 0.85, energy / 300) * 0.34) * 1.48
+    ) -> TreePose {
+        let energy = Float(min(300, max(0, tree.energy)))
+        if tree.speciesId == "christmas" {
+            return TreePose(energy: energy, zoom: 0.21 + 0.79 * Double(energy) / 300, live: [], isPine: true, wind: wind)
+        }
+        // Keep growing after the forks have formed. Cap the mature size for the desktop growth pulse.
+        let zoom = 0.93 + 0.32 * Double(smooth(86, 270, energy))
         var live: [LiveBranch?] = []
         live.reserveCapacity(blueprint.branches.count)
-        var minimum = V(-40, -200)
-        var maximum = V(40, -40)
 
         for branch in blueprint.branches {
             let fraction = smooth(branch.birth, branch.birth + branch.span, energy)
@@ -308,11 +264,11 @@ enum ForestTreeRenderer {
             var start = branch.curve.origin
             var angle: Float = 0
             if let parent = branch.parent {
-                guard let ancestor = live[parent], ancestor.growth >= branch.attachment * 0.9 else {
+                guard let ancestor = live[parent] else {
                     live.append(nil)
                     continue
                 }
-                start = ancestor.curve.at(min(1, branch.attachment / max(0.01, ancestor.growth))).point
+                start = ancestor.curve.at(branch.attachment).point
                 angle = ancestor.sway
             }
             let depth = Float(branch.depth)
@@ -325,12 +281,8 @@ enum ForestTreeRenderer {
             let thickness = fraction * (0.55 + 0.55 * smooth(0, 220, energy))
             live.append(LiveBranch(curve: curve, radii: branch.radii * thickness, growth: fraction,
                                    sway: angle, depth: branch.depth, phase: branch.phase))
-            if branch.depth > 0 {
-                minimum = V(min(minimum.x, end.x), min(minimum.y, end.y))
-                maximum = V(max(maximum.x, end.x), max(maximum.y, end.y))
-            }
         }
-        return (energy, zoom, live, minimum, maximum)
+        return TreePose(energy: energy, zoom: zoom, live: live, isPine: false, wind: wind)
     }
 
     static func fruitHitPoints(
@@ -343,17 +295,12 @@ enum ForestTreeRenderer {
         wind: Double = 0
     ) -> [(fruit: ForestFruitInstance, point: CGPoint)] {
         guard !ripeFruits.isEmpty else { return [] }
-        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
-        let eval = evaluateLive(blueprint: blueprint, energyRaw: tree.energy, wind: Float(wind), time: 0)
-        let width = max(120.0, Double(eval.maxPt.x - eval.minPt.x) * 0.55)
-        let top = abs(min(-180.0, Double(eval.minPt.y)))
-        let rootY = potted ? -78.0 : -2.0
-        let treeScale = sc * Double(eval.zoom)
+        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId)
+        let pose = evaluateLive(blueprint: blueprint, tree: tree, wind: Float(wind), time: 0)
+        let rootY = y + (potted ? -78.0 : -2.0) * sc
         return ripeFruits.map { f in
-            let off = ForestYardGeometry.fruitBranchOffsets[f.branchSlot % ForestYardGeometry.fruitBranchOffsets.count]
-            let fx = off.0 * width * 1.75 + wind * 14.0
-            let fy = off.1 * top * 1.15 - 12.0
-            return (f, CGPoint(x: x + fx * treeScale, y: y + rootY * sc + fy * treeScale))
+            let local = pose.fruitPoint(slot: f.branchSlot)
+            return (f, CGPoint(x: x + local.x * sc * pose.zoom, y: rootY + local.y * sc * pose.zoom))
         }
     }
 
@@ -366,8 +313,8 @@ enum ForestTreeRenderer {
         tree: ForestTreeInstance,
         potted: Bool
     ) -> Path {
-        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
-        let eval = evaluateLive(blueprint: blueprint, energyRaw: tree.energy, wind: 0, time: 0)
+        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId)
+        let eval = evaluateLive(blueprint: blueprint, tree: tree, wind: 0, time: 0)
         var path = Path()
 
         // 1. Smiling ceramic pot or soil mound
@@ -382,37 +329,41 @@ enum ForestTreeRenderer {
 
         // 2. Trunk & live botanical crown
         let rootY = y + (potted ? -78.0 : -2.0) * sc
-        let treeScale = sc * Double(eval.zoom)
-
-        if tree.stage <= 1 {
-            path.addEllipse(in: CGRect(
-                x: x - 46 * treeScale,
-                y: rootY - 98 * treeScale,
-                width: 92 * treeScale,
-                height: 104 * treeScale
-            ))
+        let treeScale = sc * eval.zoom
+        var crown = Path()
+        if eval.isPine {
+            let layers = Double(min(5, max(2, tree.stage)))
+            let tip = -43 - (1 - 1 / layers) * 171 - 100 * (1 - (1 - 1 / layers) * 0.22)
+            crown.addLines([CGPoint(x: -122, y: -27), CGPoint(x: -34, y: tip - 12),
+                            CGPoint(x: 34, y: tip - 12), CGPoint(x: 122, y: -27)])
+            crown.closeSubpath()
+            crown.addRect(CGRect(x: -18, y: -43, width: 36, height: 44))
         } else {
-            let trunkTopY = rootY + Double(eval.maxPt.y) * treeScale
-            let trunkH = max(24 * treeScale, rootY - trunkTopY + 8 * treeScale)
-            path.addRect(CGRect(
-                x: x - 24 * treeScale,
-                y: trunkTopY,
-                width: 48 * treeScale,
-                height: trunkH
-            ))
-
-            let crownMinX = x + (Double(eval.minPt.x) - 36.0) * treeScale
-            let crownMaxX = x + (Double(eval.maxPt.x) + 36.0) * treeScale
-            let crownMinY = rootY + (Double(eval.minPt.y) - 36.0) * treeScale
-            let crownMaxY = rootY + (Double(eval.maxPt.y) + 28.0) * treeScale
-            path.addEllipse(in: CGRect(
-                x: crownMinX,
-                y: crownMinY,
-                width: max(60 * treeScale, crownMaxX - crownMinX),
-                height: max(60 * treeScale, crownMaxY - crownMinY)
-            ))
+            var wood = Path()
+            for branch in eval.live.compactMap({ $0 }) {
+                let c = branch.curve
+                var limb = Path()
+                limb.move(to: CGPoint(x: CGFloat(c.origin.x), y: CGFloat(c.origin.y)))
+                limb.addQuadCurve(to: CGPoint(x: CGFloat(c.end.x), y: CGFloat(c.end.y)),
+                                  control: CGPoint(x: CGFloat(c.control.x), y: CGFloat(c.control.y)))
+                wood.addPath(limb.strokedPath(StrokeStyle(lineWidth: branch.depth == 0 ? 39 : 20, lineCap: .round)))
+                if tree.stage < 3 {
+                    crown.addEllipse(in: CGRect(x: CGFloat(c.end.x) - 36, y: CGFloat(c.end.y) - 32, width: 72, height: 56))
+                }
+            }
+            for cluster in blueprint.clusters {
+                guard let branch = eval.live[cluster.branch] else { continue }
+                let opening = smooth(cluster.birth, cluster.birth + 46, eval.energy)
+                guard opening > 0.04 else { continue }
+                let center = branch.curve.at(cluster.t).point + cluster.offset * opening
+                let rx = cluster.diameter(opening: opening, energy: eval.energy) * 0.43
+                let ry = rx * CGFloat(blueprint.profile.aspect)
+                crown.addEllipse(in: CGRect(x: CGFloat(center.x) - rx, y: CGFloat(center.y) - ry, width: 2 * rx, height: 2 * ry))
+            }
+            // Stroked outlines can wind opposite to ellipses and cancel taps at branch tips.
+            crown = crown.union(wood)
         }
-
+        path.addPath(crown, transform: CGAffineTransform(translationX: x, y: rootY).scaledBy(x: treeScale, y: treeScale))
         return path
     }
 
@@ -435,11 +386,11 @@ enum ForestTreeRenderer {
     ) {
         let resolvedFestival: XiaoyaActiveFestival = activeFestival != .none ? activeFestival : (christmasSeason ? .christmas : .none)
         let sp = tree.species
-        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId, isPrimary: tree.isPrimary)
+        let blueprint = BlueprintCache.shared.blueprint(seed: tree.seed, speciesId: tree.speciesId)
         let time = Float(timeSec.truncatingRemainder(dividingBy: 3600))
         let windF = Float(wind)
-        let eval = evaluateLive(blueprint: blueprint, energyRaw: tree.energy, wind: windF, time: time)
-        let growthNorm = Double(smooth(24, 285, eval.energy))
+        let eval = evaluateLive(blueprint: blueprint, tree: tree, wind: windF, time: time)
+        let growthNorm = Double(smooth(0, 230, eval.energy))
 
         var ctx = rawCtx
         ctx.translateBy(x: x, y: y)
@@ -474,13 +425,12 @@ enum ForestTreeRenderer {
         let rootY: CGFloat = potted ? -78 : -2
         var tCtx = ctx
         tCtx.translateBy(x: 0, y: rootY)
-        if tree.speciesId == "christmas" {
-            drawChristmasPineTree(in: tCtx, stage: tree.stage, energy: tree.energy, timeSec: timeSec, wind: wind, timeOfDay: timeOfDay)
+        tCtx.scaleBy(x: eval.zoom, y: eval.zoom)
+        if eval.isPine {
+            drawChristmasPineTree(in: tCtx, stage: tree.stage, timeSec: timeSec, wind: wind, timeOfDay: timeOfDay)
         } else {
-            tCtx.scaleBy(x: CGFloat(eval.zoom), y: CGFloat(eval.zoom))
-
             let foliageRamp = ForestPainterlyPalette.foliageRamp(speciesId: tree.speciesId, timeOfDay: timeOfDay)
-            let barkPalette = ForestPainterlyPalette.barkRibbons(timeOfDay: timeOfDay)
+            let barkPalette = ForestPainterlyPalette.barkRibbons(timeOfDay: timeOfDay, speciesId: sp.id)
             let crownSprites = ForestPainterlyAssetCache.shared.crownSprites(speciesId: tree.speciesId, timeOfDay: timeOfDay)
 
             // Back foliage layer (deep shaded crown volume behind wood)
@@ -510,14 +460,16 @@ enum ForestTreeRenderer {
 
             // Lv.4+ 5-petal blossoms
             let petal = rgbHex(sp.petalHex, fallback: 0xFFF1F2)
-            for bloom in blueprint.flowers {
+            let keepsBlossoms = tree.speciesId == "peach" || tree.speciesId == "cherry"
+            for bloom in blueprint.flowers where tree.stage >= 4 {
                 guard let branch = eval.live[bloom.branch] else { continue }
                 let opening = smooth(bloom.birth, bloom.birth + 22, eval.energy)
                 guard opening > 0.02 else { continue }
                 let position = branch.curve.at(bloom.t).point + bloom.offset
-                let opacity = Double(1 - smooth(255, 298, eval.energy) * blueprint.profile.flowerFade)
+                let opacity = Double(1 - smooth(220, 274, eval.energy) * (keepsBlossoms ? 0.48 : 1))
+                guard opacity > 0.01 else { continue }
                 let basePetal = blendHex(petal, 0xFFFFFF, bloom.light ? 0.45 : 0)
-                drawFlower(tCtx, position, radius: bloom.size * opening * blueprint.profile.flowerSize,
+                drawFlower(tCtx, position, radius: bloom.size * opening,
                            angle: bloom.angle + branch.sway * 2,
                            petal: basePetal, opacity: opacity * (timeOfDay == .night ? 0.78 : 1.0))
             }
@@ -530,7 +482,8 @@ enum ForestTreeRenderer {
                     guard opening > 0.04 else { continue }
                     let position = branch.curve.at(bud.t).point + V(bud.offset.x, bud.offset.y * opening)
                     drawFruitGlyph(in: tCtx, x: CGFloat(position.x), y: CGFloat(position.y), r: CGFloat(bud.size * opening),
-                                   shape: .round, color: hexColor(0x88CC5E), highlight: hexColor(0xE2F7A6))
+                                   shape: sp.shape, color: hexColor(0x88CC5E), highlight: hexColor(0xE2F7A6),
+                                   isApple: sp.id == "apple")
                 }
             }
 
@@ -544,7 +497,7 @@ enum ForestTreeRenderer {
                 )
             }
 
-            if eval.energy >= 24 {
+            if tree.stage >= 2 {
                 switch resolvedFestival {
                 case .christmas:
                     drawChristmasFruitTreeDecorations(
@@ -594,17 +547,13 @@ enum ForestTreeRenderer {
         }
 
         // Lv.6 Glowing Ripe Fruits swaying on branches
-        let width = max(120.0, Double(eval.maxPt.x - eval.minPt.x) * 0.55)
-        let top = abs(min(-180.0, Double(eval.minPt.y)))
-        let fruitRadius: CGFloat = potted ? 12.0 : 10.5
+        let fruitRadius: CGFloat = potted ? 14 : 12.5
         for f in ripeFruits {
-            let off = ForestYardGeometry.fruitBranchOffsets[f.branchSlot % ForestYardGeometry.fruitBranchOffsets.count]
+            let point = eval.fruitPoint(slot: f.branchSlot)
             let phase = Double(f.branchSlot)
-            let fx = CGFloat(off.0 * width * 1.75 + wind * 14.0)
-            let fy = CGFloat(off.1 * top * 1.15 - 12.0)
             let pulse = 0.5 + 0.5 * sin(timeSec * 2.6 + phase * 1.3)
             let rot = wind * 0.09 + sin(timeSec * 2.1 + phase) * 0.05
-            drawFruitGlyph(in: tCtx, x: fx, y: fy, r: fruitRadius, species: sp, rotation: rot, glow: pulse)
+            drawFruitGlyph(in: tCtx, x: point.x, y: point.y, r: fruitRadius, species: sp, rotation: rot, glow: pulse)
         }
 
         if activePestCount > 0 && tree.isPrimary {
@@ -648,27 +597,18 @@ enum ForestTreeRenderer {
     // MARK: - Painterly Planting Bed, Root Flare & Bark
 
     private static func drawSoftPlantingMound(_ ctx: GraphicsContext, timeOfDay: ForestTimeOfDay) {
-        let soilOuter: Color
-        let soilInner: Color
-        let rimStroke: Color
-        switch timeOfDay {
-        case .night:
-            soilOuter = ForestRGBA(hex: 0x3D3E36, alpha: 0.78).swiftUIColor
-            soilInner = ForestRGBA(hex: 0x2B2C27, alpha: 0.86).swiftUIColor
-            rimStroke = ForestRGBA(hex: 0x525948, alpha: 0.45).swiftUIColor
-        case .sunset:
-            soilOuter = ForestRGBA(hex: 0x9C754A, alpha: 0.80).swiftUIColor
-            soilInner = ForestRGBA(hex: 0x6E4C30, alpha: 0.86).swiftUIColor
-            rimStroke = ForestRGBA(hex: 0x7A5738, alpha: 0.45).swiftUIColor
-        default:
-            soilOuter = ForestRGBA(hex: 0xA48758, alpha: 0.76).swiftUIColor
-            soilInner = ForestRGBA(hex: 0x755738, alpha: 0.82).swiftUIColor
-            rimStroke = ForestRGBA(hex: 0x7E6A42, alpha: 0.42).swiftUIColor
-        }
-        let ring = Path(ellipseIn: CGRect(x: -54, y: -16, width: 108, height: 36))
-        ctx.fill(ring, with: .color(soilOuter))
-        ctx.stroke(ring, with: .color(rimStroke), lineWidth: 1.8)
-        ctx.fill(Path(ellipseIn: CGRect(x: -42, y: -12, width: 84, height: 26)), with: .color(soilInner))
+        let palette = ForestPainterlyPalette.forTimeOfDay(timeOfDay)
+        let bark = ForestPainterlyPalette.barkRibbons(timeOfDay: timeOfDay)
+        let turf = Path(ellipseIn: CGRect(x: -46, y: -12, width: 92, height: 29))
+        ctx.fill(turf, with: .linearGradient(
+            Gradient(colors: [palette.meadowGradient[4].1.swiftUIColor, palette.meadowGradient[2].1.swiftUIColor]),
+            startPoint: CGPoint(x: 0, y: -10), endPoint: CGPoint(x: 0, y: 16)
+        ))
+        let earth = Path(ellipseIn: CGRect(x: -33, y: -10, width: 66, height: 21))
+        ctx.fill(earth, with: .linearGradient(
+            Gradient(colors: [bark[0].swiftUIColor, bark[3].swiftUIColor]),
+            startPoint: CGPoint(x: 2, y: -10), endPoint: CGPoint(x: -3, y: 14)
+        ))
     }
 
     private static func drawRootFlare(_ ctx: GraphicsContext, energy: Float, barkPalette: [ForestRGBA]) {
@@ -833,7 +773,8 @@ enum ForestTreeRenderer {
 
             let spriteIdx = min(sprites.count - 1, max(0, cluster.exposure * 2 + cluster.variant))
             let cgSprite = sprites[spriteIdx]
-            let drawSize = CGFloat(cluster.size * (0.36 + 0.64 * opening))
+            let drawSize = cluster.diameter(opening: opening, energy: energy)
+            let height = drawSize * CGFloat(blueprint.profile.aspect)
             let cx = CGFloat(anchor.x + swayX)
             let cy = CGFloat(anchor.y + swayY)
 
@@ -841,7 +782,7 @@ enum ForestTreeRenderer {
             local.opacity *= Double(min(1.0, opening * 1.15))
             local.draw(
                 Image(decorative: cgSprite, scale: 1.0),
-                in: CGRect(x: cx - drawSize * 0.5, y: cy - drawSize * 0.5, width: drawSize, height: drawSize)
+                in: CGRect(x: cx - drawSize * 0.5, y: cy - height * 0.5, width: drawSize, height: height)
             )
         }
     }
@@ -856,26 +797,25 @@ enum ForestTreeRenderer {
         wind: Float,
         time: Float
     ) {
-        let rampIdx = layer == 0 ? 3 : layer == 1 ? 7 : 10
+        let rampIdx = layer == 0 ? 3 : layer == 1 ? 6 : 8
         let leafColor = ramp[min(rampIdx, ramp.count - 1)].swiftUIColor
         let veinColor = ramp[min(ramp.count - 1, rampIdx + 2)].withAlpha(0.36).swiftUIColor
 
-        // As full gouache crown clusters bloom, keep delicate sprigs subtle on outer silhouette
-        let matureFade: Float = 1.0 - smooth(135, 240, energy) * 0.45
+        // Young shoots give way to the painted leaf masses.
+        let matureFade: Float = 1 - smooth(75, 129, energy)
+        guard matureFade > 0.01 else { return }
 
         for leaf in blueprint.leaves where leaf.layer == layer {
             guard let branch = live[leaf.branch] else { continue }
             let opening = smooth(leaf.birth, leaf.birth + 12, energy)
-            let alpha = leaf.cotyledon ? 1 - smooth(85, 145, energy) : matureFade
+            let alpha = leaf.cotyledon ? 1 - smooth(60, 110, energy) : matureFade * min(1, branch.growth * 3)
             guard opening > 0.03, alpha > 0.04 else { continue }
             let (point, angle) = branch.curve.at(leaf.t)
             let flutter = sin(time * 2.5 + leaf.birth) * 0.06 * abs(wind + 0.3)
             var local = context
             local.translateBy(x: CGFloat(point.x), y: CGFloat(point.y))
             local.rotate(by: .radians(Double(angle + leaf.angle + flutter)))
-            if !leaf.cotyledon {
-                local.scaleBy(x: CGFloat(blueprint.profile.leafLength), y: CGFloat(blueprint.profile.leafWidth))
-            }
+            local.scaleBy(x: CGFloat(blueprint.profile.leafLength), y: CGFloat(blueprint.profile.leafWidth))
             let size = CGFloat(leaf.size * opening)
             let outline = Path { path in
                 path.move(to: .zero)
@@ -885,9 +825,12 @@ enum ForestTreeRenderer {
                               control2: CGPoint(x: size * 0.38, y: size * 0.50))
                 path.closeSubpath()
             }
-            local.fill(outline, with: .color(leafColor.opacity(Double(alpha))))
+            local.opacity *= Double(alpha)
+            let shade = ramp[leaf.cotyledon ? 3 : max(0, rampIdx - 3)].swiftUIColor
+            local.fill(outline, with: .linearGradient(Gradient(colors: [shade, leafColor]),
+                        startPoint: .zero, endPoint: CGPoint(x: size * 1.3, y: -size * 0.15)))
             let vein = Path { $0.addLines([CGPoint(x: size * 0.16, y: 0), CGPoint(x: size * 1.04, y: 0)]) }
-            local.stroke(vein, with: .color(veinColor.opacity(Double(alpha))), lineWidth: max(0.75, size * 0.055))
+            local.stroke(vein, with: .color(veinColor), lineWidth: max(0.75, size * 0.055))
         }
     }
 
@@ -896,103 +839,119 @@ enum ForestTreeRenderer {
     private static func drawChristmasPineTree(
         in rawCtx: GraphicsContext,
         stage: Int,
-        energy: Int,
         timeSec: Double,
         wind: Double,
         timeOfDay: ForestTimeOfDay
     ) {
         let ctx = rawCtx
-        let growth = min(1.0, max(0.28, Double(energy + 45) / 345.0))
         let sway = CGFloat(wind * 4.0)
         let ramp = ForestPainterlyPalette.foliageRamp(speciesId: "christmas", timeOfDay: timeOfDay)
         let bark = ForestPainterlyPalette.barkRibbons(timeOfDay: timeOfDay)
-
-        // Painterly 3-band trunk
-        let trunkH = CGFloat(38 + growth * 28)
-        let trunkW = CGFloat(14 + growth * 12)
-        let trunk = Path(roundedRect: CGRect(x: -trunkW * 0.5, y: -trunkH, width: trunkW, height: trunkH + 4), cornerRadius: 4)
+        let trunk = Path { p in
+            p.move(to: CGPoint(x: -16, y: 1))
+            p.addQuadCurve(to: CGPoint(x: -9, y: -67), control: CGPoint(x: -10, y: -18))
+            p.addLine(to: CGPoint(x: 9, y: -67))
+            p.addQuadCurve(to: CGPoint(x: 16, y: 1), control: CGPoint(x: 10, y: -16))
+            p.addQuadCurve(to: CGPoint(x: -16, y: 1), control: CGPoint(x: 0, y: 6))
+        }
         ctx.fill(trunk, with: .linearGradient(
             Gradient(colors: [bark[4].swiftUIColor, bark[2].swiftUIColor, bark[0].swiftUIColor]),
-            startPoint: CGPoint(x: -trunkW * 0.5, y: 0),
-            endPoint: CGPoint(x: trunkW * 0.5, y: 0)
+            startPoint: CGPoint(x: -13, y: -26), endPoint: CGPoint(x: 12, y: -22)
         ))
 
-        // Layered gouache evergreen tiers (2 tiers at Lv.1 -> 5 lush tiers at Lv.6)
-        let tierCount = min(5, max(2, stage))
-        let totalH = CGFloat(92 + growth * 145)
-        let baseW = CGFloat(46 + growth * 70)
-        let pineSun = ramp[9].swiftUIColor
-        let pineMid = ramp[5].swiftUIColor
-        let pineDeep = ramp[1].swiftUIColor
-        let pineTip = ramp[11].swiftUIColor
-        let nightBoost = (timeOfDay == .night || timeOfDay == .sunset) ? 1.35 : 1.0
+        let tiers = min(5, max(2, stage))
+        let snow = timeOfDay == .night ? hexColor(0xC8DBEE) : hexColor(0xFFFEF6)
+        let snowShade = timeOfDay == .night ? hexColor(0x7594B3) : hexColor(0xBADADB)
+        let lamps = [hexColor(0xFFD579), hexColor(0xFF8C78), hexColor(0xFFF4C6)]
+        var tip = CGPoint.zero
+        for index in 0..<tiers {
+            let f = CGFloat(index) / CGFloat(tiers)
+            let base = -43 - f * 171
+            let height = 100 * (1 - f * 0.22)
+            let w = 116 * (1 - f * 0.62)
+            let x = sway * (0.25 + f * 0.75)
+            tip = CGPoint(x: x, y: base - height)
 
-        for i in 0..<tierCount {
-            let frac = CGFloat(i) / CGFloat(max(1, tierCount))
-            let bottomY = -trunkH * 0.65 - frac * (totalH * 0.72)
-            let topY = bottomY - (totalH * 0.42) * (1.0 - frac * 0.22)
-            let halfW = baseW * (1.0 - frac * 0.62)
-            let xOff = sway * (0.25 + frac * 0.75)
-
+            // The branches curl up at the ends. Each tier casts a cool shadow on the one below.
+            func edge(_ u: CGFloat) -> CGPoint {
+                CGPoint(x: x + w * u, y: base + 10 - 14 * u * u + 2 * sin(8 * u + f * 10))
+            }
+            let count = max(5, Int(w / 10))
             var tier = Path()
-            tier.move(to: CGPoint(x: xOff, y: topY))
-            tier.addQuadCurve(to: CGPoint(x: xOff + halfW, y: bottomY), control: CGPoint(x: xOff + halfW * 0.48, y: (topY + bottomY) * 0.56))
-            tier.addQuadCurve(to: CGPoint(x: xOff, y: bottomY + 10), control: CGPoint(x: xOff + halfW * 0.45, y: bottomY + 12))
-            tier.addQuadCurve(to: CGPoint(x: xOff - halfW, y: bottomY), control: CGPoint(x: xOff - halfW * 0.45, y: bottomY + 12))
-            tier.addQuadCurve(to: CGPoint(x: xOff, y: topY), control: CGPoint(x: xOff - halfW * 0.48, y: (topY + bottomY) * 0.56))
+            tier.move(to: tip)
+            tier.addQuadCurve(to: edge(-1), control: CGPoint(x: x - 0.42 * w, y: base - 0.31 * height))
+            for i in 0..<count {
+                let u = -1 + 2 * CGFloat(i + 1) / CGFloat(count)
+                let middle = edge(u - 1 / CGFloat(count))
+                tier.addQuadCurve(to: edge(u), control: CGPoint(x: middle.x, y: middle.y - 9))
+            }
+            tier.addQuadCurve(to: tip, control: CGPoint(x: x + 0.46 * w, y: base - 0.35 * height))
             tier.closeSubpath()
-
-            // Diagonal upper-left sunlit gouache gradient
+            var shade = ctx
+            shade.translateBy(x: 2, y: 5)
+            shade.fill(tier, with: .color(ramp[0].swiftUIColor.opacity(0.35)))
             ctx.fill(tier, with: .linearGradient(
-                Gradient(colors: [pineSun, pineMid, pineDeep]),
-                startPoint: CGPoint(x: xOff - halfW * 0.65, y: topY),
-                endPoint: CGPoint(x: xOff + halfW * 0.65, y: bottomY + 10)
+                Gradient(colors: [ramp[9].swiftUIColor, ramp[5].swiftUIColor, ramp[1].swiftUIColor]),
+                startPoint: CGPoint(x: x - w * 0.64, y: tip.y + 15),
+                endPoint: CGPoint(x: x + w * 0.49, y: base + 8)
             ))
 
-            // Hand-painted pine-needle tuft brushwork along tier skirt
-            let tuftCount = max(5, Int(halfW / 9))
-            for t in 0..<tuftCount {
-                let u = CGFloat(t) / CGFloat(max(1, tuftCount - 1)) * 2.0 - 1.0
-                let tx = xOff + u * halfW * 0.88
-                let ty = bottomY + (1.0 - abs(u)) * 8.0
-                let tuftColor = u < -0.1 ? pineTip.opacity(0.65) : (u < 0.35 ? pineMid.opacity(0.75) : pineDeep.opacity(0.72))
-                var stroke = Path()
-                stroke.move(to: CGPoint(x: tx - u * 4, y: ty - 10))
-                stroke.addQuadCurve(to: CGPoint(x: tx + u * 5, y: ty + 3), control: CGPoint(x: tx + u * 1.5, y: ty - 3))
-                ctx.stroke(stroke, with: .color(tuftColor), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+            // Group the needles in small fans, with a broken snow ledge above them.
+            for i in 0...count {
+                let u = -1 + 2 * CGFloat(i) / CGFloat(count)
+                let end = edge(u)
+                let fork = CGPoint(x: end.x - u * 18, y: end.y - 24 - 4 * cos(u * 9))
+                var sprig = Path()
+                sprig.move(to: fork)
+                sprig.addQuadCurve(to: end, control: CGPoint(x: end.x - 6, y: end.y - 8))
+                sprig.addQuadCurve(to: fork, control: CGPoint(x: end.x + 9, y: end.y - 9))
+                let tone = (u < -0.2 ? 7 : u < 0.35 ? 5 : 3) + (i % 2)
+                ctx.fill(sprig, with: .color(ramp[tone].swiftUIColor))
+                var needles = Path()
+                for k in [-1, 1] {
+                    needles.move(to: fork)
+                    needles.addLine(to: CGPoint(x: end.x + CGFloat(k) * 5, y: end.y - 3))
+                }
+                ctx.stroke(needles, with: .color(ramp[tone + 1].swiftUIColor.opacity(0.8)),
+                           style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                guard stage >= 2, (i + index) % 4 != 2 else { continue }
+                let capX = end.x - u * 10
+                let capY = end.y - 12
+                let cap = Path { p in
+                    p.move(to: CGPoint(x: capX - 11, y: capY))
+                    p.addCurve(to: CGPoint(x: capX + 10, y: capY - 1),
+                               control1: CGPoint(x: capX - 7, y: capY - 8),
+                               control2: CGPoint(x: capX + 6, y: capY - 7))
+                    p.addQuadCurve(to: CGPoint(x: capX - 11, y: capY), control: CGPoint(x: capX + 5, y: capY + 5))
+                }
+                ctx.fill(cap, with: .linearGradient(
+                    Gradient(colors: [snow, snowShade]), startPoint: CGPoint(x: capX, y: capY - 4),
+                    endPoint: CGPoint(x: capX + 1, y: capY + 3)
+                ))
             }
 
-            // Soft painterly snow frosting on tips (Lv.2+)
-            if stage >= 2 {
-                var snow = Path()
-                snow.move(to: CGPoint(x: xOff - halfW * 0.90, y: bottomY + 1))
-                snow.addQuadCurve(to: CGPoint(x: xOff + halfW * 0.90, y: bottomY + 1), control: CGPoint(x: xOff, y: bottomY + 11))
-                ctx.stroke(snow, with: .color(Color(red: 0.96, green: 0.98, blue: 1.0).opacity(timeOfDay == .night ? 0.54 : 0.72)), style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
-            }
-
-            // Warm twinkling fairy lights & glass baubles (Lv.3+)
             if stage >= 3 {
-                let bulbs = max(2, 5 - i)
-                let colors: [Color] = [hexColor(0xFDE047), hexColor(0xF87171), hexColor(0x60A5FA), hexColor(0xF9A8D4)]
-                for b in 0..<bulbs {
-                    let bf = (CGFloat(b) + 0.5) / CGFloat(bulbs)
-                    let bx = xOff - halfW * 0.68 + bf * halfW * 1.36
-                    let by = bottomY - 4 + sin(bf * .pi) * 6
-                    let pulse = 0.55 + 0.45 * sin(timeSec * 3.6 + Double(i * 3 + b) * 1.3)
-                    let col = colors[(i + b) % colors.count]
-                    oval(ctx, at: CGPoint(x: bx, y: by), rx: 8.5 * CGFloat(nightBoost), ry: 8.5 * CGFloat(nightBoost), color: col.opacity(min(0.48, 0.24 * pulse * nightBoost)))
-                    oval(ctx, at: CGPoint(x: bx, y: by), rx: 4.2, ry: 4.2, color: col)
-                    oval(ctx, at: CGPoint(x: bx - 1.2, y: by - 1.2), rx: 1.3, ry: 1.3, color: .white.opacity(0.85))
+                let count = max(2, 5 - index)
+                for i in 0..<count {
+                    let u = 1.4 * (CGFloat(i) + 0.5) / CGFloat(count) - 0.7
+                    let pt = CGPoint(x: x + u * w, y: base + 2 - u * u * 12)
+                    let pulse = 0.5 + 0.5 * sin(timeSec * 2.7 + Double(index * 3 + i) * 1.3)
+                    let col = lamps[(i + index) % lamps.count]
+                    oval(ctx, at: pt, rx: 3.1, ry: 3.7, color: col.opacity(0.78 + pulse * 0.22))
+                    oval(ctx, at: CGPoint(x: pt.x - 0.8, y: pt.y - 0.9), rx: 1.5, ry: 1.5, color: .white.opacity(0.52 + pulse * 0.44))
                 }
             }
         }
 
-        // Glowing golden 5-point star topper (Lv.4+)
         if stage >= 4 {
-            let starY = -trunkH * 0.65 - CGFloat(tierCount - 1) / CGFloat(max(1, tierCount)) * (totalH * 0.72) - (totalH * 0.42) * (1.0 - CGFloat(tierCount - 1) / CGFloat(max(1, tierCount)) * 0.22) - 4
             let pulse = 0.7 + 0.3 * sin(timeSec * 3.0)
-            oval(ctx, at: CGPoint(x: sway, y: starY), rx: 24 * CGFloat(nightBoost), ry: 24 * CGFloat(nightBoost), color: hexColor(0xFDE047).opacity(min(0.55, 0.34 * pulse * nightBoost)))
-            drawFruitGlyph(in: ctx, x: sway, y: starY, r: 14, shape: .star, color: hexColor(0xF59E0B), highlight: hexColor(0xFEF08A), glow: pulse)
+            let star = CGPoint(x: tip.x, y: tip.y - 4)
+            let light = hexColor(0xFFDA6F).opacity(0.43 * pulse)
+            let radius: CGFloat = timeOfDay == .night ? 36 : 28
+            ctx.fill(Path(ellipseIn: CGRect(x: star.x - radius, y: star.y - radius, width: radius * 2, height: radius * 2)),
+                     with: .radialGradient(Gradient(colors: [light, .clear]), center: star, startRadius: 3, endRadius: radius))
+            drawFruitGlyph(in: ctx, x: star.x, y: star.y, r: 14, shape: .star, color: hexColor(0xF59E0B),
+                           highlight: hexColor(0xFEF08A), glow: pulse)
         }
     }
 
@@ -1139,38 +1098,36 @@ enum ForestTreeRenderer {
         timeSec: Double,
         timeOfDay: ForestTimeOfDay
     ) {
-        let branches = live.compactMap { $0 }.filter { $0.depth >= 1 }
-        guard !branches.isEmpty else { return }
-        let count = min(stage >= 5 ? 8 : 5, branches.count)
-        let step = max(1, branches.count / count)
-        var drawn = 0
-        for idx in Swift.stride(from: 0, to: branches.count, by: step) {
-            guard drawn < count else { break }
-            let br = branches[idx]
-            let pt = br.curve.at(drawn.isMultiple(of: 2) ? 0.72 : 0.86).point
-            let kx = CGFloat(pt.x)
-            let ky = CGFloat(pt.y) + 4.0
-            let pulse = 0.5 + 0.5 * sin(timeSec * 2.4 + Double(drawn) * 1.1)
-            let r: CGFloat = stage >= 5 ? 6.2 : 4.8
-            drawFruitGlyph(
-                in: ctx,
-                x: kx,
-                y: ky,
-                r: r,
-                shape: .kumquat,
-                color: hexColor(0xF59E0B),
-                highlight: hexColor(0xFDE047),
-                glow: timeOfDay == .night ? pulse * 0.8 : pulse * 0.4
-            )
-            // Tiny auspicious crimson lucky ribbon on select kumquat twigs
-            if drawn % 3 == 0 {
-                let sway = CGFloat(sin(timeSec * 3.0 + Double(drawn)) * 2.2)
-                var rib = Path()
-                rib.move(to: CGPoint(x: kx + 4, y: ky - 5))
-                rib.addQuadCurve(to: CGPoint(x: kx + 6 + sway, y: ky + 11), control: CGPoint(x: kx + 5 + sway * 0.4, y: ky + 3))
-                ctx.stroke(rib, with: .color(Color(red: 0.88, green: 0.18, blue: 0.22).opacity(0.90)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+        // Keep the ribbons distinct from collectible kumquats, even at small sizes.
+        let red = hexColor(timeOfDay == .night ? 0xCF4142 : 0xE44332)
+        let branches = live.compactMap { $0 }.filter { $0.depth == 1 && $0.growth > 0.5 }
+        for side: Float in [-1, 1] {
+            guard stage >= 4 || side < 0,
+                  let branch = branches.first(where: { $0.curve.end.x * side > 12 }) else { continue }
+            let pt = branch.curve.at(side < 0 ? 0.76 : 0.93).point
+            var knot = ctx
+            knot.translateBy(x: CGFloat(pt.x), y: CGFloat(pt.y))
+            knot.rotate(by: .radians(0.13 * sin(timeSec * 1.7 + Double(branch.phase))))
+            for dir: CGFloat in [-1, 1] {
+                let length: CGFloat = dir < 0 ? 16 : 21
+                let silk = Path { p in
+                    p.move(to: CGPoint(x: 0, y: 0))
+                    p.addQuadCurve(to: CGPoint(x: 6 * dir, y: length),
+                                   control: CGPoint(x: 1 * dir, y: length * 0.66))
+                    p.addLine(to: CGPoint(x: 10 * dir, y: length - 2))
+                    p.addQuadCurve(to: CGPoint(x: 2 * dir, y: 0),
+                                   control: CGPoint(x: 5 * dir, y: length * 0.5))
+                }
+                knot.fill(silk, with: .color(dir < 0 ? hexColor(0xAC2A29) : red))
+                let loop = Path { p in
+                    p.move(to: .zero)
+                    p.addCurve(to: CGPoint(x: 0, y: 2), control1: CGPoint(x: dir * 13, y: -12),
+                               control2: CGPoint(x: dir * 12, y: 6))
+                }
+                knot.stroke(loop, with: .color(red), lineWidth: 3.2)
             }
-            drawn += 1
+            knot.fill(Path(roundedRect: CGRect(x: -2, y: -2, width: 4, height: 6), cornerRadius: 1),
+                      with: .color(hexColor(0xFFCD62)))
         }
     }
 
@@ -1323,44 +1280,90 @@ enum ForestTreeRenderer {
             rimB = ForestRGBA(hex: 0xE7C69D)
         }
 
+        let night = timeOfDay == .night
+        let shade = hexColor(night ? 0x333951 : 0x945637)
+        let glint = Color.white.opacity(night ? 0.32 : 0.72)
+        let edge = shade.opacity(0.32)
+        let foot = Path(roundedRect: CGRect(x: -60, y: 75, width: 120, height: 15), cornerRadius: 7)
+        oval(potCtx, at: CGPoint(x: 3, y: 89), rx: 61, ry: 5, color: shade.opacity(0.22))
+        potCtx.fill(foot, with: .linearGradient(
+            Gradient(colors: [bodyB.swiftUIColor, bodyA.swiftUIColor, bodyB.swiftUIColor, shade]),
+            startPoint: CGPoint(x: -60, y: 76), endPoint: CGPoint(x: 60, y: 92)
+        ))
+        potCtx.stroke(foot, with: .color(edge), lineWidth: 1.5)
+
+        // The glaze has a broad reflection on the left and a narrow one along the shaded edge.
         var pot = Path()
-        pot.move(to: CGPoint(x: -90, y: 4))
-        pot.addQuadCurve(to: CGPoint(x: -68, y: 86), control: CGPoint(x: -92, y: 68))
-        pot.addLine(to: CGPoint(x: 68, y: 86))
-        pot.addQuadCurve(to: CGPoint(x: 90, y: 4), control: CGPoint(x: 92, y: 68))
+        pot.move(to: CGPoint(x: -90, y: 1))
+        pot.addCurve(to: CGPoint(x: -53, y: 81), control1: CGPoint(x: -89, y: 51), control2: CGPoint(x: -79, y: 77))
+        pot.addQuadCurve(to: CGPoint(x: 53, y: 81), control: CGPoint(x: 0, y: 88))
+        pot.addCurve(to: CGPoint(x: 90, y: 1), control1: CGPoint(x: 79, y: 77), control2: CGPoint(x: 89, y: 51))
         pot.closeSubpath()
         potCtx.fill(pot, with: .linearGradient(
-            Gradient(colors: [bodyA.swiftUIColor, bodyB.swiftUIColor]),
-            startPoint: CGPoint(x: -86, y: 0),
-            endPoint: CGPoint(x: 96, y: 86)
+            Gradient(colors: [
+                bodyB.swiftUIColor, rimA.swiftUIColor, bodyA.swiftUIColor, bodyA.swiftUIColor,
+                rimB.swiftUIColor, bodyB.swiftUIColor, rimB.swiftUIColor,
+            ]),
+            startPoint: CGPoint(x: -90, y: 22), endPoint: CGPoint(x: 88, y: 39)
         ))
-        potCtx.stroke(pot, with: .color(ForestRGBA(hex: 0x7C5B3E, alpha: 0.24).swiftUIColor), lineWidth: 1.4)
+        potCtx.fill(pot, with: .linearGradient(
+            Gradient(stops: [
+                .init(color: shade.opacity(0.41), location: 0),
+                .init(color: shade.opacity(0.06), location: 0.22),
+                .init(color: .clear, location: 0.50),
+                .init(color: shade.opacity(0.24), location: 1),
+            ]),
+            startPoint: CGPoint(x: 0, y: 10), endPoint: CGPoint(x: 0, y: 85)
+        ))
+        potCtx.stroke(pot, with: .color(edge), lineWidth: 1.4)
+        let sheen = Path { p in
+            p.move(to: CGPoint(x: -72, y: 25))
+            p.addQuadCurve(to: CGPoint(x: -62, y: 62), control: CGPoint(x: -71, y: 51))
+            p.addQuadCurve(to: CGPoint(x: -65, y: 25), control: CGPoint(x: -64, y: 46))
+        }
+        potCtx.fill(sheen, with: .color(glint))
+        oval(potCtx, at: CGPoint(x: -58, y: 65), rx: 2.9, ry: 2.2, color: glint)
 
-        // Soft upper-left ceramic glaze highlight
-        var sheen = Path()
-        sheen.move(to: CGPoint(x: -68, y: 18))
-        sheen.addQuadCurve(to: CGPoint(x: -54, y: 68), control: CGPoint(x: -70, y: 45))
-        potCtx.stroke(sheen, with: .color(.white.opacity(timeOfDay == .night ? 0.16 : 0.42)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-
-        let rim = Path(roundedRect: CGRect(x: -98, y: -14, width: 196, height: 26), cornerRadius: 13)
+        // Curved rolled rim with a recessed bed of soil at trunk height.
+        let rim = Path(roundedRect: CGRect(x: -98, y: -13, width: 196, height: 29), cornerRadius: 14)
         potCtx.fill(rim, with: .linearGradient(
-            Gradient(colors: [rimA.swiftUIColor, rimB.swiftUIColor]),
-            startPoint: CGPoint(x: -98, y: -14),
-            endPoint: CGPoint(x: 98, y: 12)
+            Gradient(colors: [rimB.swiftUIColor, rimA.swiftUIColor, bodyA.swiftUIColor, rimB.swiftUIColor, bodyB.swiftUIColor]),
+            startPoint: CGPoint(x: -98, y: -8), endPoint: CGPoint(x: 98, y: 9)
         ))
-        potCtx.stroke(rim, with: .color(ForestRGBA(hex: 0x7C5B3E, alpha: 0.20).swiftUIColor), lineWidth: 1.2)
+        potCtx.stroke(rim, with: .color(edge), lineWidth: 1.4)
+        oval(potCtx, at: CGPoint(x: 0, y: -10), rx: 95, ry: 16.5, color: rimA.swiftUIColor)
+        let bed = Path(ellipseIn: CGRect(x: -81, y: -23, width: 162, height: 24))
+        potCtx.fill(bed, with: .linearGradient(
+            Gradient(colors: [hexColor(0x492E24), hexColor(night ? 0x665056 : 0x956044), hexColor(0x543627)]),
+            startPoint: CGPoint(x: 0, y: -23), endPoint: CGPoint(x: 1, y: 0)
+        ))
+        potCtx.stroke(bed, with: .color(shade.opacity(0.6)), lineWidth: 2)
+        oval(potCtx, at: CGPoint(x: 9, y: -9), rx: 36, ry: 6, color: hexColor(0x311C16).opacity(0.42))
+        for (px, py, radius) in [(-62.0, -9.0, 4.0), (-44, -14, 6), (-32, -7, 3), (55, -9, 5)] {
+            oval(potCtx, at: CGPoint(x: px, y: py), rx: radius, ry: 2.1, color: hexColor(0xF3B876).opacity(night ? 0.21 : 0.44))
+        }
+        var lip = Path()
+        lip.move(to: CGPoint(x: -90, y: -8))
+        lip.addQuadCurve(to: CGPoint(x: -37, y: 4), control: CGPoint(x: -83, y: 1))
+        potCtx.stroke(lip, with: .color(glint), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
 
-        let face = timeOfDay == .night ? hexColor(0x3B3438) : hexColor(0x5A3F2D)
-        for side in [-1.0, 1.0] {
-            oval(potCtx, at: CGPoint(x: side * 26, y: 44), rx: 4.5, ry: 4.5, color: face)
-            oval(potCtx, at: CGPoint(x: side * 42, y: 51), rx: 9, ry: 5.5, color: hexColor(0xF4987E).opacity(timeOfDay == .night ? 0.28 : 0.42))
+        let face = hexColor(night ? 0x352F3B : 0x503126)
+        for side: CGFloat in [-1, 1] {
+            oval(potCtx, at: CGPoint(x: side * 25, y: 43), rx: 4.9, ry: 5.7, color: face)
+            oval(potCtx, at: CGPoint(x: side * 25 - 1.2, y: 41.4), rx: 1.65, ry: 1.65, color: .white.opacity(0.89))
+            let blush = Path(ellipseIn: CGRect(x: side * 41 - 11, y: 45, width: 22, height: 13))
+            potCtx.fill(blush, with: .radialGradient(
+                Gradient(colors: [hexColor(0xF4836B).opacity(night ? 0.41 : 0.67), .clear]),
+                center: CGPoint(x: side * 41, y: 51.5), startRadius: 1, endRadius: 12
+            ))
         }
         var smile = Path()
         smile.move(to: CGPoint(x: -10, y: 49))
-        smile.addQuadCurve(to: CGPoint(x: 10, y: 49), control: CGPoint(x: 0, y: 60))
-        potCtx.stroke(smile, with: .color(face), style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
-        oval(potCtx, at: CGPoint(x: 0, y: -10), rx: 78, ry: 13, color: hexColor(0x7E593E))
-        oval(potCtx, at: CGPoint(x: 0, y: -8), rx: 64, ry: 8, color: hexColor(0x684730))
+        smile.addCurve(to: CGPoint(x: 10, y: 49), control1: CGPoint(x: -6, y: 58), control2: CGPoint(x: 6, y: 58))
+        potCtx.stroke(smile, with: .color(face), style: StrokeStyle(lineWidth: 3.6, lineCap: .round))
+
+        // Festival ribbons sit on the front of the rim, clear of the soil.
+        potCtx.translateBy(x: 0, y: 7)
 
         if christmasSeason {
             // Cozy warm-crimson Christmas ribbon along the ceramic rim (keeps smiling face clear)
@@ -1465,15 +1468,30 @@ enum ForestTreeRenderer {
         petal: Color,
         opacity: Double
     ) {
+        guard radius > 0.18, opacity > 0.025 else { return }
         var local = context
         local.translateBy(x: CGFloat(point.x), y: CGFloat(point.y))
-        local.rotate(by: .radians(Double(angle)))
-        let r = CGFloat(radius)
-        for _ in 0..<5 {
-            local.rotate(by: .degrees(72))
-            oval(local, at: CGPoint(x: r * 0.65, y: 0), rx: r * 0.58, ry: r * 0.38, color: petal.opacity(opacity))
+        local.scaleBy(x: CGFloat(radius), y: CGFloat(radius) * CGFloat(0.84 + 0.13 * cos(angle)))
+        local.opacity *= opacity
+        // Two soft lobes at each petal tip. One outline allows light to cross the entire flower.
+        var blossom = Path()
+        func pt(_ theta: CGFloat, _ length: CGFloat) -> CGPoint {
+            CGPoint(x: cos(theta) * length, y: sin(theta) * length)
         }
-        oval(local, at: .zero, rx: r * 0.34, ry: r * 0.34, color: hexColor(0xF6BC3B).opacity(opacity))
+        for i in 0..<5 {
+            let a = CGFloat(angle) + CGFloat(i) * 2 * .pi / 5
+            let length: CGFloat = i.isMultiple(of: 2) ? 1.14 : 1.03
+            if i == 0 { blossom.move(to: pt(a - .pi / 5, 0.39)) }
+            blossom.addCurve(to: pt(a, length), control1: pt(a - 0.70, 1.13), control2: pt(a - 0.22, length * 1.29))
+            blossom.addCurve(to: pt(a + .pi / 5, 0.39), control1: pt(a + 0.21, length * 1.28), control2: pt(a + 0.7, 1.09))
+        }
+        blossom.closeSubpath()
+        local.fill(blossom, with: .linearGradient(
+            Gradient(colors: [.white, petal, petal, hexColor(0xF5BDAB)]),
+            startPoint: CGPoint(x: -0.7, y: -0.98), endPoint: CGPoint(x: 0.44, y: 1.22)
+        ))
+        oval(local, at: .zero, rx: 0.33, ry: 0.32, color: hexColor(0xE78F36))
+        oval(local, at: CGPoint(x: -0.06, y: -0.08), rx: 0.23, ry: 0.2, color: hexColor(0xFFE478))
     }
 
     static func drawFruitGlyph(
@@ -1487,7 +1505,7 @@ enum ForestTreeRenderer {
     ) {
         drawFruitGlyph(in: rawCtx, x: x, y: y, r: r, shape: species.shape,
                        color: species.fruitColor, highlight: species.highlightColor,
-                       rotation: rotation, glow: glow)
+                       rotation: rotation, glow: glow, isApple: species.id == "apple")
     }
 
     private static func drawFruitGlyph(
@@ -1499,84 +1517,141 @@ enum ForestTreeRenderer {
         color: Color,
         highlight: Color,
         rotation: Double = 0,
-        glow: Double = 0
+        glow: Double = 0,
+        isApple: Bool = false
     ) {
+        guard r > 0 else { return }
         var local = rawCtx
         local.translateBy(x: x, y: y)
-        if glow > 0 {
-            oval(local, at: .zero, rx: r * 1.5, ry: r * 1.5, color: highlight.opacity(0.18 + 0.16 * glow))
-        }
         local.rotate(by: .radians(rotation))
-        func p(_ px: CGFloat, _ py: CGFloat) -> CGPoint { CGPoint(x: px * r, y: py * r) }
+        local.scaleBy(x: r, y: r)
+        let shadow = hexColor(0x62272D)
+        let white = Color.white.opacity(0.68 + 0.29 * glow)
+        func p(_ px: CGFloat, _ py: CGFloat) -> CGPoint { CGPoint(x: px, y: py) }
         func dot(_ px: CGFloat, _ py: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ tint: Color) {
-            oval(local, at: p(px, py), rx: rx * r, ry: ry * r, color: tint)
+            oval(local, at: p(px, py), rx: rx, ry: ry, color: tint)
         }
-        func stalk(_ top: CGFloat, _ end: CGFloat) {
-            let path = Path { $0.addLines([p(0, top), p(0, end)]) }
-            local.stroke(path, with: .color(hexColor(0x6C4D35)),
-                         style: StrokeStyle(lineWidth: max(1.5, r * 0.16), lineCap: .round))
+        func twig(_ y: CGFloat, _ direction: CGFloat = 1) {
+            let stem = Path { path in
+                path.move(to: p(0, y + 0.11))
+                path.addQuadCurve(to: p(-0.15 * direction, y - 0.47), control: p(0.03 * direction, y - 0.27))
+            }
+            local.stroke(stem, with: .color(hexColor(0x69422D)), style: StrokeStyle(lineWidth: 0.14, lineCap: .round))
+            let leaf = Path { path in
+                path.move(to: p(-0.03 * direction, y - 0.22))
+                path.addQuadCurve(to: p(0.83 * direction, y - 0.5), control: p(0.21 * direction, y - 0.81))
+                path.addQuadCurve(to: p(-0.03 * direction, y - 0.22), control: p(0.63 * direction, y - 0.03))
+            }
+            local.fill(leaf, with: .linearGradient(
+                Gradient(colors: [hexColor(0xB5D660), hexColor(0x277140)]),
+                startPoint: p(0.34 * direction, y - 0.6), endPoint: p(0.43 * direction, y - 0.16)
+            ))
         }
+
+        // Model each fruit with a broad lit shoulder, shaded base and a small moving reflection.
+        func skin(_ outline: Path, center: CGPoint = .zero, scale: CGFloat = 1) {
+            let light = CGPoint(x: center.x - 0.39 * scale, y: center.y - 0.46 * scale)
+            local.fill(outline, with: .radialGradient(
+                Gradient(colors: [highlight, color, color]), center: light, startRadius: 0, endRadius: 1.46 * scale
+            ))
+            local.fill(outline, with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0.40),
+                    .init(color: shadow.opacity(0.34), location: 0.87),
+                    .init(color: highlight.opacity(0.26), location: 1),
+                ]),
+                startPoint: light, endPoint: p(center.x + 0.64 * scale, center.y + 0.81 * scale)
+            ))
+            local.stroke(outline, with: .color(shadow.opacity(0.42)), style: StrokeStyle(lineWidth: 0.075, lineJoin: .round))
+        }
+        func glint(_ x: CGFloat, _ y: CGFloat, _ size: CGFloat = 1) {
+            let ray = Path { path in
+                path.move(to: p(x - 0.14 * size, y + 0.11 * size))
+                path.addQuadCurve(to: p(x + 0.06 * size, y - 0.12 * size), control: p(x - 0.1 * size, y - 0.06 * size))
+            }
+            local.stroke(ray, with: .color(white), style: StrokeStyle(lineWidth: size * (0.17 + 0.06 * glow), lineCap: .round))
+            if glow > 0 {
+                dot(x + 0.29 * size, y - 0.18 * size, 0.069 * size, 0.069 * size, .white.opacity(glow))
+            }
+        }
+
         switch shape {
         case .twin:
-            let path = Path {
-                $0.move(to: p(-0.55, 0.15))
-                $0.addQuadCurve(to: p(0, -1.25), control: p(-0.25, -1.05))
-                $0.addQuadCurve(to: p(0.58, 0.28), control: p(0.32, -0.95))
+            let stems = Path { path in
+                path.move(to: p(-0.55, 0.15))
+                path.addQuadCurve(to: p(0, -1.10), control: p(-0.25, -1.05))
+                path.addQuadCurve(to: p(0.58, 0.28), control: p(0.32, -0.95))
             }
-            local.stroke(path, with: .color(hexColor(0x5B7C47)),
-                         style: StrokeStyle(lineWidth: max(1.6, r * 0.18), lineCap: .round))
-            dot(-0.55, 0.28, 0.62, 0.62, color)
-            dot(0.52, 0.42, 0.60, 0.60, color)
-            dot(-0.72, 0.08, 0.18, 0.18, .white.opacity(0.6))
-            dot(0.35, 0.22, 0.17, 0.17, .white.opacity(0.6))
+            local.stroke(stems, with: .color(hexColor(0x749640)), style: StrokeStyle(lineWidth: 0.14, lineCap: .round))
+            twig(-0.94)
+            for (x, y) in [(-0.54, 0.24), (0.51, 0.44)] {
+                let berry = Path(ellipseIn: CGRect(x: x - 0.62, y: y - 0.61, width: 1.24, height: 1.22))
+                skin(berry, center: p(x, y), scale: 0.62)
+                glint(x - 0.22, y - 0.26, 0.7)
+            }
         case .pear:
-            stalk(-1.38, -0.85)
-            let outline = Path {
-                $0.move(to: p(0, -0.95))
-                $0.addCurve(to: p(0.95, 0.25), control1: p(0.58, -0.90), control2: p(0.62, -0.22))
-                $0.addCurve(to: p(0, 1.15), control1: p(1.08, 0.90), control2: p(0.48, 1.18))
-                $0.addCurve(to: p(-0.95, 0.25), control1: p(-0.48, 1.18), control2: p(-1.08, 0.90))
-                $0.addCurve(to: p(0, -0.95), control1: p(-0.62, -0.22), control2: p(-0.58, -0.90))
-                $0.closeSubpath()
+            twig(-0.93, -1)
+            let pear = Path { path in
+                path.move(to: p(0, -0.98))
+                path.addCurve(to: p(0.94, 0.30), control1: p(0.50, -0.98), control2: p(0.37, -0.32))
+                path.addCurve(to: p(0, 1.13), control1: p(1.04, 0.87), control2: p(0.53, 1.13))
+                path.addCurve(to: p(-0.94, 0.30), control1: p(-0.52, 1.13), control2: p(-1.06, 0.89))
+                path.addCurve(to: p(0, -0.98), control1: p(-0.44, -0.36), control2: p(-0.52, -0.98))
+                path.closeSubpath()
             }
-            local.fill(outline, with: .color(color))
-            dot(-0.32, 0.09, 0.20, 0.27, .white.opacity(0.6))
+            skin(pear, center: p(0, 0.11))
+            glint(-0.39, 0.01)
         case .peach:
-            dot(0.425, -0.985, 0.375, 0.265, hexColor(0x2DA165))
-            let outline = Path {
-                $0.move(to: p(0, 1.12))
-                $0.addCurve(to: p(0.36, -0.88), control1: p(1.15, 0.52), control2: p(1.12, -0.78))
-                $0.addCurve(to: p(0, -0.68), control1: p(0.10, -0.92), control2: p(0, -0.68))
-                $0.addCurve(to: p(-0.36, -0.88), control1: p(0, -0.68), control2: p(-0.10, -0.92))
-                $0.addCurve(to: p(0, 1.12), control1: p(-1.12, -0.78), control2: p(-1.15, 0.52))
-                $0.closeSubpath()
+            twig(-0.68)
+            let peach = Path { path in
+                path.move(to: p(0, 1.10))
+                path.addCurve(to: p(0.40, -0.88), control1: p(1.26, 0.54), control2: p(1.21, -0.80))
+                path.addQuadCurve(to: p(0, -0.70), control: p(0.18, -0.90))
+                path.addQuadCurve(to: p(-0.40, -0.88), control: p(-0.18, -0.90))
+                path.addCurve(to: p(0, 1.10), control1: p(-1.21, -0.80), control2: p(-1.26, 0.54))
             }
-            local.fill(outline, with: .color(color))
-            dot(-0.38, -0.28, 0.26, 0.24, highlight.opacity(0.53))
+            skin(peach)
+            let fold = Path { path in
+                path.move(to: p(0, -0.71))
+                path.addQuadCurve(to: p(0.16, 0.57), control: p(0.39, -0.25))
+            }
+            local.stroke(fold, with: .color(shadow.opacity(0.27)), style: StrokeStyle(lineWidth: 0.1, lineCap: .round))
+            glint(-0.48, -0.38)
         case .star:
             let star = Path { path in
                 for i in 0..<10 {
-                    let a = Double(i) * Double.pi / 5 - Double.pi / 2
-                    let length = i.isMultiple(of: 2) ? 1.18 : 0.54
+                    let a = CGFloat(i) * .pi / 5 - .pi / 2
+                    let length: CGFloat = i.isMultiple(of: 2) ? 1.18 : 0.59
                     let vertex = p(cos(a) * length, sin(a) * length)
                     if i == 0 { path.move(to: vertex) } else { path.addLine(to: vertex) }
                 }
                 path.closeSubpath()
             }
-            local.fill(star, with: .color(color))
-            dot(-0.18, -0.22, 0.24, 0.24, .white.opacity(0.69))
+            skin(star)
+            local.stroke(star, with: .color(highlight.opacity(0.85)), style: StrokeStyle(lineWidth: 0.09, lineJoin: .round))
+            dot(-0.16, -0.21, 0.155, 0.14, white)
+        case .round where isApple:
+            let apple = Path { path in
+                path.move(to: p(0, -0.68))
+                path.addCurve(to: p(1.01, -0.21), control1: p(0.50, -1.13), control2: p(1.03, -0.74))
+                path.addCurve(to: p(0, 0.88), control1: p(0.97, 0.61), control2: p(0.48, 1.25))
+                path.addCurve(to: p(-1.01, -0.21), control1: p(-0.57, 1.24), control2: p(-1.0, 0.5))
+                path.addCurve(to: p(0, -0.68), control1: p(-1.01, -0.77), control2: p(-0.49, -1.08))
+            }
+            skin(apple)
+            twig(-0.70)
+            glint(-0.51, -0.42)
         case .round:
-            stalk(-1.32, -0.72)
-            dot(0.36, -1.03, 0.32, 0.21, hexColor(0x2AA468))
-            dot(0, 0, 1, 1, color)
-            dot(-0.31, -0.32, 0.25, 0.20, .white.opacity(0.56))
+            twig(-0.90, -1)
+            skin(Path(ellipseIn: CGRect(x: -1, y: -0.95, width: 2, height: 1.92)))
+            glint(-0.45, -0.41)
+            dot(0.53, 0.29, 0.075, 0.07, highlight.opacity(0.71))
+            dot(0.32, 0.51, 0.052, 0.054, highlight.opacity(0.57))
         case .kumquat:
-            stalk(-1.32, -0.82)
-            dot(-0.34, -0.98, 0.30, 0.18, hexColor(0x1E874B))
-            dot(0.36, -0.98, 0.32, 0.18, hexColor(0x28A15A))
-            dot(0, 0.06, 0.82, 1.04, color)
-            dot(-0.22, -0.24, 0.22, 0.32, highlight.opacity(0.75))
-            dot(-0.24, -0.30, 0.12, 0.16, .white.opacity(0.72))
+            twig(-0.90)
+            twig(-0.90, -1)
+            skin(Path(ellipseIn: CGRect(x: -0.78, y: -0.96, width: 1.56, height: 2.06)))
+            glint(-0.31, -0.34)
         }
     }
 

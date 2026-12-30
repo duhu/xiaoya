@@ -693,46 +693,40 @@ struct ForestPainterlyPalette: Sendable {
         let baseHexes: [UInt32]
         switch speciesId {
         case "apple":
-            // Reference sunlit Ghibli orchard green ramp
             baseHexes = [
-                0x123F37, 0x15513D, 0x1C613F, 0x29723C,
-                0x388438, 0x529735, 0x70AA33, 0x8CBD35,
-                0xACCF3D, 0xC9DF50, 0xE0EB69, 0xF4F58D,
+                0x194A38, 0x21593B, 0x2D6B3F, 0x397B40,
+                0x498D42, 0x5FA142, 0x79B343, 0x93C64C,
+                0xACD45C, 0xC7E576, 0xDBEE92, 0xF3F8B4,
             ]
-        case "peach":
-            // Fresh spring-meadow pastel jade to warm chartreuse
+        case "peach": // Long jade leaves with warm new growth.
             baseHexes = [
-                0x174A3E, 0x1E5E45, 0x28714A, 0x37854F,
-                0x4A9853, 0x62AB57, 0x7EBC5E, 0x99CC67,
-                0xB5DB72, 0xCFE682, 0xE3EF96, 0xF3F7AE,
+                0x194D47, 0x245F53, 0x30745A, 0x38865F,
+                0x479965, 0x62A868, 0x7CBC79, 0x9DCE86,
+                0xBBDC92, 0xDCE5A7, 0xFFE2B5, 0xFFF2D8,
             ]
         case "orange":
-            // Deep glossy citrus emerald to bright sunlit lime
             baseHexes = [
-                0x0E3B30, 0x134D35, 0x1A6037, 0x257438,
-                0x358738, 0x4B9939, 0x65AC3C, 0x82BD41,
-                0xA1CE4B, 0xBFDC5C, 0xD7E772, 0xECF08C,
+                0x0A3E35, 0x105342, 0x14674B, 0x16774A,
+                0x218950, 0x339B56, 0x49AC55, 0x69BD5D,
+                0x87CF64, 0xAADA76, 0xC6E791, 0xE3F5A2,
             ]
-        case "pear":
-            // Crisp dew-washed celadon green
+        case "pear": // Silver-green, with a cool rim.
             baseHexes = [
-                0x15463E, 0x1C5A48, 0x266E50, 0x358356,
-                0x48985B, 0x5FAC60, 0x79BF67, 0x95CF71,
-                0xB1DF7E, 0xCCE990, 0xE1F1A4, 0xF2F7B8,
+                0x22504B, 0x2B6155, 0x387660, 0x448769,
+                0x56986F, 0x6EAE7E, 0x8AC38D, 0xA1D69A,
+                0xBDE7AE, 0xD0EFC1, 0xE2F6CE, 0xF7FBDA,
             ]
-        case "cherry":
-            // Lush park green with gentle warm sunlit edge
+        case "cherry": // Rose-coloured canopy with plum shadows.
             baseHexes = [
-                0x16423A, 0x1D5541, 0x266945, 0x347C47,
-                0x469049, 0x5DA34C, 0x77B552, 0x93C65D,
-                0xB0D66B, 0xCBE37E, 0xE1EC94, 0xF3F3AA,
+                0x6D3852, 0x863D5B, 0xA24765, 0xBF5876,
+                0xD76A84, 0xEA8295, 0xF69CAC, 0xFFAEBB,
+                0xFFC2C8, 0xFFD5D0, 0xFFE8DC, 0xFFF3E7,
             ]
         case "starfruit":
-            // Luminous teal-emerald to starlit lemon-green
             baseHexes = [
-                0x0D3C42, 0x124F51, 0x18635E, 0x237969,
-                0x338F72, 0x49A579, 0x65BA80, 0x84CD89,
-                0xA5DD94, 0xC5E9A2, 0xDFF2B2, 0xF4F9C2,
+                0x113A51, 0x154F62, 0x196373, 0x207783,
+                0x268B8C, 0x37A39C, 0x4CBBA5, 0x6FCFB1,
+                0x8AE1BC, 0xABEAC1, 0xCEF2CA, 0xF2FBCF,
             ]
         case "christmas":
             // Rich evergreen pine needle gouache ramp
@@ -788,14 +782,16 @@ struct ForestPainterlyPalette: Sendable {
     }
 
     /// 5-ribbon wood cross-section colors (shadow -> sunlit edge) modulated by time of day.
-    static func barkRibbons(timeOfDay: ForestTimeOfDay) -> [ForestRGBA] {
-        let base = [
-            ForestRGBA(hex: 0x402E28),
-            ForestRGBA(hex: 0x5E3E2A),
-            ForestRGBA(hex: 0x76492D),
-            ForestRGBA(hex: 0x965E37),
-            ForestRGBA(hex: 0xBC8147),
-        ]
+    static func barkRibbons(timeOfDay: ForestTimeOfDay, speciesId: String? = nil) -> [ForestRGBA] {
+        let tones: [UInt32]
+        switch speciesId {
+        case "cherry": tones = [0x3E2831, 0x593342, 0x793F4D, 0x965461, 0xC08977]
+        case "peach": tones = [0x4F302E, 0x714035, 0x94503A, 0xB56846, 0xDA9969]
+        case "pear": tones = [0x4B4137, 0x6A5844, 0x897052, 0xA88C67, 0xC8AC7D]
+        case "starfruit": tones = [0x283541, 0x3F4851, 0x515B61, 0x6C7771, 0xADB696]
+        default: tones = [0x402E28, 0x5E3E2A, 0x76492D, 0x965E37, 0xBC8147]
+        }
+        let base = tones.map { ForestRGBA(hex: $0) }
         switch timeOfDay {
         case .day:
             return base
