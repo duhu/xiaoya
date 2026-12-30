@@ -19,6 +19,148 @@ struct MathWorksheetSourceTests {
         try JSONSerialization.data(withJSONObject: ["childId": "fixture-child", "mistakes": records])
     }
 
+    private func workbenchPage(_ records: [[String: Any]]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["questions": records, "total": records.count])
+    }
+
+    @Test func mergedLibraryFavorsEditedWholesAndRetainsPartsAndManualEntries() async throws {
+        let family = try libraryData([
+            ["id": "m1", "subject": "数学", "questionId": "q1", "question": "家庭修订",
+             "source": "原卷", "answer": "修订答案", "revision": 3],
+            ["id": "m2", "subject": "数学", "questionId": "q1", "question": "第一小问", "subNumber": 1],
+            ["id": "m3", "subject": "数学", "questionId": "q2", "question": "第二小问", "subNumber": 2],
+            ["id": "m4", "subject": "数学", "question": "相同题干"],
+            ["id": "m5", "subject": "数学", "question": "家庭留存", "questionId": "q3", "mastery": 3]
+        ])
+        let page = try workbenchPage([
+            ["id": "q1", "subject": "数学", "stem": "作业台原题", "latestGradingStatus": "wrong"],
+            ["id": "q2", "subject": "数学", "stem": "相同题干", "latestGradingStatus": "partial"],
+            ["id": "q3", "subject": "数学", "stem": "掌握", "latestGradingStatus": "wrong", "masteryStatus": "mastered"]
+        ])
+        let snapshot = try await MathWorksheetSource.loadLibrary(data: family, workbenchPages: [page, page]) { _ in
+            Issue.record("Unexpected asset fetch")
+            return Data()
+        }
+        let result = try #require(JSONSerialization.jsonObject(with: Data(snapshot.json.utf8)) as? [String: Any])
+        #expect(result["notice"] == nil)
+        #expect(result["name"] as? String == "数学错题库")
+        let items = try #require(result["items"] as? [[String: Any]])
+        try #require(items.count == 6)
+        #expect(items.compactMap { $0["id"] as? String } == ["m1", "m2", "m3", "m4", "m5", "workbench:q2"])
+        #expect(items[0]["libraries"] as? [String] == ["家庭错题本", "作业台"])
+        #expect(items[0]["source"] as? String == "原卷")
+        #expect(items[0]["question"] as? String == "家庭修订")
+        #expect(items[0]["answer"] as? String == "修订答案")
+        #expect(items[0]["revision"] as? Int == 3)
+        #expect(items[1...4].allSatisfy { $0["libraries"] as? [String] == ["家庭错题本"] })
+        #expect(items[5]["libraries"] as? [String] == ["作业台"])
+        #expect(items[5]["subNumber"] as? Int == 0)
+        #expect(items[5]["questionId"] as? String == "q2")
+        #expect(items[5]["question"] as? String == "相同题干")
+        #expect(!snapshot.json.contains("作业台原题"))
+    }
+
+    @Test func workbenchKeepsOnlyCurrentMathMistakesAndSupportsFamilyFallback() async throws {
+        let family = try libraryData([])
+        let first = try workbenchPage([
+            ["id": "a", "subject": "数学", "stem": "甲", "masteryStatus": "wrong_active"],
+            ["id": "b", "subject": "数学", "stem": "乙", "masteryStatus": "reviewing", "latestGradingStatus": "correct"],
+            ["id": "c", "subject": "数学", "stem": "丙", "masteryStatus": "normal", "latestGradingStatus": "wrong"],
+            ["id": "d", "subject": "数学", "stem": "丁", "masteryStatus": "normal", "latestGradingStatus": "partial"],
+            ["id": "e", "subject": "数学", "stem": "已对", "latestGradingStatus": "correct", "wrongCount": 1],
+            ["id": "f", "subject": "数学", "stem": "未练", "latestGradingStatus": "ungraded"],
+            ["id": "g", "subject": "英语", "stem": "非数学", "masteryStatus": "wrong_active"],
+            ["id": "h", "subject": "数学", "stem": "往期", "latestGradingStatus": "partial", "progressRevision": 1],
+            ["id": "i", "subject": "数学", "stem": "已掌握", "latestGradingStatus": "partial", "masteryStatus": "mastered"]
+        ])
+        let second = try workbenchPage([
+            ["id": "h", "subject": "数学", "stem": "已掌握", "masteryStatus": "mastered", "progressRevision": 2],
+            ["id": "c", "subject": "数学", "stem": "新题干", "latestGradingStatus": "wrong", "revision": 2]
+        ])
+        let snapshot = try await MathWorksheetSource.loadLibrary(data: family, workbenchPages: [first, second, first]) { _ in Data() }
+        let result = try #require(JSONSerialization.jsonObject(with: Data(snapshot.json.utf8)) as? [String: Any])
+        let items = try #require(result["items"] as? [[String: Any]])
+        #expect(items.compactMap { $0["questionId"] as? String } == ["a", "b", "c", "d"])
+        #expect(items.compactMap { $0["question"] as? String } == ["甲", "乙", "新题干", "丁"])
+        #expect(items.compactMap { $0["mastery"] as? Int } == [0, 1, 0, 0])
+        #expect(items.allSatisfy { $0["libraries"] as? [String] == ["作业台"] })
+        let fallback = try await MathWorksheetSource.loadLibrary(data: family, notice: "已显示家庭错题") { _ in Data() }
+        let partial = try #require(JSONSerialization.jsonObject(with: Data(fallback.json.utf8)) as? [String: Any])
+        #expect(partial["notice"] as? String == "已显示家庭错题")
+        await #expect(throws: (any Error).self) {
+            try await MathWorksheetSource.loadLibrary(data: family, workbenchPages: [Data("{}".utf8)]) { _ in Data() }
+        }
+        let retained = try libraryData([["id":"retained", "subject":"数学", "question":"保留这道题"]])
+        let familyOnly = try await MathWorksheetSource.loadLibrary(
+            data: retained, workbenchPages: [first, Data("{}".utf8)]
+        ) { _ in Data() }
+        #expect(familyOnly.json.contains("只展示家庭错题本"))
+        #expect(familyOnly.json.contains("保留这道题"))
+        #expect(!familyOnly.json.contains("workbench:a"))
+    }
+
+    @Test func workbenchConvertsPrintFieldsAndLoadsOnlyCleanAssets() async throws {
+        let loader = ImageLoader()
+        let png = try picture(.png, side: 3)
+        let jpg = try picture(.jpeg, side: 5)
+        let question = try #require(Data(base64Encoded: String(png.split(separator: ",")[1])))
+        let solution = try #require(Data(base64Encoded: String(jpg.split(separator: ",")[1])))
+        let diagram = "aa/" + String(repeating: "aa", count: 32) + ".png"
+        let key = "assets/bb/" + String(repeating: "bb", count: 32) + ".jpg"
+        let raw = "cc/" + String(repeating: "cc", count: 32) + ".png"
+        let page = try workbenchPage([
+            ["id": "w1", "subject": "数学", "stem": "选一选", "options": ["A. 2", "B. 3"],
+             "passageContent": "读材料", "gradeStage": "小学三年级上册", "sheetTitle": "第一单元",
+             "bookId": "book_xuebax3a_sj", "displayNumber": "5", "sourceProvenance": ["main": [["pdfPage": 21]]],
+             "questionTags": ["长度", "估算"], "tags": ["估算", " 复习 "], "mistakeReason": "单位错误",
+             "createdAt": "2024-01-01T00:00:00.125Z", "answerSummary": "A", "solution": "解答",
+             "latestGradingStatus": "partial", "figures": [["cleanAssetPath": diagram], ["cleanAssetPath": "assets/" + diagram]],
+             "structured": ["solution": ["blocks": [["type": "text", "assetPath": raw], ["type": "figure", "assetPath": key]]]]],
+            ["id": "w2", "subject": "数学", "stem": "计算", "sheetTitle": "单元卷", "gradeStage": "三年级下",
+             "knowledgePoints": [["name": "运算"]], "solution": "10", "examDate": "2024-01-01",
+             "sourceProvenance": ["main": [["printedPage": 3]]], "masteryStatus": "wrong_active",
+             "figures": [["cleanAssetPath": "assets/" + raw], ["cleanAssetPath": "https://example.invalid/photo"], [:]],
+             "structured": ["solution": ["blocks": [["type": "figure"]]]]],
+            ["id": "w3", "subject": "数学", "stem": "未练", "rawCropAssetPath": raw, "latestGradingStatus": "ungraded"]
+        ])
+        let snapshot = try await MathWorksheetSource.loadLibrary(data: libraryData([]), workbenchPages: [page]) { path in
+            try await loader.load(path, bytes: ["assets/" + diagram: question, key: solution][path])
+        }
+        #expect(await loader.requests == ["assets/" + diagram, key])
+        let result = try #require(JSONSerialization.jsonObject(with: Data(snapshot.json.utf8)) as? [String: Any])
+        let items = try #require(result["items"] as? [[String: Any]])
+        try #require(items.count == 2)
+        let first = items[0]
+        #expect(first["grade"] as? String == "三年级")
+        #expect(first["term"] as? String == "上册")
+        #expect(first["book"] as? String == "《学霸》")
+        #expect(first["source"] as? String == "《学霸》")
+        #expect(first["topic"] as? String == "第一单元")
+        #expect(first["questionNo"] as? String == "5")
+        #expect(first["pageNo"] as? Int == 12)
+        #expect(first["question"] as? String == "读材料\n选一选\nA. 2\nB. 3")
+        #expect(first["answer"] as? String == "A")
+        #expect(first["tags"] as? [String] == ["长度", "估算", "复习"])
+        #expect(first["reasons"] as? [String] == ["单位错误"])
+        #expect(first["createdAt"] as? Int64 == 1_704_067_200_125)
+        #expect(first["figures"] as? [String] == [png])
+        #expect(first["solutionFigures"] as? [String] == [jpg])
+        #expect(first["missingFigure"] as? Bool == false)
+        #expect(first["missingSolutionFigure"] as? Bool == false)
+        let second = items[1]
+        #expect(second["term"] as? String == "下册")
+        #expect(second["topic"] as? String == "运算")
+        #expect(second["source"] as? String == "单元卷")
+        #expect(second["pageNo"] as? Int == 3)
+        #expect(second["answer"] as? String == "10")
+        #expect(second["createdAt"] as? Int64 == 1_704_038_400_000)
+        #expect(second["figures"] as? [String] == [])
+        #expect(second["missingFigure"] as? Bool == true)
+        #expect(second["missingSolutionFigure"] as? Bool == true)
+        #expect(!snapshot.json.contains("example.invalid"))
+        #expect(!snapshot.json.contains("assets/"))
+    }
+
     @Test func libraryUsesMistakeIDsAndEditedPartsWithoutReturningPrivateFields() async throws {
         let records: [[String: Any]] = [
             ["id": "m1", "subject": "数学", "questionId": "parent", "question": "原题", "revision": 2],

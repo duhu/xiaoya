@@ -26,6 +26,8 @@
       <button id="historyButton" hidden><svg><use href="#history"/></svg>历史选题</button>
       <button id="choose"><svg><use href="#folder"/></svg>打开错题文件夹</button>
     </div>
+    <div id="libraryNotice" role="status" hidden></div>
+    <div id="origins" class="row" aria-label="按题库筛选" hidden></div>
     <div class="toolbar">
       <div id="filters"></div>
       <button id="clear" class="link">清除筛选</button>
@@ -56,17 +58,35 @@
     <div class="canvas">
       <div class="paperTools">
         <span id="pageCount"></span>
-        <span id="instruction">拖动题目换序，拖虚线调整作答区</span>
+        <span id="instruction">拖题换序，拖虚线调整留白</span>
+        <button id="undo" disabled aria-keyshortcuts="Meta+Z">↶ 撤销</button>
+        <button id="redo" disabled aria-keyshortcuts="Meta+Shift+Z">↷ 重做</button>
         <button id="smaller" aria-label="缩小">−</button><button id="scale" title="适合宽度"></button><button id="larger" aria-label="放大">+</button>
       </div>
       <div id="notice" role="status" hidden></div>
-      <div id="stage"><div id="sizer"><div id="pages"></div></div></div>
+      <div id="figureBar" hidden>
+        <span id="figureHint">点击配图调整大小和位置，拖动右下角等比缩放</span>
+        <div id="figureCommands" role="group" aria-label="配图调整" hidden>
+          <b id="figureTitle"></b>
+          <button data-figure="smaller" aria-label="缩小配图">−</button>
+          <span id="figureWidth" title="图片宽度占本栏的比例"></span>
+          <button data-figure="larger" aria-label="放大配图">+</button>
+          <button data-figure="left">靠左</button>
+          <button data-figure="center">居中</button>
+          <button data-figure="right">靠右</button>
+          <button data-figure="reset" title="恢复原始尺寸和位置">复位</button>
+          <button data-figure="done" class="link">完成</button>
+        </div>
+      </div>
+      <div id="stage"><div id="sizer"><div id="pages"></div>
+        <div id="figureBox" hidden><span id="figureHandle" title="拖动等比缩放"></span></div>
+      </div></div>
     </div>
     <aside id="settings">
       <div class="row"><h2>预览设置</h2><button id="defaults" class="link">恢复默认</button></div>
       <div id="controls"></div>
       <button id="resetSpace">重置作答区</button>
-      <p class="muted">打印设置自动记住。拖动后的题序和留白仅保留在本次组卷中。</p>
+      <p class="muted">自动记住打印设置。题序、留白和配图调整仅保留在本次组卷中。按 ⌘Z 撤销，按 ⇧⌘Z 重做。</p>
       <button id="copyLink" data-output="link">复制本机打印链接</button>
       <p class="muted">选择保存位置后，复制可在本机浏览器中打开的试卷链接。</p>
     </aside>

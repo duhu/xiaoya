@@ -46,6 +46,7 @@ public struct MathWorksheetPrototypeView: View {
 
 private final class WorksheetWebView: WKWebView {
     var worksheetEnabled = true
+    var previewVisible = false
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         menu.removeAllItems()
@@ -53,7 +54,15 @@ private final class WorksheetWebView: WKWebView {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard worksheetEnabled else { return false }
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if previewVisible, !isHiddenOrHasHiddenAncestor, event.charactersIgnoringModifiers?.lowercased() == "z",
+           flags == .command || flags == [.command, .shift] {
+            callAsyncJavaScript(
+                "window.worksheet.historyStep(redo)", arguments: ["redo": flags.contains(.shift)], in: nil, in: .page
+            )
+            return true
+        }
+        if flags == .command,
            event.charactersIgnoringModifiers?.lowercased() == "p",
            !isHiddenOrHasHiddenAncestor {
             if !event.isARepeat { printView(nil) }
@@ -148,6 +157,10 @@ private struct WorksheetBrowser: NSViewRepresentable {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard ready, message.frameInfo.isMainFrame, let web, message.webView === web,
                   let request = message.body as? [String: String], let action = request["action"] else { return }
+            if action == "preview" {
+                web.previewVisible = request["visible"] == "true"
+                return
+            }
             if action == "prefs" {
                 if let json = request["json"], json.utf8.count <= 8192,
                    (try? JSONSerialization.jsonObject(with: Data(json.utf8))) is [String: Any] {

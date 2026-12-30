@@ -32,6 +32,14 @@ main { height:100vh; display:flex; flex-direction:column }
 header, footer, .actions { background:var(--paper); padding:16px clamp(16px, 3vw, 44px); flex:none; border-bottom:1px solid var(--line); position:relative; z-index:2 }
 .mark { width:43px; height:43px; display:grid; place-items:center; background:var(--mint); color:var(--accent); border-radius:13px }
 .mark svg { height:27px; width:27px; stroke-width:1.5 }
+#origins { gap:5px; margin-top:13px }
+#origins button { min-height:30px; border-radius:16px; padding-inline:11px }
+#origins button[aria-pressed=true] { background:var(--accent); color:white; border-color:var(--accent) }
+#origins button span { font-size:12px; font-variant-numeric:tabular-nums; opacity:.87 }
+#origins small { margin-left:5px }
+#origins:not([hidden]) + .toolbar { margin-top:10px }
+#libraryNotice { color:#854a10; padding-top:8px; font-size:13px }
+.libraryTag { background:#f0f3ee; border-radius:5px; padding:1px 6px; color:#496559 }
 .toolbar { margin-top:16px; gap:5px }
 #filters { gap:6px }
 #filters button { padding:0 10px; gap:7px; min-height:32px }
@@ -90,12 +98,31 @@ footer.row { border:0; border-top:1px solid var(--line); gap:18px; padding-block
 .actions .title { border-left:1px solid var(--line); padding-left:14px }
 .left { transform:rotate(180deg) }
 #workspace { display:flex; min-height:0; flex:1 }
-.canvas { background:#dde2de; display:flex; flex-direction:column; min-width:0; flex:1 }
+.canvas { background:#dde2de; display:flex; flex-direction:column; min-width:0; flex:1; container-type:inline-size }
 .paperTools { color:#57665e; font-size:12.5px; gap:4px; padding:7px 14px; border-bottom:1px solid #cdd5cd; background:#eef1ec }
 .paperTools button { min-height:26px; padding:0 7px; font-weight:500; border-radius:6px }
 #scale { width:58px; font-variant-numeric:tabular-nums }
 #pageCount { color:var(--ink); font-weight:600; white-space:nowrap; margin-right:auto }
 #instruction { margin:0 8px 0 3px; font-size:12px }
+#undo { margin-left:4px }
+#redo { margin-right:10px }
+#figureBar { display:flex; justify-content:center; align-items:center; background:#f8faf7; color:#45685e;
+  border-bottom:1px solid #cdd5cd; font-size:12.5px; min-height:39px; flex:none }
+#figureCommands { display:flex; align-items:center; gap:5px }
+#figureCommands button { min-height:26px; font-size:12.5px; border-radius:6px; padding:0 9px }
+#figureTitle { margin-right:5px }
+#figureWidth { min-width:36px; text-align:center; font-variant-numeric:tabular-nums }
+#figureBox { position:absolute; outline:2px solid var(--accent); z-index:1; pointer-events:none }
+#figureHandle { display:block; position:absolute; width:16px; height:16px; right:-8px; bottom:-8px; border-radius:5px;
+  background:var(--accent); border:2px solid white; box-shadow:0 0 2px #28423899; pointer-events:auto; touch-action:none; cursor:nwse-resize }
+#stage #pages img[data-figure-key] { cursor:move; touch-action:none; -webkit-user-drag:none }
+#stage #pages img[data-figure-key]:hover { outline:1px solid var(--accent) }
+@container (max-width:610px) {
+  #instruction { display:none }
+  #figureCommands button { padding:0 6px }
+  #figureCommands { gap:3px }
+  #figureTitle { display:none }
+}
 #notice { font-size:12.5px; background:#fff2cf; color:#80501e; padding:6px 16px; display:flex; align-items:center; gap:8px }
 #notice button { background:transparent; border-color:#cdaa6e; min-height:24px; margin-left:auto; color:#81572e }
 #stage { flex:1; position:relative; min-height:0; overflow:auto; padding:18px; overscroll-behavior:contain }

@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A read-only snapshot for one worksheet session, from the family library or a local package.
+/// A read-only snapshot for one worksheet session, from child-scoped libraries or a local package.
 public struct MathWorksheetSource: Sendable {
     public let json: String
 
@@ -48,14 +48,136 @@ public struct MathWorksheetSource: Sendable {
         let mistakes: [Mistake]
     }
 
+    private struct WorkbenchPage: Decodable {
+        let questions: [WorkbenchQuestion]
+    }
+
+    // The workbench's display model drops partial grades and requires figure coordinates.
+    // Read the platform payload directly so clean figures without a crop box still print.
+    private struct WorkbenchQuestion: Decodable {
+        struct Figure: Decodable { let cleanAssetPath: String? }
+        struct KnowledgePoint: Decodable { let name: String? }
+        struct Provenance: Decodable {
+            struct Crop: Decodable { let printedPage, pdfPage: Int? }
+            let main: [Crop]?
+        }
+        struct Structured: Decodable {
+            struct Solution: Decodable {
+                struct Block: Decodable { let type, assetPath: String? }
+                let blocks: [Block]?
+            }
+            let solution: Solution?
+        }
+
+        let id, subject: String
+        let masteryStatus, latestGradingStatus, mistakeReason: String?
+        let revision, progressRevision: Int?
+        let gradeStage, sheetTitle, bookId, displayNumber: String?
+        let createdAt, examDate: String?
+        let passageTitle, passageContent, stem, answerSummary, solution: String?
+        let options, questionTags, tags: [String]?
+        let knowledgePoints: [KnowledgePoint]?
+        let sourceProvenance: Provenance?
+        let rawCropAssetPath: String?
+        let figures: [Figure]?
+        let structured: Structured?
+
+        var isActiveMistake: Bool {
+            subject == "数学" && masteryStatus != "mastered" &&
+                (masteryStatus == "wrong_active" || masteryStatus == "reviewing"
+                 || latestGradingStatus == "wrong" || latestGradingStatus == "partial")
+        }
+
+        private var createdMilliseconds: Int64? {
+            if let createdAt, let date = (try? Date(createdAt, strategy: .iso8601))
+                ?? (try? Date(createdAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) {
+                return Int64((date.timeIntervalSince1970 * 1000).rounded())
+            }
+            guard let examDate, let date = try? Date(examDate + "T00:00:00+08:00", strategy: .iso8601)
+            else { return nil }
+            return Int64(date.timeIntervalSince1970 * 1000)
+        }
+
+        func mistake() -> Mistake? {
+            func text(_ value: String?) -> String? {
+                guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !value.isEmpty else { return nil }
+                return value
+            }
+            guard let stem = text(stem) else { return nil }
+            let passage = [passageTitle, passageContent].compactMap(text).filter { !stem.contains($0) }
+            let question = (passage + [stem] + (options ?? [])).joined(separator: "\n")
+            let stage = gradeStage ?? ""
+            let grade = stage.firstMatch(of: /[一二三四五六]年级/).map { String($0.output) } ?? stage
+            let term = stage.contains("上") ? "上册" : stage.contains("下") ? "下册" : ""
+            // Match the notebook's workbook name and PDF-to-printed-page offset.
+            let xueba = bookId == "book_xuebax3a_sj"
+            let source = xueba ? "《学霸》" : text(sheetTitle) ?? "作业台"
+            let page = sourceProvenance?.main?.compactMap { crop in
+                crop.printedPage ?? (xueba ? crop.pdfPage.map { $0 > 9 ? $0 - 9 : 0 } : nil)
+            }.first { $0 > 0 }
+            var seen = Set<String>()
+            let labels = ((questionTags ?? []) + (tags ?? [])).compactMap(text).filter { seen.insert($0).inserted }
+            let diagrams = structured?.solution?.blocks?.filter { $0.type == "figure" }
+            return Mistake(
+                id: "workbench:" + id, questionId: id, revision: revision, subNumber: 0,
+                sample: false, subject: subject, grade: grade, term: term,
+                topic: text(knowledgePoints?.first?.name) ?? sheetTitle,
+                book: text(bookId) == nil ? nil : source, source: source, questionNo: displayNumber,
+                pageNo: page, mastery: masteryStatus == "reviewing" ? 1 : 0,
+                question: question, answer: text(answerSummary) ?? text(solution), myAnswer: nil,
+                reasons: text(mistakeReason).map { [$0] }, tags: labels, figures: nil,
+                figureScale: nil, createdAt: createdMilliseconds,
+                figureAssetPaths: figures?.compactMap(\.cleanAssetPath),
+                solutionFigureAssetPaths: diagrams?.compactMap(\.assetPath), solutionFigures: nil,
+                missingFigure: figures?.contains { $0.cleanAssetPath == nil },
+                missingSolutionFigure: diagrams?.contains { $0.assetPath == nil },
+                answerShot: nil, answerShotAssetPath: nil, images: nil
+            )
+        }
+    }
+
+    private static func workbenchMistakes(_ pages: [Data], images: inout LibraryImages) throws -> [Mistake] {
+        var remaining = 64 * 1024 * 1024
+        var order: [String] = []
+        var versions: [String: (Int, Int)] = [:]
+        var active: [String: Mistake] = [:]
+        for page in pages {
+            try Task.checkCancellation()
+            guard page.count <= remaining else { throw LoadError("作业台题库数据超过 64 MB。") }
+            remaining -= page.count
+            guard let decoded = try? JSONDecoder().decode(WorkbenchPage.self, from: page) else {
+                throw LoadError("作业台题库返回的题目格式不正确，请刷新后重试。")
+            }
+            for q in decoded.questions {
+                try Task.checkCancellation()
+                if let crop = q.rawCropAssetPath { images.exclude(crop) }
+                guard !q.id.isEmpty, q.subject == "数学" else { continue }
+                // A question can move across page boundaries while the bank is being read.
+                // A later progress revision can also remove a previously active mistake.
+                let version = (q.progressRevision ?? 0, q.revision ?? 0)
+                if let old = versions[q.id] {
+                    guard version > old else { continue }
+                } else {
+                    order.append(q.id)
+                }
+                versions[q.id] = version
+                active[q.id] = q.isActiveMistake ? q.mistake() : nil
+                guard active.count <= 5_000 else { throw LoadError("作业台题库超过 5000 条错题。") }
+            }
+        }
+        return order.compactMap { active[$0] }
+    }
+
     private struct Batch: Decodable {
         let at: Int64
         var ids: [String]
     }
 
-    /// The host binds the response to the current child before handing it to this converter.
+    /// The host binds both responses and the asset loader to the same current child.
     public static func loadLibrary(
-        data: Data, asset: @Sendable (String) async throws -> Data
+        data: Data, workbenchPages: [Data] = [], notice: String? = nil,
+        asset: @Sendable (String) async throws -> Data
     ) async throws -> MathWorksheetSource {
         try Task.checkCancellation()
         guard data.count <= 32 * 1024 * 1024 else { throw LoadError("家庭题库数据超过 32 MB。") }
@@ -85,15 +207,35 @@ public struct MathWorksheetSource: Sendable {
             entries[id] = m
         }
 
+        // Only a whole question can represent the same workbench entry. A family's
+        // individual parts and independent handwritten entries keep their own identities.
+        let workbench: [Mistake]
+        let sourceNotice: String?
+        do {
+            workbench = try workbenchMistakes(workbenchPages, images: &images)
+            sourceNotice = notice
+        } catch let error as LoadError where !entries.isEmpty {
+            workbench = []
+            sourceNotice = "当前只展示家庭错题本。" + error.message
+        }
+        let workbenchIDs = Set(workbench.compactMap(\.questionId))
+        let wholeIDs = Set(entries.values.filter { ($0.subNumber ?? 0) == 0 }.compactMap(\.questionId))
+        let family = order.compactMap { entries[$0] }
+        let extras = workbench.filter { !wholeIDs.contains($0.questionId ?? "") }
         var items: [[String: Any]] = []
-        for id in order {
+        for (index, m) in (family + extras).enumerated() {
             try Task.checkCancellation()
-            guard let m = entries[id] else { continue }
+            guard let id = m.id else { continue }
             let figures = try await images.resolve(paths: m.figureAssetPaths, inline: m.figures, asset: asset)
             let solutions = try await images.resolve(
                 paths: m.solutionFigureAssetPaths, inline: m.solutionFigures, asset: asset
             )
             var item = m.worksheetItem(id: id, figures: figures.values)
+            var libraries = index < family.count ? ["家庭错题本"] : []
+            if (m.subNumber ?? 0) == 0, let qid = m.questionId, workbenchIDs.contains(qid) {
+                libraries.append("作业台")
+            }
+            item["libraries"] = libraries
             item["questionId"] = m.questionId
             item["revision"] = m.revision
             item["subNumber"] = m.subNumber ?? 0
@@ -104,7 +246,9 @@ public struct MathWorksheetSource: Sendable {
             items.append(item)
         }
         try Task.checkCancellation()
-        let payload: [String: Any] = ["name": "家庭题库", "library": true, "items": items, "batches": []]
+        let name = workbenchPages.isEmpty ? "家庭题库" : "数学错题库"
+        var payload: [String: Any] = ["name": name, "library": true, "items": items, "batches": []]
+        payload["notice"] = sourceNotice
         let result = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         try Task.checkCancellation()
         return MathWorksheetSource(json: String(decoding: result, as: UTF8.self))
@@ -118,11 +262,19 @@ public struct MathWorksheetSource: Sendable {
         private var remainingBytes = 32 * 1024 * 1024
         private var remainingPixels = 48_000_000
 
+        private static func assetKey(_ path: String) -> String? {
+            guard path.wholeMatch(of: /(?:assets\/)?[0-9a-f]{2}\/[0-9a-f]{64}\.(jpg|jpeg|png)/) != nil else {
+                return nil
+            }
+            return path.hasPrefix("assets/") ? path : "assets/" + path
+        }
+
         mutating func exclude(_ shot: String) {
             guard !shot.isEmpty else { return }
             blocked.insert(shot)
             let prefix = "/api/v1/admin/question-bank/"
-            if shot.hasPrefix(prefix) { blocked.insert(String(shot.dropFirst(prefix.count))) }
+            let path = shot.hasPrefix(prefix) ? String(shot.dropFirst(prefix.count)) : shot
+            if let key = Self.assetKey(path) { blocked.insert(key) }
         }
 
         mutating func resolve(
@@ -132,10 +284,11 @@ public struct MathWorksheetSource: Sendable {
             let paths = paths ?? []
             let inline = inline ?? []
             let embedded = inline.filter { $0.hasPrefix("data:") }
-            var missing = paths.isEmpty && embedded.count < inline.count
+            let keys = paths.compactMap(Self.assetKey)
+            var missing = keys.count < paths.count || (paths.isEmpty && embedded.count < inline.count)
             var values: [String] = []
             var seen = Set<String>()
-            for key in paths + embedded {
+            for key in keys + embedded {
                 try Task.checkCancellation()
                 guard !blocked.contains(key), key.utf8.count <= 8 * 1024 * 1024 else {
                     missing = true
@@ -168,7 +321,6 @@ public struct MathWorksheetSource: Sendable {
                 }
                 return key
             }
-            guard key.wholeMatch(of: /assets\/[0-9a-f]{2}\/[0-9a-f]{64}\.(jpg|jpeg|png)/) != nil else { return nil }
             let data: Data
             do {
                 data = try await asset(key)

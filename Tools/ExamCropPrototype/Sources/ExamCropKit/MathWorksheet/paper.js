@@ -49,15 +49,43 @@ const Paper = (() => {
     return el;
   }
 
-  function addFigures(block, figures, label, scale = 1) {
-    for (const src of figures || []) {
+  function addFigures(block, m, kind) {
+    const question = kind === 'question';
+    const figures = question ? m.figures : m.solutionFigures;
+    const scale = question ? m.figureScale || 1 : 1;
+    (figures || []).forEach((src, index) => {
       const img = new Image();
       img.draggable = false;
-      img.alt = label;
+      img.alt = question ? '题图' : '解答图';
+      img.dataset.figureKey = JSON.stringify([m.id, kind, index]);
       img.style.maxWidth = Math.round(scale * 100) + '%';
       img.src = src;
       block.append(img);
-    }
+    });
+  }
+
+  function limitFigure(img, edit) {
+    // clientWidth ignores the viewer's zoom and matches the rounded measurement column.
+    const column = img.parentElement?.clientWidth || (img.closest('.paper.one') ? 688 : 329);
+    const ratio = img.naturalWidth / img.naturalHeight;
+    const border = 2; // One pixel on each side of the image's content box.
+    const maxWidth = ((95 * 96 / 25.4 - border) * ratio + border) * 100 / column;
+    const requested = Number.isFinite(edit.width) ? edit.width : img.offsetWidth * 100 / column;
+    const width = Math.min(100, maxWidth, Math.max(8, requested));
+    const left = Math.min(100 - width, Math.max(0, Number.isFinite(edit.left) ? edit.left : 0));
+    const top = Math.min(64, Math.max(0, Number.isFinite(edit.top) ? edit.top : 0));
+    return {width, left, top};
+  }
+
+  function applyFigure(img, edit) {
+    const bounded = limitFigure(img, edit);
+    // Use real layout dimensions so spacing, pagination and all exports agree.
+    img.style.maxWidth = '100%';
+    img.style.maxHeight = 'none';
+    img.style.width = bounded.width + '%';
+    img.style.marginLeft = bounded.left + '%';
+    img.style.marginTop = 'calc(4px + ' + bounded.top + 'mm)';
+    return bounded;
   }
 
   function answerText(m, placeholder) {
@@ -68,13 +96,13 @@ const Paper = (() => {
     const block = node('section', 'q');
     block.dataset.index = i;
     block.append(node('div', 'meta', (i + 1) + '．' + origin(m)), node('div', 'text', m.question));
-    if (o.image === '保持图片') addFigures(block, m.figures, '题图', m.figureScale || 1);
+    if (o.image === '保持图片') addFigures(block, m, 'question');
     const space = node('div', 'space');
     if (heights.has(m.id)) space.style.height = heights.get(m.id) + 'mm';
     block.append(space);
     if (o.showA && o.answerPos === 'after') {
       const solution = node('div', 'inline-ans', '答案：' + answerText(m, '（待补）'));
-      addFigures(solution, m.solutionFigures, '解答图');
+      addFigures(solution, m, 'solution');
       block.append(solution);
     }
     return block;
@@ -86,11 +114,11 @@ const Paper = (() => {
     block.append(node('b', '', (i + 1) + '．'), ' ');
     block.append(...node('span', '', answerText(m, '（还没补答案）')).childNodes);
     if (m.reasons.length) block.append('　', node('span', 'mine', '错因：' + m.reasons.join('、')));
-    addFigures(block, m.solutionFigures, '解答图');
+    addFigures(block, m, 'solution');
     return block;
   }
 
-  async function layout(items, o, heights, summary) {
+  async function layout(items, o, heights, summary, figureEdits = new Map()) {
     const count = o.cols === '双栏' ? 2 : 1;
     const gap = o.gap === '无间距' ? 8 : o.gap === '大间距' ? 34 : 16;
     const cls = ['paper', count === 2 ? 'two' : 'one', gap === 8 ? 'tight' : gap === 34 ? 'wide' : '',
@@ -116,8 +144,13 @@ const Paper = (() => {
     panel.append(measure);
     document.body.append(panel);
     try {
-      await Promise.all([...measure.querySelectorAll('img')].map(img => img.decode()));
+      const images = [...measure.querySelectorAll('img')];
+      await Promise.all(images.map(img => img.decode()));
       await document.fonts.ready;
+      for (const img of images) {
+        const edit = figureEdits.get(img.dataset.figureKey);
+        if (edit) applyFigure(img, edit);
+      }
       const available = 1123 - 45 - 60 - 24;
       const headerHeight = head.offsetHeight + gap;
       const sizes = new Map([...qs, ...ans].map(el => [el, el.offsetHeight + gap]));
@@ -178,10 +211,14 @@ const Paper = (() => {
     const title = node('title', '', name);
     const copy = pages.cloneNode(true);
     copy.removeAttribute('style');
-    copy.querySelectorAll('[data-index], [draggable], [tabindex], [title]').forEach(el => {
-      for (const attr of ['data-index','draggable','tabindex','title','aria-label']) el.removeAttribute(attr);
-      el.classList.remove('dragging', 'over');
-    });
+    copy.querySelectorAll('.figure-handle').forEach(el => el.remove());
+    const editable = copy.querySelectorAll('[data-index], [data-figure-key], [draggable], [tabindex], [title], .editing');
+    for (const el of [copy, ...editable]) {
+      for (const attr of ['data-index','data-figure-key','draggable','tabindex','title','aria-label','aria-selected','aria-pressed','role']) {
+        el.removeAttribute(attr);
+      }
+      if (el.matches('.dragging,.over,.editing')) el.classList.remove('dragging', 'over', 'editing');
+    }
     const printCSS = forBrowser ? `
       @page { size:A4; margin:0 }
       @media screen { body { background:#dde2de } #pages { margin:0 auto } .page { margin:16px 0 } }
@@ -192,5 +229,5 @@ const Paper = (() => {
       ${title.outerHTML}<style>body{margin:0}${forBrowser ? css : calibrated}${printCSS}</style></head>
       <body>${copy.outerHTML}</body></html>`;
   }
-  return {layout, serialize, origin};
+  return {layout, serialize, origin, applyFigure, limitFigure};
 })();

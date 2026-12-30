@@ -25,8 +25,56 @@
     ['size','字号大小',['标准','大号']]
   ];
   let opts = {...defaults}, items = [], version = 0, ready = false, name, summary, imagePreference;
-  const heights = new Map();
+  let heights = new Map(), figureEdits = new Map();
+  const undoStack = [], redoStack = [];
   let zoom = 1, manualZoom = false, dragIndex = null, resize = null, timer;
+  let selectedFigure = null, figureGesture = null;
+
+  // Question text and image data are immutable. History holds references and layout values only.
+  function snapshot(label) {
+    return {label, items:items.slice(), opts:{...opts}, heights:new Map(heights), figures:new Map(figureEdits), selectedFigure};
+  }
+  function historyControls() {
+    for (const [id,stack,verb,shortcut] of [['undo',undoStack,'撤销','⌘Z'],['redo',redoStack,'重做','⇧⌘Z']]) {
+      $(id).disabled = !stack.length;
+      $(id).title = verb + (stack.at(-1)?.label || '') + '  ' + shortcut;
+    }
+  }
+  function remember(label) {
+    undoStack.push(snapshot(label));
+    if (undoStack.length > 60) undoStack.shift();
+    redoStack.length = 0;
+    historyControls();
+  }
+  function clearDraft() {
+    undoStack.length = redoStack.length = 0;
+    heights.clear();
+    figureEdits.clear();
+    selectedFigure = figureGesture = null;
+    $('figureBox').hidden = $('figureBar').hidden = true;
+    historyControls();
+  }
+  function saveOptions() {
+    imagePreference = opts.image;
+    bridge.postMessage({action:'prefs',json:JSON.stringify(opts)});
+  }
+  function historyStep(redo = false) {
+    if ($('preview').hidden || !$('busy').hidden || resize || figureGesture || dragIndex != null) return;
+    const prior = (redo ? redoStack : undoStack).pop();
+    if (!prior) return;
+    (redo ? undoStack : redoStack).push(snapshot(prior.label));
+    const changed = Object.keys(defaults).some(k => opts[k] !== prior.opts[k]);
+    items = prior.items;
+    opts = prior.opts;
+    heights = prior.heights;
+    figureEdits = prior.figures;
+    selectedFigure = prior.selectedFigure;
+    if (changed) saveOptions();
+    historyControls();
+    refresh();
+  }
+  $('undo').onclick = () => historyStep();
+  $('redo').onclick = () => historyStep(true);
 
   function toast(text) {
     clearTimeout(timer);
@@ -93,10 +141,12 @@
   function load(data) {
     source = data;
     source.items.sort((a,b) => a.pageNo - b.pageNo || a.questionNo.localeCompare(b.questionNo));
-    $('source').textContent = data.name + (data.pending ? '' : ' · ' + data.items.length + ' 道数学题') +
+    $('source').textContent = (data.library ? '数学题库' : data.name) + (data.pending ? '' : ' · ' + data.items.length + ' 道数学题') +
       (data.library ? ' · 只读' : ' · 本机只读');
+    $('libraryNotice').hidden = !data.notice;
+    $('libraryNotice').textContent = data.notice || '';
     $('library').hidden = !hasLibrary;
-    $('library').textContent = data.library ? '刷新题库' : '家庭题库';
+    $('library').textContent = data.library ? '刷新题库' : '返回题库';
     $('historyButton').hidden = !data.batches.length;
     opts.image = imagePreference ?? (data.library && data.items.some(m => m.figures.length) ? '保持图片' : defaults.image);
     resetFilters(!data.library);
@@ -107,7 +157,7 @@
     send({action:'library'});
   }
   function resetFilters(initial = false) {
-    filters = Object.fromEntries(Object.keys(dimensions).map(k => [k,'']));
+    filters = {library:'', ...Object.fromEntries(Object.keys(dimensions).map(k => [k,'']))};
     if (initial) {
       filters.grade = mostCommon('grade');
       filters.term = mostCommon('term');
@@ -117,6 +167,7 @@
     refilter();
   }
   function matches(m, f) {
+    if (f.library && !m.libraries?.includes(f.library)) return false;
     const now = new Date();
     const termStart = new Date(now.getFullYear() - (now.getMonth() === 0 ? 1 : 0),
       now.getMonth() === 0 || now.getMonth() >= 8 ? 8 : 1, 1);
@@ -137,6 +188,17 @@
     renderList();
   }
   function renderFilters() {
+    const origins = $('origins');
+    origins.hidden = !(source.library && source.items.length);
+    if (!origins.hidden) {
+      const available = source.items.filter(m => matches(m,{...filters,library:''}));
+      const merged = available.filter(m => m.libraries?.length>1).length;
+      origins.innerHTML = ['', '作业台', '家庭错题本'].map(library => {
+        const count = library ? available.filter(m => m.libraries?.includes(library)).length : available.length;
+        return `<button data-library="${library}" aria-pressed="${filters.library===library}">
+          ${library || '全部'}<span>${count}</span></button>`;
+      }).join('') + (merged ? '<small>已合并 '+merged+' 道重复题</small>' : '');
+    }
     $('filters').innerHTML = Object.entries(panels).map(([key,fields]) => {
       const selected = fields.map(k => filters[k]).filter(Boolean).join(key === 'grade' ? '' : ' · ');
       const label = selected && selected.length <= 7 ? selected : dimensions[key];
@@ -182,6 +244,7 @@
         <input type="checkbox" aria-label="选择第 ${i+1} 题" ${checked.has(m.id)?'checked':''}>
         <div class="content">
           <div class="metaLine"><b>${escape(Paper.origin(m))}</b><span>${escape(m.topic)}</span>
+            ${m.libraries?.length ? '<span class="libraryTag">'+escape(m.libraries.join(' · '))+'</span>' : ''}
             <span class="state ${m.mastery>=3?'done':m.mastery?'keep':''}">${status(m)}</span></div>
           <div class="stemRow"><div class="stem">${escape(m.question)}</div>
             ${m.figures.length ? '<div class="figures">'+m.figures.map(src =>
@@ -209,6 +272,12 @@
 
   $('choose').onclick = () => send({action:'choose'});
   $('library').onclick = openLibrary;
+  $('origins').onclick = e => {
+    const button = e.target.closest('button');
+    if (!button || filters.library === button.dataset.library) return;
+    filters.library = button.dataset.library;
+    refilter();
+  };
   $('historyButton').onclick = () => openMenu(menu==='history' ? '' : 'history');
   $('filters').onclick = e => {
     const key = e.target.closest('button')?.dataset.menu;
@@ -270,10 +339,13 @@
     }).join('');
     $('resetSpace').disabled = !heights.size || !opts.showQ;
   }
-  function applyOptions(next) {
+  function applyOptions(next, reset = false) {
+    const changed = Object.keys(defaults).some(k => opts[k] !== next[k]);
+    if (!changed && !(reset && (heights.size || figureEdits.size))) return;
+    remember(reset ? '恢复默认' : '打印设置');
+    if (reset) { heights.clear(); figureEdits.clear(); }
     opts = next;
-    imagePreference = opts.image;
-    bridge.postMessage({action:'prefs',json:JSON.stringify(opts)});
+    saveOptions();
     refresh();
   }
   function preferences(saved) {
@@ -297,8 +369,8 @@
     } else next[key] = option;
     applyOptions(next);
   };
-  $('defaults').onclick = () => { heights.clear(); applyOptions({...defaults}); };
-  $('resetSpace').onclick = () => { heights.clear(); refresh(); };
+  $('defaults').onclick = () => applyOptions({...defaults},true);
+  $('resetSpace').onclick = () => { remember('重置作答区'); heights.clear(); refresh(); };
   $('options').onclick = () => {
     $('settings').hidden = !$('settings').hidden;
     $('options').setAttribute('aria-expanded', String(!$('settings').hidden));
@@ -314,23 +386,27 @@
     const term = filters.term || (distinct(items.map(m => m.term)).length === 1 && items[0].term) || '';
     name = grade + term + '数学-' + date.getFullYear() + '-' + pad(date.getMonth()+1) + '-' + pad(date.getDate());
     summary = [date.getFullYear()+'年'+(date.getMonth()+1)+'月'+date.getDate()+'日','数学',
-      [grade,term].filter(Boolean).join('·'),filters.topic,filters.status,filters.source].filter(Boolean).join(' · ');
+      [grade,term].filter(Boolean).join('·'),filters.library,filters.topic,filters.status,filters.source].filter(Boolean).join(' · ');
     $('summary').textContent = name + ' · ' + items.length + ' 题';
     $('picker').hidden = true;
     $('preview').hidden = false;
+    bridge.postMessage({action:'preview',visible:'true'});
     $('settings').hidden = innerWidth < 920;
     $('options').setAttribute('aria-expanded',String(!$('settings').hidden));
     manualZoom = false;
-    heights.clear();
+    clearDraft();
     $('stage').scrollTop = 0;
     refresh();
   }
   function back() {
+    if (figureGesture || resize) return;
     version++;
     $('picker').hidden = false;
     $('preview').hidden = true;
+    bridge.postMessage({action:'preview',visible:'false'});
     $('pages').replaceChildren();
     items = [];
+    clearDraft();
     dragIndex = resize = null;
     ready = false;
     $('generate').focus();
@@ -348,6 +424,7 @@
     $('scale').textContent = Math.round(zoom*100)+'%';
     $('smaller').disabled = zoom <= .3;
     $('larger').disabled = zoom >= 1.6;
+    placeFigureBox();
   }
   function changeZoom(delta) {
     const before = zoom;
@@ -390,12 +467,18 @@
     $('pageCount').textContent = '正在排版…';
     $('pages').inert = true;
     try {
-      const result = await Paper.layout(items,opts,heights,summary);
+      const result = await Paper.layout(items,opts,heights,summary,figureEdits);
       if (request !== version) return;
       const root = $('pages');
       root.className = result.cls;
       root.replaceChildren(...result.pages);
       root.inert = false;
+      for (const img of root.querySelectorAll('img[data-figure-key]')) {
+        img.title = '拖动配图调整位置，拉右下角等比缩放';
+        img.tabIndex = 0;
+      }
+      $('figureBar').hidden = !root.querySelector('img[data-figure-key]');
+      if (!activeImage()) selectedFigure = null;
       for (const block of root.querySelectorAll('.q')) {
         block.draggable = true;
         block.tabIndex = 0;
@@ -407,17 +490,21 @@
       notice(result.error);
       fit();
       enableOutput(!result.error);
+      if (selectedFigure && !Number.isInteger(focusIndex)) {
+        activeImage()?.scrollIntoView({block:'nearest',inline:'nearest'});
+      }
       if (Number.isInteger(focusIndex)) root.querySelectorAll('.q')[focusIndex]?.focus({preventScroll:true});
     } catch {
       if (request !== version) return;
       $('pages').replaceChildren();
+      $('figureBar').hidden = $('figureBox').hidden = true;
       $('pageCount').textContent = '排版失败';
       notice('请核对题图，或切换到转文字后重试。');
     }
   }
   function output(action) {
     if ($('preview').hidden) return toast('请先生成 A4 预览');
-    if (!ready || resize) return toast('请先确认排版完成且无溢出');
+    if (!ready || resize || figureGesture) return toast('请先确认排版完成且无溢出');
     send({action, name, html:Paper.serialize($('pages'),name,action==='html' || action==='link')});
   }
   document.querySelectorAll('[data-output]').forEach(button => {
@@ -426,13 +513,130 @@
 
   function reorder(from, to) {
     if (from == null || from === to || to < 0 || to >= items.length) return;
+    selectedFigure = null;
+    remember('题目换序');
     items.splice(to,0,items.splice(from,1)[0]);
     refresh(to);
   }
   const paper = $('pages');
+  const stage = $('stage');
+  function activeImage() {
+    if (selectedFigure == null) return null;
+    return [...paper.querySelectorAll('img[data-figure-key]')].find(img => img.dataset.figureKey === selectedFigure);
+  }
+  function figureValues(img) {
+    const saved = figureEdits.get(img.dataset.figureKey);
+    if (saved) return Paper.limitFigure(img, saved);
+    const width = img.getBoundingClientRect().width * 100 / img.parentElement.getBoundingClientRect().width;
+    return {width, left:0, top:0};
+  }
+  // Keep the frame and resize handle outside the document being measured or printed.
+  function placeFigureBox() {
+    const img = activeImage();
+    $('figureHint').hidden = !!img;
+    $('figureBox').hidden = $('figureCommands').hidden = !img;
+    if (!img) return;
+    const r = img.getBoundingClientRect(), s = $('sizer').getBoundingClientRect();
+    Object.assign($('figureBox').style, {left:r.left-s.left+'px',top:r.top-s.top+'px',width:r.width+'px',height:r.height+'px'});
+    $('figureWidth').textContent = Math.round(r.width * 100 / img.parentElement.getBoundingClientRect().width)+'%';
+    $('figureTitle').textContent = '第 '+ (Number(img.closest('[data-index]').dataset.index)+1) +' 题 · '+img.alt;
+    $('figureCommands').querySelector('[data-figure=reset]').disabled = !figureEdits.has(selectedFigure);
+  }
+  function selectFigure(img) {
+    selectedFigure = img?.dataset.figureKey ?? null;
+    placeFigureBox();
+  }
+  const different = (a,b) => ['width','left','top'].some(k => Math.abs(a[k]-b[k]) > .01);
+  function adjustFigure(action) {
+    const img = activeImage();
+    if (!img || figureGesture || paper.inert) return;
+    if (action === 'done') return selectFigure(null);
+    const original = figureValues(img);
+    if (action === 'reset') {
+      if (!figureEdits.has(selectedFigure)) return;
+      remember('配图复位');
+      figureEdits.delete(selectedFigure);
+    } else {
+      const edit = {...original};
+      if (action === 'smaller' || action === 'larger') {
+        const width = Paper.limitFigure(img,{...edit,width:edit.width+(action==='larger'?5:-5)}).width;
+        // Resizing from the toolbar preserves the left, center or right anchor.
+        const anchor = edit.width >= 99.99 ? .5 : edit.left/(100-edit.width);
+        edit.left = (100-width)*anchor;
+        edit.width = width;
+      } else if (action === 'left') edit.left = 0;
+      else if (action === 'center') edit.left = (100-edit.width)/2;
+      else if (action === 'right') edit.left = 100-edit.width;
+      else if (action === 'ArrowLeft') edit.left -= 1;
+      else if (action === 'ArrowRight') edit.left += 1;
+      else if (action === 'ArrowUp') edit.top -= 1;
+      else if (action === 'ArrowDown') edit.top += 1;
+      const bounded = Paper.limitFigure(img,edit);
+      if (!different(original,bounded)) return;
+      remember('配图调整');
+      figureEdits.set(selectedFigure,bounded);
+    }
+    refresh();
+  }
+  $('figureCommands').onclick = e => {
+    const button = e.target.closest('button');
+    if (button) adjustFigure(button.dataset.figure);
+  };
+  stage.onpointerdown = e => {
+    if (e.button !== 0 || figureGesture || resize || paper.inert) return;
+    const scaling = e.target === $('figureHandle');
+    const img = scaling ? activeImage() : e.target.closest('img[data-figure-key]');
+    selectFigure(img);
+    if (!img) return;
+    e.preventDefault();
+    const q = img.closest('.q');
+    if (q) q.draggable = false;
+    const bounds = img.getBoundingClientRect();
+    figureGesture = {img, pid:e.pointerId, scaling, x:e.clientX, y:e.clientY, bounds,
+      column:img.parentElement.getBoundingClientRect().width, before:figureValues(img)};
+    stage.setPointerCapture(e.pointerId);
+  };
+  stage.onpointermove = e => {
+    const g = figureGesture;
+    if (!g || e.pointerId !== g.pid) return;
+    const dx = e.clientX-g.x, dy = e.clientY-g.y;
+    if (!g.after && Math.hypot(dx,dy)<2) return;
+    const edit = {...g.before};
+    if (g.scaling) {
+      const {width:w,height:h} = g.bounds;
+      edit.width = Math.min(100-edit.left, edit.width*(1+(w*dx+h*dy)/(w*w+h*h)));
+    } else {
+      edit.left += dx*100/g.column;
+      const center = (100-edit.width)/2;
+      if (Math.abs(edit.left-center)*g.column/100 < 4) edit.left = center;
+      edit.top += dy/zoom*25.4/96;
+    }
+    g.after = Paper.applyFigure(g.img,edit);
+    placeFigureBox();
+  };
+  function finishFigure(cancel) {
+    const g = figureGesture;
+    if (!g) return;
+    figureGesture = null;
+    const q = g.img.closest('.q');
+    if (q) q.draggable = true;
+    if (stage.hasPointerCapture(g.pid)) stage.releasePointerCapture(g.pid);
+    if (!g.after) return;
+    if (!cancel && different(g.before,g.after)) {
+      remember(g.scaling ? '配图缩放' : '配图移动');
+      figureEdits.set(selectedFigure,g.after);
+    }
+    refresh();
+  }
+  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = e => {
+    if (figureGesture?.pid === e.pointerId) finishFigure(e.type !== 'pointerup');
+  };
+  paper.addEventListener('focusin', e => {
+    if (e.target.matches('img[data-figure-key]')) selectFigure(e.target);
+  });
   paper.ondragstart = e => {
     const block = e.target.closest('.q');
-    if (!block || e.target.closest('.space') || resize) return e.preventDefault();
+    if (!block || e.target.closest('.space, img') || resize || figureGesture) return e.preventDefault();
     dragIndex = Number(block.dataset.index);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain',String(dragIndex));
@@ -463,7 +667,7 @@
     const block = e.target.closest('.q');
     const index = Number(block.dataset.index);
     const id = items[index].id;
-    if (e.detail >= 2) { heights.delete(id); refresh(index); return; }
+    if (e.detail >= 2) return resetHeight(index);
     e.target.setPointerCapture(e.pointerId);
     resize = {id, index, space:e.target, y:e.clientY, height:e.target.offsetHeight, pid:e.pointerId};
   };
@@ -479,28 +683,45 @@
     const {id,index,space,moved} = resize;
     resize = null;
     if (!moved) return;
-    if (e.type !== 'pointercancel') heights.set(id,Math.round(space.offsetHeight * 25.4 / 96));
+    const height = Math.round(space.offsetHeight * 25.4 / 96);
+    if (e.type !== 'pointercancel' && heights.get(id) !== height) {
+      remember('作答区调整');
+      heights.set(id,height);
+    }
     refresh(index);
   }
   paper.onpointerup = paper.onpointercancel = paper.onlostpointercapture = endResize;
-  paper.ondblclick = e => {
-    if (!e.target.matches('.space')) return;
-    const index = Number(e.target.closest('.q').dataset.index);
+  function resetHeight(index) {
+    if (!heights.has(items[index].id)) return;
+    remember('恢复作答区');
     heights.delete(items[index].id);
     refresh(index);
+  }
+  paper.ondblclick = e => {
+    if (e.target.matches('.space')) resetHeight(Number(e.target.closest('.q').dataset.index));
   };
   document.addEventListener('keydown', e => {
     if (!$('busy').hidden) return;
-    if (e.key === 'Escape') {
+    if (!$('preview').hidden && (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z' &&
+        !e.target.matches('input,textarea,[contenteditable]')) {
+      e.preventDefault();
+      historyStep(e.shiftKey);
+    } else if (e.key === 'Escape') {
       if (menu) openMenu('');
+      else if (figureGesture) finishFigure(true);
+      else if (selectedFigure) selectFigure(null);
       else if (!$('preview').hidden) back();
+    } else if (selectedFigure && !e.altKey && !e.metaKey && !e.ctrlKey &&
+        ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','+','-','='].includes(e.key)) {
+      e.preventDefault();
+      adjustFigure(e.key === '-' ? 'smaller' : ['+','='].includes(e.key) ? 'larger' : e.key);
     } else if (e.altKey && ['ArrowUp','ArrowDown'].includes(e.key) && e.target.matches('.q')) {
       e.preventDefault();
       const index = Number(e.target.dataset.index);
       reorder(index,index+(e.key === 'ArrowUp' ? -1 : 1));
     }
   });
-  window.worksheet = {load,preferences,finish,openLibrary,print:() => output('print')};
+  window.worksheet = {load,preferences,finish,openLibrary,historyStep,print:() => output('print')};
   if (hasLibrary) load({library:true, pending:true, name:'家庭题库', items:[], batches:[]});
   else load(demo());
 })();

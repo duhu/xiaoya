@@ -50,11 +50,19 @@ struct MathWorksheetInteractionTests {
         }
         let data = Data("""
         {"childId":"test","mistakes":[
-          {"id":"a","subject":"数学","grade":"三年级","term":"上册","question":"书本题"},
+          {"id":"a","questionId":"q1","subject":"数学","grade":"三年级","term":"上册","question":"书本题"},
           {"id":"b","subject":"数学","question":"未标年级的手录题","missingFigure":true}
         ]}
         """.utf8)
-        let library = try await MathWorksheetSource.loadLibrary(data: data) { _ in throw CancellationError() }
+        let page = Data("""
+        {"questions":[
+          {"id":"q1","subject":"数学","stem":"原题","masteryStatus":"reviewing"},
+          {"id":"q2","subject":"数学","stem":"部分正确题","latestGradingStatus":"partial"}
+        ]}
+        """.utf8)
+        let library = try await MathWorksheetSource.loadLibrary(data: data, workbenchPages: [page]) { _ in
+            throw CancellationError()
+        }
         let result = try await web.callAsyncJavaScript("""
             const $ = s => document.querySelector(s);
             const empty = () => !$('.card') && $('#generate').disabled && !$('#source').textContent.includes('演示题');
@@ -66,8 +74,14 @@ struct MathWorksheetInteractionTests {
             $('#library').click();
             window.worksheet.load(JSON.parse(json));
             window.worksheet.finish('');
-            const all = $('#counter strong').textContent === '2' && $('#historyButton').hidden &&
+            const all = $('#counter strong').textContent === '3' && $('#historyButton').hidden &&
               $('#list').textContent.includes('题图不完整') && !$('#library').hidden;
+            $('#origins [data-library="作业台"]').click();
+            const byDesk = $('#counter strong').textContent === '2' &&
+                $('#list').textContent.includes('部分正确题') && $('#list').textContent.includes('书本题');
+            $('#origins [data-library="家庭错题本"]').click();
+            const byFamily = $('#counter strong').textContent === '2' &&
+                !$('#list').textContent.includes('部分正确题') && $('#list').textContent.includes('手录题');
             $('#library').click();
             window.worksheet.finish('网络错误');
             const failed = empty() && $('#list').textContent.includes('网络错误') && !$('#picker').inert;
@@ -76,11 +90,72 @@ struct MathWorksheetInteractionTests {
             window.worksheet.finish('');
             const noItems = empty() && $('#list').textContent.includes('还没有数学错题');
             $('#demo').click();
-            return initial && cancelled && all && failed && noItems && $('#source').textContent.includes('演示题');
+            return initial && cancelled && all && byDesk && byFamily && failed && noItems && $('#source').textContent.includes('演示题');
             """, arguments: ["json": library.json], contentWorld: .page)
         #expect(result as? Bool == true)
         #expect(bridge.messages["library"] != nil)
         #expect(bridge.messages["cancelLibrary"] != nil)
+    }
+
+    @Test func printEditorUndoesImageAlignmentAndResizingWithoutLeakingControls() async throws {
+        _ = NSApplication.shared
+        let bridge = Bridge()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(bridge, name: "worksheet")
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 970, height: 650), configuration: config)
+        defer { config.userContentController.removeScriptMessageHandler(forName: "worksheet") }
+        web.loadHTMLString(try MathWorksheetPrototypeView.pageHTML(), baseURL: nil)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while web.isLoading {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let result = try await web.callAsyncJavaScript("""
+            const $ = s => document.querySelector(s), img = () => $('#pages .q img');
+            async function act(action) {
+              if (typeof action === 'string') $(action).click();
+              else action();
+              for (let i=0; i<200; i++) {
+                if (!$('[data-output=pdf]').disabled && img()) return;
+                await new Promise(resolve=>setTimeout(resolve,10));
+              }
+              throw Error('No preview');
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width=154; canvas.height=80;
+            const payload=JSON.parse(json);
+            payload.items[0].figures=[canvas.toDataURL()];
+            window.worksheet.load(payload);
+            window.worksheet.preferences({image:'保持图片'});
+            await act('#generate');
+            const original=img().offsetWidth;
+            img().dispatchEvent(new FocusEvent('focusin',{bubbles:true}));
+            await act('[data-figure=smaller]');
+            const smaller=img().offsetWidth;
+            await act('[data-figure=center]');
+            const centered=()=>Math.abs(img().getBoundingClientRect().left+img().getBoundingClientRect().width/2-
+              img().parentElement.getBoundingClientRect().left-img().parentElement.getBoundingClientRect().width/2)<1;
+            const aligned=centered();
+            await act('#undo');
+            const unaligned=!centered() && img().offsetWidth===smaller;
+            await act(()=>window.worksheet.historyStep(false));
+            const restored=img().offsetWidth===original && $('#undo').disabled;
+            await act('#redo');
+            await act('#redo');
+            await act('[data-figure=reset]');
+            const reset=img().offsetWidth===original && !centered();
+            await act('#undo');
+            await act('[data-option="单栏"]');
+            const resized=centered() && $('#redo').disabled;
+            $('[data-output=html]').click();
+            return original>smaller && aligned && unaligned && restored && reset && resized;
+            """, arguments: ["json":try fixture()], contentWorld: .page)
+        #expect(result as? Bool == true)
+        let saved = try #require(bridge.messages["html"]?["html"])
+        #expect(saved.contains("margin-left:"))
+        #expect(!saved.contains("data-figure-key"))
+        #expect(!saved.contains("figureHandle"))
     }
 
     @Test func selectsLocalQuestionsAndExportsThePreview() async throws {

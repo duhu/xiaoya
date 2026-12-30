@@ -5,12 +5,23 @@ import Testing
 
 private final class WorksheetPairingStore: PlatformPairingPersistence {
     private let session = Mutex<Data?>(nil)
+    private let rotateAfterRead = Mutex(false)
 
     init() {
         setCredential("fixture-token")
     }
 
-    func load() -> Data? { session.withLock { $0 } }
+    func load() -> Data? {
+        let snapshot = session.withLock { $0 }
+        let rotate = rotateAfterRead.withLock { flag in
+            defer { flag = false }
+            return flag
+        }
+        if rotate { setCredential("rotated") }
+        return snapshot
+    }
+
+    func rotateAfterNextRead() { rotateAfterRead.withLock { $0 = true } }
     func save(_ data: Data) { Issue.record("Reading a worksheet must not update the session.") }
 
     func setCredential(_ value: String?) {
@@ -29,6 +40,107 @@ private final class WorksheetPairingStore: PlatformPairingPersistence {
 struct PlatformMathWorksheetTests {
     private static let stem = String(repeating: "ab", count: 32)
     private static let path = "assets/ab/\(stem).jpg"
+
+    private static func page(total: Int, offset: Int, count: Int, firstID: Int? = nil) -> Data {
+        let rows = (0..<count).map { index in
+            #"{"id":"q\#((firstID ?? offset) + index)","latestGradingStatus":"partial","unknown":true}"#
+        }
+        return Data("""
+        {"limit":200,"offset":\(offset),"total":\(total),"questions":[\(rows.joined(separator: ","))]}
+        """.utf8)
+    }
+
+    @Test(arguments: [0, 200, 401])
+    func returnsCompleteRawWorkbenchPagesWithoutFiltering(total: Int) async throws {
+        let pages = stride(from: 0, to: max(1, total), by: 200).map { offset in
+            Self.page(total: total, offset: offset, count: min(200, total - offset))
+        }
+        let calls = Mutex(0)
+        let client = PlatformPairingClient(persistence: WorksheetPairingStore()) { request in
+            let index = calls.withLock { value in
+                defer { value += 1 }
+                return value
+            }
+            try #require(pages.indices.contains(index))
+            let url = try #require(request.url)
+            #expect(url.host == "math.invalid")
+            #expect(url.path == "/api/v1/device/question-bank/questions")
+            #expect(request.httpMethod == "GET")
+            #expect(request.httpBody == nil)
+            #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+            #expect(request.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-token")
+            #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
+            let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            #expect(items.count == 5)
+            #expect(Set(items) == [
+                URLQueryItem(name: "subject", value: "数学"),
+                URLQueryItem(name: "includeUnpracticedWorkbook", value: "true"),
+                URLQueryItem(name: "gradingFilter", value: "all"),
+                URLQueryItem(name: "limit", value: "200"),
+                URLQueryItem(name: "offset", value: String(index * 200))
+            ])
+            return (pages[index], try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+        }
+        let scope = try #require(try await client.currentMathWorksheetScope())
+        #expect(try await client.fetchMathWorkbenchPages(scope: scope) == pages)
+        #expect(calls.withLock { $0 } == pages.count)
+    }
+
+    @Test func rejectsCredentialRotationBetweenWorkbenchPages() async throws {
+        let store = WorksheetPairingStore()
+        let client = PlatformPairingClient(persistence: store) { request in
+            let url = try #require(request.url)
+            #expect(url.query?.contains("offset=0") == true)
+            // The first response passes validation, then credentials change before page two.
+            store.rotateAfterNextRead()
+            return (Self.page(total: 201, offset: 0, count: 200),
+                    try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+        }
+        let scope = try #require(try await client.currentMathWorksheetScope())
+        await #expect(throws: CancellationError.self) { try await client.fetchMathWorkbenchPages(scope: scope) }
+    }
+
+    @Test func rejectsInvalidWorkbenchPagesAndResourceOverruns() async throws {
+        for invalid in [
+            Data(#"{"private-fixture":true}"#.utf8),
+            Data(#"{"limit":1,"offset":0,"total":0,"questions":[]}"#.utf8),
+            Self.page(total: -1, offset: 0, count: 0),
+            Self.page(total: 1, offset: 1, count: 0),
+            Self.page(total: 3, offset: 0, count: 2),
+            Self.page(total: 1, offset: 0, count: 2),
+            Self.page(total: 20_001, offset: 0, count: 200),
+            Self.page(total: 0, offset: 0, count: 0) + Data(repeating: 32, count: 8 * 1024 * 1024)
+        ] {
+            let client = PlatformPairingClient(persistence: WorksheetPairingStore()) { request in
+                let url = try #require(request.url)
+                return (invalid, try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+            }
+            let scope = try #require(try await client.currentMathWorksheetScope())
+            await #expect(throws: PlatformPairingError.self) { try await client.fetchMathWorkbenchPages(scope: scope) }
+        }
+    }
+
+    @Test(arguments: ["changed-total", "duplicate", "http", "cancelled"])
+    func discardsIncompleteWorkbenchBatches(failure: String) async throws {
+        let client = PlatformPairingClient(persistence: WorksheetPairingStore()) { request in
+            let url = try #require(request.url)
+            let first = url.query?.contains("offset=0") == true
+            if !first && failure == "cancelled" { throw URLError(.cancelled) }
+            let status = !first && failure == "http" ? 503 : 200
+            let body = first
+                ? Self.page(total: 201, offset: 0, count: 200)
+                : Self.page(total: failure == "changed-total" ? 202 : 201, offset: 200,
+                            count: failure == "changed-total" ? 2 : 1, firstID: failure == "duplicate" ? 0 : 200)
+            return (body, try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)))
+        }
+        let scope = try #require(try await client.currentMathWorksheetScope())
+        if failure == "cancelled" {
+            await #expect(throws: CancellationError.self) { try await client.fetchMathWorkbenchPages(scope: scope) }
+        } else {
+            await #expect(throws: PlatformPairingError.self) { try await client.fetchMathWorkbenchPages(scope: scope) }
+        }
+    }
 
     @Test func usesDeviceRoutesAndLocalScopeWithoutSessionProbe() async throws {
         let notebook = Data(#"{"childId":"child-A","mistakes":[]}"#.utf8)
@@ -69,6 +181,9 @@ struct PlatformMathWorksheetTests {
         let other = PlatformGrowthScope(serviceURL: scope.serviceURL, deviceId: scope.deviceId, studyScope: "different")
         await #expect(throws: PlatformPairingError.self) {
             try await client.fetchMathNotebook(scope: other)
+        }
+        await #expect(throws: PlatformPairingError.self) {
+            try await client.fetchMathWorkbenchPages(scope: other)
         }
         for path in [
             "../\(Self.path)", "https://other.invalid/\(Self.path)", "/\(Self.path)", "\(Self.path)?x=1",
@@ -119,6 +234,14 @@ struct PlatformMathWorksheetTests {
             #expect(!error.localizedDescription.contains("private-fixture"))
             #expect(!error.localizedDescription.contains("math.invalid"))
             #expect(error.localizedDescription.contains("错题本"))
+        }
+        do {
+            _ = try await client.fetchMathWorkbenchPages(scope: scope)
+            Issue.record("Expected a non-200 workbench response to fail.")
+        } catch let error as PlatformPairingError {
+            #expect(!error.localizedDescription.contains("private-fixture"))
+            #expect(!error.localizedDescription.contains("math.invalid"))
+            #expect(error.localizedDescription.contains("作业台"))
         }
         #expect(try await client.currentMathWorksheetScope() == scope)
     }
