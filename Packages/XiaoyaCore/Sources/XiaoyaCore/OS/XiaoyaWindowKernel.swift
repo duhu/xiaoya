@@ -182,21 +182,21 @@ public enum XiaoyaBuiltInAppCatalog {
         XiaoyaAppDescriptor(
             id: XiaoyaBuiltInAppID.mathStudy,
             title: "小芽数学",
-            subtitle: "错题 · 计算 · 专题",
+            subtitle: "错题组卷与打印",
             symbol: "function",
             emblemText: "数",
             runtimeKind: .nativeInStage,
             role: .primaryStage,
             entrySurface: .dockPinned,
-            backgroundPolicy: .terminateImmediately,
+            backgroundPolicy: .suspendWithTTL(seconds: 300),
             resourceClaims: [],
             geometry: XiaoyaWindowGeometrySpec(
-                defaultWidth: 860,
-                defaultHeight: 620,
-                minWidth: 680,
-                minHeight: 480,
+                defaultWidth: 1060,
+                defaultHeight: 740,
+                minWidth: 720,
+                minHeight: 520,
                 allowsResize: true,
-                allowsFullscreen: false,
+                allowsFullscreen: true,
                 allowsMinimize: true,
                 usesSidebarByDefault: false
             )

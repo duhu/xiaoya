@@ -18,7 +18,8 @@ let package = Package(
                 .product(name: "XiaoyaAI", package: "XiaoyaLauncherWorkspace"),
                 .product(name: "XiaoyaDeskCapture", package: "XiaoyaLauncherWorkspace"),
                 .product(name: "XiaoyaUI", package: "XiaoyaLauncherWorkspace")
-            ]
+            ],
+            resources: [.copy("MathWorksheet")]
         ),
         .executableTarget(name: "ExamCropPrototype", dependencies: ["ExamCropKit"]),
         .testTarget(

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小芽数学 · 错题组卷</title>
+<style>/*WORKSHEET_STYLE*/</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 2 4v15q6-1 10 1 4-2 10-1V4q-6-1-10 2v14"/><path d="M6 9h2M7 8v2m9-1h2m-2 4h2m-12 0h2"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 19V5q0-1 1-1h6l2 3h8q1 0 1 1v2M3 19l3-8h16l-3 9H4q-1 0-1-1Z"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="history" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 4v6h6m3-3v5l3 2"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="printer" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zm11-2h1"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="settings" viewBox="0 0 24 24"><path d="M4 6h3m4 0h9M4 12h10m4 0h2M4 18h5m4 0h7"/><circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></symbol>
+</svg>
+<main id="picker">
+  <header>
+    <div class="row">
+      <div class="mark"><svg><use href="#book"/></svg></div>
+      <div class="title"><h1>数学错题本</h1><div id="source" class="muted"></div></div>
+      <button id="library" hidden>家庭题库</button>
+      <button id="historyButton" hidden><svg><use href="#history"/></svg>历史选题</button>
+      <button id="choose"><svg><use href="#folder"/></svg>打开错题文件夹</button>
+    </div>
+    <div class="toolbar">
+      <div id="filters"></div>
+      <button id="clear" class="link">清除筛选</button>
+      <label class="search"><svg><use href="#search"/></svg>
+        <input id="searchInput" type="search" aria-label="搜索错题" placeholder="搜题目、标签、出处">
+      </label>
+    </div>
+    <div id="menu" hidden></div>
+  </header>
+  <section id="list" aria-label="可选错题"></section>
+  <footer class="row">
+    <label class="all"><input type="checkbox" id="all">全选</label>
+    <div id="counter" aria-live="polite"></div>
+    <small id="tip" class="muted"></small>
+    <button id="generate" class="primary">生成 A4 预览<svg><use href="#arrow"/></svg></button>
+  </footer>
+</main>
+<main id="preview" hidden>
+  <div class="row actions">
+    <button id="back" class="plain"><svg class="left"><use href="#arrow"/></svg>选题</button>
+    <div class="title"><h1>打印预览</h1><div id="summary" class="muted"></div></div>
+    <button id="options" aria-expanded="true"><svg><use href="#settings"/></svg>设置</button>
+    <button data-output="html">保存 HTML</button>
+    <button data-output="pdf"><svg><use href="#save"/></svg>保存 PDF</button>
+    <button data-output="print" class="primary"><svg><use href="#printer"/></svg>打印</button>
+  </div>
+  <div id="workspace">
+    <div class="canvas">
+      <div class="paperTools">
+        <span id="pageCount"></span>
+        <span id="instruction">拖动题目换序，拖虚线调整作答区</span>
+        <button id="smaller" aria-label="缩小">−</button><button id="scale" title="适合宽度"></button><button id="larger" aria-label="放大">+</button>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <div id="stage"><div id="sizer"><div id="pages"></div></div></div>
+    </div>
+    <aside id="settings">
+      <div class="row"><h2>预览设置</h2><button id="defaults" class="link">恢复默认</button></div>
+      <div id="controls"></div>
+      <button id="resetSpace">重置作答区</button>
+      <p class="muted">打印设置自动记住。拖动后的题序和留白仅保留在本次组卷中。</p>
+      <button id="copyLink" data-output="link">复制本机打印链接</button>
+      <p class="muted">选择保存位置后，复制可在本机浏览器中打开的试卷链接。</p>
+    </aside>
+  </div>
+</main>
+<div id="busy" role="status" hidden>
+  <div><span id="busyMessage"></span><button id="cancelLibrary" hidden>取消读取</button></div>
+</div>
+<div id="toast" role="status" hidden></div>
+<script>/*WORKSHEET_PAPER*/</script>
+<script>/*WORKSHEET_APP*/</script>
+</body>
+</html>

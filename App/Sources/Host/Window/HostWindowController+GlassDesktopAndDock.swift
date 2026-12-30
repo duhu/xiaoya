@@ -72,6 +72,7 @@ extension HostWindowController {
             nativeDock: nativeDock,
             updateController: updateController,
             homework: homeworkController,
+            platformPairingClient: platformPairingClient,
             chineseStudy: chineseStudyController,
             englishStudy: englishStudyController,
             learningResources: learningResourcesController,

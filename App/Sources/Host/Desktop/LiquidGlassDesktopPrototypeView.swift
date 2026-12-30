@@ -27,6 +27,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var nativeDock: NativeDockApplications
     @ObservedObject var updateController: LauncherUpdateController
     @ObservedObject var homework: NativeHomeworkController
+    let platformPairingClient: PlatformPairingClient
     @ObservedObject var chineseStudy: ChineseStudyController
     @ObservedObject var englishStudy: EnglishStudyController
     @ObservedObject var learningResources: LearningResourcesController
@@ -577,19 +578,22 @@ struct LiquidGlassDesktopPrototypeView: View {
                 .zIndex(67)
             }
 
-            if showMathStudy {
-                NativeMathStudyPlaceholderOverlay(
+            if showMathStudy || isMathStudyMinimized {
+                NativeMathStudyOverlay(
                     windowManager: windowManager,
+                    pairing: platformPairingClient,
+                    scope: homework.scope,
                     accent: effectiveAccent,
-                    onOpenGradingDesk: {
-                        onOpenExamCrop()
-                    },
                     onClose: {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             windowManager.close(appId: XiaoyaBuiltInAppID.mathStudy)
                         }
                     }
                 )
+                .opacity(showMathStudy ? 1 : 0)
+                .allowsHitTesting(showMathStudy)
+                .disabled(!showMathStudy)
+                .accessibilityHidden(!showMathStudy)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 .zIndex(67)
             }
