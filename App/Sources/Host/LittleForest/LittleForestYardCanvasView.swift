@@ -434,7 +434,7 @@ struct LittleForestYardCanvasView: View {
         // 3. Subtle Storybook Paper Grain Finish
         let grainImg = assetCache.paperGrain()
         var grainCtx = rawCtx
-        grainCtx.opacity = 0.78
+        grainCtx.opacity = 0.32
         grainCtx.fill(
             Path(CGRect(x: 0, y: 0, width: vw, height: vh)),
             with: .tiledImage(Image(decorative: grainImg, scale: 1.0), sourceRect: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -743,7 +743,7 @@ struct LittleForestYardCanvasView: View {
         let visMinX = sim.camX - halfVisibleW
         let visMaxX = sim.camX + halfVisibleW
 
-        // 1. Pre-baked painterly meadow tiles (6 seamless 720pt tiles with grass blades, wildflowers, orchard slope & Zone 4 brook)
+        // 1. Pre-baked meadow panorama, including wildflower clusters and the brook.
         if let tiles = assets?.meadowTiles, !tiles.isEmpty {
             for tile in tiles {
                 let tileMaxX = tile.worldX + tile.worldWidth
@@ -772,19 +772,13 @@ struct LittleForestYardCanvasView: View {
             drawWoodenFootbridge(in: ctx, centerX: bridgeX, centerY: 668, timeSec: timeSec, tod: tod, palette: palette, festival: festival)
         }
 
-        // 3. Empty tree planting rings across all 18 slots (softened clover rings + warm pebbles)
+        // 3. Keep planting slots distinct from the solid stepping stones.
         let usedSlots = Set(store.snapshot.trees.map(\.slot))
         for (idx, sl) in ForestYardGeometry.treeSlots.enumerated() where !usedSlots.contains(idx) && !sl.potted {
             if sl.x + 60 < visMinX || sl.x - 60 > visMaxX { continue }
-            let bed = Path(ellipseIn: CGRect(x: sl.x - 36, y: sl.y - 15, width: 72, height: 30))
+            let bed = Path(ellipseIn: CGRect(x: sl.x - 30, y: sl.y - 12, width: 60, height: 24))
             ctx.fill(bed, with: .color(palette.emptyBedFill.swiftUIColor))
-            ctx.stroke(bed, with: .color(palette.emptyBedStroke.swiftUIColor), style: StrokeStyle(lineWidth: 1.35, dash: [4, 4]))
-            for k in 0..<8 {
-                let ang = Double(k) * (.pi / 4.0) + 0.2
-                let px = sl.x + cos(ang) * 37.0
-                let py = sl.y + sin(ang) * 15.5
-                ctx.fill(Path(ellipseIn: CGRect(x: px - 4.0, y: py - 2.5, width: 8.0, height: 5.0)), with: .color(palette.emptyBedPebble.swiftUIColor))
-            }
+            ctx.stroke(bed, with: .color(palette.emptyBedStroke.swiftUIColor), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [6, 5]))
         }
 
         // 5. Cozy segmented picket fence ONLY behind Zone 1 (大饼小院) & Zone 2 (盆栽广场),
@@ -848,8 +842,8 @@ struct LittleForestYardCanvasView: View {
             (1710, 695, 26, 13), (1790, 682, 28, 14),
             // Zone 3 -> Footbridge -> Zone 4 (晴空花原) -> Zone 5 (梅亭星畔)
             (1895, 678, 26, 13), (1995, 672, 28, 14), (2095, 668, 26, 13), (2188, 668, 28, 14),
-            (2446, 672, 28, 14), (2535, 682, 26, 13), (2625, 674, 28, 14), (2720, 686, 26, 13),
-            (2830, 680, 27, 13.5), (2940, 674, 28, 14), (3055, 668, 26, 13), (3165, 666, 28, 14),
+            (2446, 672, 28, 14), (2515, 682, 26, 13), (2655, 674, 28, 14), (2735, 686, 26, 13),
+            (2820, 680, 27, 13.5), (2960, 674, 28, 14), (3055, 668, 26, 13), (3165, 666, 28, 14),
             (3270, 674, 26, 13), (3385, 666, 26, 13), (3495, 684, 27, 13.5), (3620, 692, 27, 13.5),
             (3735, 704, 25, 12.5),
         ]
@@ -1292,8 +1286,8 @@ struct LittleForestYardCanvasView: View {
             (258, 456, 0), (598, 452, 2), (855, 456, 1), (1085, 454, 4),
             (1465, 458, 0), (1770, 456, 3), (2065, 464, 1), (695, 622, 0),
             (995, 792, 2), (1345, 748, 1), (1645, 765, 4), (1945, 760, 0),
-            (2485, 520, 2), (2640, 585, 0), (2790, 510, 4), (2910, 625, 1),
-            (2560, 755, 3), (2840, 770, 0),
+            (2390, 532, 2), (2640, 565, 0), (2840, 512, 4), (2980, 590, 1),
+            (2490, 792, 3), (2930, 825, 0),
         ]
         let stemColor = palette.wildflowerStem.swiftUIColor
         let leafColor = palette.wildflowerLeaf.withAlpha(0.75).swiftUIColor

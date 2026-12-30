@@ -320,15 +320,11 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
         rng: inout ForestSeededRNG,
         palette: ForestPainterlyPalette
     ) {
-        let height = s * rng.range(8, 22)
-        let lean = height * rng.range(-0.45, 0.55)
+        let height = s * rng.range(9, 16)
+        let lean = height * rng.range(-0.26, 0.32)
         let u = x + lean
         let v = y - height
         let petalCol = rng.pick(palette.wildflowerPetals)
-        if s < 0.62 {
-            fillEllipse(ctx, x: u, y: v, rx: s * 2.8, ry: s * 1.65, color: petalCol.cgColor)
-            return
-        }
         ctx.setStrokeColor(palette.wildflowerStem.cgColor)
         ctx.setLineWidth(max(0.6, s * 0.76))
         ctx.setLineCap(.round)
@@ -337,7 +333,9 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
         ctx.addLine(to: CGPoint(x: u, y: v))
         ctx.strokePath()
 
-        fillEllipse(ctx, x: x + lean * 0.5 - 2 * s, y: y - height * 0.44, rx: s * 2.9, ry: s * 0.9, color: palette.wildflowerLeaf.cgColor, angle: 0.6)
+        let leaf = palette.wildflowerLeaf.cgColor
+        drawPointedDab(ctx, x: x + lean * 0.36 - 2 * s, y: y - height * 0.44, len: s * 3.4, w: s * 1.6, angle: 0.6, color: leaf)
+        drawPointedDab(ctx, x: x + lean * 0.22 + 2 * s, y: y - height * 0.30, len: s * 3.0, w: s * 1.5, angle: -0.55, color: leaf)
         let petalCount = rng.pick([5, 6, 7])
         let baseAngle = rng.range(0, .pi * 2)
         let cgPetal = petalCol.cgColor
@@ -744,62 +742,77 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
             }
         }
 
-        // 3. Undulating horizontal gouache brushwork across the entire seamless meadow
+        // 3. Broad washes carry the light across the grass. Keep short marks off the path.
+        let pathY: CGFloat = 670
         let widthFactor = max(1.0, worldWidth / 720.0)
         var rng = ForestSeededRNG(seed: UInt32(8191 + tileIndex * 1307))
-        let brushColors = palette.meadowBrushStrokes.map(\.cgColor)
-        let brushCount = Int(820.0 * widthFactor)
-        for _ in 0..<brushCount {
-            let x = rng.range(CGFloat(minX - 60), CGFloat(maxX + 60))
-            let top = CGFloat(horizonWaveY(worldX: Double(x)))
-            let y = top + (CGFloat(bottomY) - top) * rng.next()
-            let rx = rng.range(10, 72)
-            let ry = rng.range(0.8, 4.2)
-            let angle = 0.035 * sin(x / 520.0 - 2.0)
-            fillEllipse(ctx, x: x, y: y, rx: rx, ry: ry, color: rng.pick(brushColors), angle: angle)
+        for _ in 0..<Int(22 * widthFactor) {
+            let x = rng.range(minX, maxX)
+            let y = rng.range(worldY, bottomY)
+            let tint = rng.pick(palette.meadowBrushStrokes)
+            drawSoftRadialClearing(
+                ctx, centerX: x, centerY: y, rx: rng.range(100, 275), ry: rng.range(26, 84),
+                color: tint.withAlpha(tint.a * 0.64)
+            )
+        }
+        let brushColors = palette.meadowBrushStrokes.map { $0.withAlpha($0.a * 0.46).cgColor }
+        for _ in 0..<Int(115 * widthFactor) {
+            let x = rng.range(minX, maxX)
+            let y = rng.range(worldY, bottomY)
+            if abs(y - pathY) < 90 { continue }
+            drawPointedDab(
+                ctx, x: x, y: y, len: rng.range(12, 46), w: rng.range(1.8, 5.4),
+                angle: 0.045 * sin(x / 240), color: rng.pick(brushColors)
+            )
         }
 
-        // 4. Zone 4 crystal-clear winding meadow brook (baked smoothly beneath grass fringes & bridge)
+        // 4. The brook sits above the washes and below the grasses on its banks.
         if maxX > 2180 && minX < 2520 {
             bakeMeadowBrook(in: ctx, palette: palette)
         }
 
-        // 5. Perspective-scaled gouache grass blades (thousands across the entire panoramic meadow!)
-        let bladeColors = palette.meadowGrassBlades.map(\.cgColor)
-        let bladeCount = Int(6000.0 * widthFactor)
-        for _ in 0..<bladeCount {
-            let x = rng.range(CGFloat(minX), CGFloat(maxX))
-            let t = rng.next()
-            let top = CGFloat(horizonWaveY(worldX: Double(x)))
-            let y = top + (CGFloat(bottomY) - top) * t
-            if isInsideStreamWater(x: Double(x), y: Double(y)) || isInsidePlazaStone(x: Double(x), y: Double(y)) {
-                continue
+        // 5. Group blades into tufts and taper their density toward the path.
+        let bladeColors = palette.meadowGrassBlades.map { $0.withAlpha($0.a * 0.58).cgColor }
+        for _ in 0..<Int(180 * widthFactor) {
+            let x = rng.range(minX, maxX)
+            let y = rng.range(468, bottomY)
+            let pathDistance = abs(y - pathY)
+            guard rng.range(50, 160) < pathDistance,
+                  !isInsideStreamWater(x: x, y: y), !isInsidePlazaStone(x: x, y: y),
+                  !isNearMajorProp(x: x, y: y) else { continue }
+            let depth = (y - 410) / 550
+            let h = (4 + 9 * depth) * rng.range(0.65, 1.1)
+            let color = rng.pick(bladeColors)
+            for side in [-1.0, 0.0, 1.0] {
+                drawGrassBlade(
+                    ctx, x: x + side * h * 0.22, y: y,
+                    h: h * (side == 0 ? 1 : 0.68), w: h * 0.16,
+                    tiltFactor: side * 0.46 + rng.range(-0.08, 0.22), color: color
+                )
             }
-            let size = (0.36 + t * t * 1.95) * rng.range(0.62, 1.32)
-            let h = size * rng.range(2.4, 7.2)
-            let w = size * rng.range(0.28, 1.05)
-            drawGrassBlade(ctx, x: x, y: y, h: h, w: w, tiltFactor: rng.range(-0.56, 0.72), color: rng.pick(bladeColors))
         }
 
-        // 6. Smoothly varying clustered daisies & buttercups (gradual enrichment into Zone 4 晴空花原, zero seams)
-        let flowerCount = Int(380.0 * widthFactor)
-        for _ in 0..<flowerCount {
-            let x = rng.range(CGFloat(minX - 4), CGFloat(maxX + 4))
-            let t = rng.next()
-            let top = CGFloat(horizonWaveY(worldX: Double(x))) + 14
-            let y = top + (CGFloat(bottomY) - top - 30) * t
-            let wx = Double(x)
-            let wy = Double(y)
-            if isInsidePlazaStone(x: wx, y: wy) || isInsideStreamWater(x: wx, y: wy) || isNearMajorProp(x: wx, y: wy) {
-                continue
+        // 6. Anchor flowers in world space, concentrating them along the brook and in 晴空花原.
+        let flowerBeds: [(x: CGFloat, y: CGFloat, count: Int)] = [
+            (108, 806, 3), (420, 887, 4), (676, 523, 3), (768, 802, 3),
+            (970, 914, 3), (1395, 866, 4), (1640, 920, 3), (2040, 804, 3),
+            (2220, 530, 3), (2288, 844, 5), (2440, 788, 3), (2460, 910, 5),
+            (2560, 872, 3), (2604, 558, 3), (2840, 893, 5), (2960, 828, 4),
+            (3085, 566, 3), (3150, 918, 3), (3410, 832, 3), (3790, 884, 4),
+        ]
+        ctx.setAlpha(palette.timeOfDay == .night ? 0.55 : 0.90)
+        for bed in flowerBeds {
+            let scale = rng.range(1.25, 1.58) * (bed.y < 600 ? 0.76 : 1.0)
+            drawSoftRadialClearing(
+                ctx, centerX: bed.x, centerY: bed.y, rx: CGFloat(bed.count) * 7 * scale, ry: 8 * scale,
+                color: palette.groundShadow
+            )
+            for i in 0..<bed.count {
+                let offset = CGFloat(i) - CGFloat(bed.count - 1) / 2
+                let x = bed.x + offset * 9 * scale + rng.range(-2, 2)
+                let y = bed.y + (i.isMultiple(of: 2) ? -3 : 3) * scale + rng.range(-3, 3)
+                drawWildflower(ctx, x: x, y: y, s: scale * rng.range(0.88, 1.2), rng: &rng, palette: palette)
             }
-            let meadowBoost = max(0.0, min(1.0, (wx - 2160.0) / 360.0))
-            if rng.next() > CGFloat(0.56 + 0.44 * meadowBoost) { continue }
-            let field = sin(wx * 0.019 + wy * 0.032) + sin(wx * 0.011 - wy * 0.029)
-            let threshold = -0.18 - 0.62 * meadowBoost
-            if field < threshold { continue }
-            let s = (0.28 + t * t * 1.15) * rng.range(0.55, 1.28)
-            drawWildflower(ctx, x: x, y: y, s: s, rng: &rng, palette: palette)
         }
 
         ctx.restoreGState()
@@ -929,21 +942,22 @@ final class ForestPainterlyAssetCache: ObservableObject, @unchecked Sendable {
         let h = CGFloat(ph)
         let blades = palette.foregroundGrassBlades.map(\.cgColor)
 
-        for _ in 0..<1150 {
+        for _ in 0..<720 {
             let x = rng.range(0, w)
-            let edgeFactor = min(1.0, abs(x / w - 0.5) * 2.2) // taller near left/right corners, subtle in center
-            let heightScale = 0.28 + 0.72 * edgeFactor * edgeFactor
-            let bh = rng.range(10, 56) * heightScale
-            let bw = rng.range(0.9, 3.0) * (0.55 + 0.45 * heightScale)
-            let y = h + rng.range(-8, 12)
+            let edgeFactor = abs(x / w - 0.5) * 2
+            let heightScale = edgeFactor * edgeFactor
+            let bh = rng.range(18, 52) * heightScale
+            let bw = rng.range(1.6, 4.2) * (0.6 + 0.4 * heightScale)
+            let y = h + rng.range(0, 8)
             drawGrassBlade(ctx, x: x, y: y, h: bh, w: bw, tiltFactor: rng.range(-0.55, 0.72), color: rng.pick(blades))
         }
 
         // Delicate foreground daisies along the far left/right corners only
-        for _ in 0..<36 {
-            let x = rng.range(0, w)
-            if abs(x / w - 0.5) < 0.30 { continue }
-            drawWildflower(ctx, x: x, y: h + rng.range(-4, 12), s: rng.range(0.95, 1.85), rng: &rng, palette: palette)
+        ctx.setAlpha(palette.timeOfDay == .night ? 0.55 : 0.95)
+        for anchor in [w * 0.06, w * 0.91] {
+            for i in -1...1 {
+                drawWildflower(ctx, x: anchor + CGFloat(i) * 21, y: h, s: rng.range(1.45, 2.1), rng: &rng, palette: palette)
+            }
         }
 
         return ctx.makeImage() ?? fallbackImage()

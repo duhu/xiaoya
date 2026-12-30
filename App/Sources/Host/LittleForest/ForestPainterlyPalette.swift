@@ -126,7 +126,6 @@ struct ForestPainterlyPalette: Sendable {
     let stoneStroke: ForestRGBA
     let emptyBedFill: ForestRGBA
     let emptyBedStroke: ForestRGBA
-    let emptyBedPebble: ForestRGBA
     let pondRimFill: ForestRGBA
     let pondRimStroke: ForestRGBA
     let pondPebble: ForestRGBA
@@ -204,11 +203,11 @@ struct ForestPainterlyPalette: Sendable {
                 cottageRoof: ForestRGBA(hex: 0xDF7A66, alpha: 0.84),
                 mistTint: ForestRGBA(hex: 0xFFFCEB, alpha: 0.34),
                 meadowGradient: [
-                    (0.00, ForestRGBA(hex: 0xCEDF66)),
-                    (0.18, ForestRGBA(hex: 0xB3D34E)),
-                    (0.50, ForestRGBA(hex: 0x8AB941)),
-                    (0.79, ForestRGBA(hex: 0x609937)),
-                    (1.00, ForestRGBA(hex: 0x357035)),
+                    (0.00, ForestRGBA(hex: 0xD5E987)),
+                    (0.18, ForestRGBA(hex: 0xB4DE75)),
+                    (0.50, ForestRGBA(hex: 0x8ACA68)),
+                    (0.79, ForestRGBA(hex: 0x65AE60)),
+                    (1.00, ForestRGBA(hex: 0x408957)),
                 ],
                 meadowBrushStrokes: [
                     ForestRGBA(hex: 0xF6EE6C, alpha: 0.16),
@@ -259,9 +258,8 @@ struct ForestPainterlyPalette: Sendable {
                 stoneShadow: ForestRGBA(hex: 0x2B5E2E, alpha: 0.16),
                 stoneFill: ForestRGBA(hex: 0xFCF8EC, alpha: 0.93),
                 stoneStroke: ForestRGBA(hex: 0xCFC5B1, alpha: 0.48),
-                emptyBedFill: ForestRGBA(hex: 0xDCEB9A, alpha: 0.34),
-                emptyBedStroke: ForestRGBA(hex: 0x52883A, alpha: 0.42),
-                emptyBedPebble: ForestRGBA(hex: 0xFAF6EB, alpha: 0.84),
+                emptyBedFill: ForestRGBA(hex: 0xE5F7AD, alpha: 0.16),
+                emptyBedStroke: ForestRGBA(hex: 0x306D46, alpha: 0.46),
                 pondRimFill: ForestRGBA(hex: 0xF4EFE0, alpha: 0.90),
                 pondRimStroke: ForestRGBA(hex: 0xC9BFA9, alpha: 0.48),
                 pondPebble: ForestRGBA(hex: 0xE7E1D2, alpha: 0.92),
@@ -343,11 +341,11 @@ struct ForestPainterlyPalette: Sendable {
                 cottageRoof: ForestRGBA(hex: 0xE28470, alpha: 0.84),
                 mistTint: ForestRGBA(hex: 0xFFF6E4, alpha: 0.42),
                 meadowGradient: [
-                    (0.00, ForestRGBA(hex: 0xD8E47A)),
-                    (0.18, ForestRGBA(hex: 0xBDD864)),
-                    (0.50, ForestRGBA(hex: 0x94C052)),
-                    (0.79, ForestRGBA(hex: 0x699E44)),
-                    (1.00, ForestRGBA(hex: 0x3F763E)),
+                    (0.00, ForestRGBA(hex: 0xDFED9A)),
+                    (0.18, ForestRGBA(hex: 0xBFE289)),
+                    (0.50, ForestRGBA(hex: 0x97CE79)),
+                    (0.79, ForestRGBA(hex: 0x71B472)),
+                    (1.00, ForestRGBA(hex: 0x498F65)),
                 ],
                 meadowBrushStrokes: [
                     ForestRGBA(hex: 0xFFF3A8, alpha: 0.17),
@@ -393,9 +391,8 @@ struct ForestPainterlyPalette: Sendable {
                 stoneShadow: ForestRGBA(hex: 0x35693B, alpha: 0.14),
                 stoneFill: ForestRGBA(hex: 0xFFFBF0, alpha: 0.93),
                 stoneStroke: ForestRGBA(hex: 0xD6CAB6, alpha: 0.46),
-                emptyBedFill: ForestRGBA(hex: 0xE2F0A8, alpha: 0.36),
-                emptyBedStroke: ForestRGBA(hex: 0x629648, alpha: 0.42),
-                emptyBedPebble: ForestRGBA(hex: 0xFCF8EE, alpha: 0.85),
+                emptyBedFill: ForestRGBA(hex: 0xEAF6C4, alpha: 0.16),
+                emptyBedStroke: ForestRGBA(hex: 0x3B7652, alpha: 0.46),
                 pondRimFill: ForestRGBA(hex: 0xF7F1E3, alpha: 0.90),
                 pondRimStroke: ForestRGBA(hex: 0xCFC4AE, alpha: 0.46),
                 pondPebble: ForestRGBA(hex: 0xECE5D6, alpha: 0.92),
@@ -477,11 +474,11 @@ struct ForestPainterlyPalette: Sendable {
                 cottageRoof: ForestRGBA(hex: 0xC96452, alpha: 0.86),
                 mistTint: ForestRGBA(hex: 0xFFDFB2, alpha: 0.34),
                 meadowGradient: [
-                    (0.00, ForestRGBA(hex: 0xD6C864)),
-                    (0.18, ForestRGBA(hex: 0xB8B64C)),
-                    (0.50, ForestRGBA(hex: 0x8EA03E)),
-                    (0.79, ForestRGBA(hex: 0x648436)),
-                    (1.00, ForestRGBA(hex: 0x3B6032)),
+                    (0.00, ForestRGBA(hex: 0xE9D883)),
+                    (0.18, ForestRGBA(hex: 0xC6CE73)),
+                    (0.50, ForestRGBA(hex: 0x96B963)),
+                    (0.79, ForestRGBA(hex: 0x6B9E60)),
+                    (1.00, ForestRGBA(hex: 0x44775A)),
                 ],
                 meadowBrushStrokes: [
                     ForestRGBA(hex: 0xFFD878, alpha: 0.17),
@@ -527,9 +524,8 @@ struct ForestPainterlyPalette: Sendable {
                 stoneShadow: ForestRGBA(hex: 0x38522A, alpha: 0.18),
                 stoneFill: ForestRGBA(hex: 0xFDF0DC, alpha: 0.93),
                 stoneStroke: ForestRGBA(hex: 0xD2B99C, alpha: 0.48),
-                emptyBedFill: ForestRGBA(hex: 0xEBE09A, alpha: 0.34),
-                emptyBedStroke: ForestRGBA(hex: 0x708A3C, alpha: 0.45),
-                emptyBedPebble: ForestRGBA(hex: 0xFCEFD8, alpha: 0.86),
+                emptyBedFill: ForestRGBA(hex: 0xFFF2B5, alpha: 0.16),
+                emptyBedStroke: ForestRGBA(hex: 0x416A42, alpha: 0.46),
                 pondRimFill: ForestRGBA(hex: 0xF5E6CE, alpha: 0.90),
                 pondRimStroke: ForestRGBA(hex: 0xCEB69A, alpha: 0.48),
                 pondPebble: ForestRGBA(hex: 0xEADBC4, alpha: 0.92),
@@ -658,7 +654,6 @@ struct ForestPainterlyPalette: Sendable {
                 stoneStroke: ForestRGBA(hex: 0x829BB6, alpha: 0.46),
                 emptyBedFill: ForestRGBA(hex: 0x4E8E84, alpha: 0.24),
                 emptyBedStroke: ForestRGBA(hex: 0x7AC4B6, alpha: 0.40),
-                emptyBedPebble: ForestRGBA(hex: 0xB4CAE0, alpha: 0.74),
                 pondRimFill: ForestRGBA(hex: 0xADC2D6, alpha: 0.84),
                 pondRimStroke: ForestRGBA(hex: 0x7690AC, alpha: 0.46),
                 pondPebble: ForestRGBA(hex: 0x9EB4C8, alpha: 0.86),
