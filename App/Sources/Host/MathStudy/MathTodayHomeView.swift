@@ -20,6 +20,10 @@ struct MathTodayHomeView: View {
 
                 missionsSection
 
+                if let topWP = controller.today?.topWeakPoints, !topWP.isEmpty {
+                    weakPointsHighlightSection(topWP)
+                }
+
                 monstersSection
 
                 if let recent = controller.today?.recentSessions, !recent.isEmpty {
@@ -140,6 +144,71 @@ struct MathTodayHomeView: View {
                     emphasized: false
                 ) {
                     controller.startSession(mode: .timedSprint, count: 20, scaffoldLevel: 3)
+                }
+            }
+        }
+    }
+
+    private func weakPointsHighlightSection(_ points: [MathWeakPointSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("高频薄弱点 · 靶向定制突破")
+                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Spacer()
+                Button {
+                    controller.openWeakPointsPicker()
+                } label: {
+                    Label("选择薄弱点定制练习", systemImage: "target")
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(points.prefix(3)) { wp in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text(wp.name)
+                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("出错 \(wp.totalWrongCount) 次")
+                                .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
+                                .foregroundStyle(XiaoyaPalette.statusCoral)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(XiaoyaPalette.statusCoral.opacity(0.10), in: Capsule())
+                        }
+
+                        Text(
+                            wp.availableBankCount > 0
+                                ? "原错题重算 + \(wp.availableBankCount) 道同考点题库新题 + 变式验真"
+                                : "原错题重算 + 过程拆解 / Python 验算变式"
+                        )
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .regular))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .lineLimit(2)
+
+                        HStack(spacing: 8) {
+                            Button("去练习") {
+                                controller.startWeakPointPack(dimension: "kp", targetKey: wp.id, delivery: "screen", count: 6)
+                            }
+                            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent, compact: true))
+                            .disabled(controller.isCreatingWeakPack)
+
+                            if wp.supportsPaperCalcDrill {
+                                Button("打 A4 单") {
+                                    controller.startWeakPointPack(dimension: "kp", targetKey: wp.id, delivery: "paper", count: 12)
+                                }
+                                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                                .disabled(controller.isCreatingWeakPack)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .xiaoyaPaperCard(cornerRadius: 16, padding: 14, borderColor: accent.opacity(0.24))
                 }
             }
         }

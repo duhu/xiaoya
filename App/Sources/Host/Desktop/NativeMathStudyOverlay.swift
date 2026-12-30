@@ -83,6 +83,7 @@ struct NativeMathStudyOverlay: View {
         case .preview: return "preview"
         case .worksheet: return "worksheet"
         case .practice, .report: return "today"
+        case .weakPack: return "worksheet"
         }
     }
 
@@ -210,6 +211,17 @@ struct NativeMathStudyOverlay: View {
                         } else {
                             MathTodayHomeView(controller: controller, accent: accent)
                         }
+                    case .weakPack:
+                        if let pack = controller.activeWeakPack {
+                            MathWeakPointPackView(
+                                controller: controller,
+                                pack: pack,
+                                accent: accent,
+                                onOpenSocraticTutor: onOpenSocraticTutor
+                            )
+                        } else {
+                            MathTodayHomeView(controller: controller, accent: accent)
+                        }
                     case .worksheet:
                         if worksheetSubtab == .battle {
                             MathMistakeBattleView(
@@ -241,6 +253,9 @@ struct NativeMathStudyOverlay: View {
                 }
                 .onChange(of: scope) { _, newScope in
                     controller.setScope(newScope)
+                }
+                .sheet(isPresented: $controller.showWeakPointsSheet) {
+                    MathWeakPointsPickerSheet(controller: controller, accent: accent)
                 }
             }
         )

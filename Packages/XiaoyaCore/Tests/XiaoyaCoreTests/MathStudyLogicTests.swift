@@ -147,4 +147,70 @@ final class MathStudyLogicTests: XCTestCase {
         XCTAssertTrue(variant.verifiedByPython)
         XCTAssertEqual(variant.expectedAnswer, "23")
     }
+
+    func testWeakPointsAndStagedMasteryDecoding() throws {
+        let wpJSON = """
+        {
+          "childId": "child_dev",
+          "totalWeakPointsCount": 1,
+          "knowledgeWeakPoints": [{
+            "id": "kp_math_g3s1_u01_parens",
+            "name": "含有小括号的两步混合运算",
+            "gradeStage": "小学三年级上",
+            "totalWrongCount": 8,
+            "mistakeCount": 3,
+            "activeMistakeCount": 2,
+            "dueMistakeCount": 2,
+            "calcWrongCount": 5,
+            "lastWrongAt": 1735555555000,
+            "mappedSkillId": "g3a_mixed_ops",
+            "availableBankCount": 4,
+            "recommendedRoute": "scaffold_and_pack",
+            "savedPitfallNote": "先划小括号再动笔",
+            "suggestedTips": ["先算括号里"],
+            "sampleMistakes": [{"id": "mm_1", "question": "(80-32)÷6", "mastery": 1, "source": "课堂练习", "hasFigure": false}]
+          }],
+          "errorWeakPoints": [{
+            "errorCode": "order_left_to_right",
+            "name": "从左往右抢跑怪",
+            "shortLabel": "抢跑怪",
+            "prescription": "先划第一步再算",
+            "totalWrongCount": 6,
+            "activeMonsterId": "mem_1",
+            "mappedSkillId": "g3a_mixed_ops",
+            "streakClean": 1,
+            "streakGoal": 3,
+            "sampleExpression": "90 - 21 × 4",
+            "isActive": true
+          }]
+        }
+        """
+        let wp = try JSONDecoder().decode(MathWeakPointsResponse.self, from: Data(wpJSON.utf8))
+        XCTAssertEqual(wp.knowledgeWeakPoints.first?.totalWrongCount, 8)
+        XCTAssertEqual(wp.knowledgeWeakPoints.first?.supportsPaperCalcDrill, true)
+        XCTAssertEqual(wp.errorWeakPoints.first?.errorCode, "order_left_to_right")
+
+        let nbJSON = """
+        {
+          "childId": "child_dev",
+          "mistakes": [{
+            "id": "mm_1", "revision": 2, "topic": "第一单元", "source": "《学霸》",
+            "question": "(80 - 32) ÷ 6", "answer": "8", "mastery": 2,
+            "knowledgePointId": "kp_math_g3s1_u01_parens",
+            "knowledgePointName": "含有小括号的两步混合运算",
+            "figureAssetPaths": ["assets/ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png"],
+            "pitfallNote": "先划小括号"
+          }],
+          "reviewOutcome": {
+            "mistakeId": "mm_1", "previousMastery": 1, "newMastery": 2,
+            "nextReviewAt": 1736160355000, "stageMessage": "变式验真过关！升级到 Lv.2",
+            "cardAwarded": true
+          }
+        }
+        """
+        let nb = try JSONDecoder().decode(MathDeviceNotebookResponse.self, from: Data(nbJSON.utf8))
+        XCTAssertEqual(nb.mistakes.first?.statusLabel, "Lv.2 待终检")
+        XCTAssertEqual(nb.mistakes.first?.displayKnowledgePoint, "含有小括号的两步混合运算")
+        XCTAssertEqual(nb.reviewOutcome?.newMastery, 2)
+    }
 }

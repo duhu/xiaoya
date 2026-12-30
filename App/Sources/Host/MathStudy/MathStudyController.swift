@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import SwiftUI
@@ -12,6 +13,7 @@ enum MathStudyScreen: Equatable {
     case worksheet
     case practice
     case report
+    case weakPack
 }
 
 @MainActor
@@ -41,11 +43,19 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
     @Published var isGradingPaper: Bool = false
     @Published var paperGradeDraft: MathPaperPhotoGradeResponse?
 
-    // Phase 3 mistake battle & verified variant state
+    // Phase 3 mistake battle, weak-point clustering & verified variant state
     @Published var mistakes: [MathNotebookItem] = []
     @Published var isLoadingMistakes: Bool = false
     @Published var isLoadingVariant: Bool = false
     @Published var activeVariant: MathVerifiedVariantResponse?
+    @Published var weakPoints: MathWeakPointsResponse?
+    @Published var isLoadingWeakPoints: Bool = false
+    @Published var isCreatingWeakPack: Bool = false
+    @Published var showWeakPointsSheet: Bool = false
+    @Published var activeWeakPack: MathWeakPackResponse?
+    @Published var activeWeakPackReport: MathWeakPackSubmitResponse?
+    @Published var assetImages: [String: NSImage] = [:]
+    private var loadingAssetPaths: Set<String> = []
 
     private var recordedResults: [MathSubmitItemResult] = []
     private var sessionStartedAt: Date?
@@ -69,7 +79,7 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
     }
 
     var isInFocusedPractice: Bool {
-        screen == .practice || screen == .report
+        screen == .practice || screen == .report || screen == .weakPack
     }
 
     var sectionSubtitle: String {
@@ -88,6 +98,11 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
             return activeSession?.resolvedMode.displayTitle ?? "过程拆解练习"
         case .report:
             return "本轮练习报告"
+        case .weakPack:
+            if let name = activeWeakPack?.targetName, !name.isEmpty {
+                return "薄弱点定制练习 · \(name)"
+            }
+            return "薄弱点定制练习"
         }
     }
 
@@ -102,10 +117,16 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
         paperGradeDraft = nil
         mistakes = []
         activeVariant = nil
+        weakPoints = nil
+        showWeakPointsSheet = false
+        activeWeakPack = nil
+        activeWeakPackReport = nil
+        assetImages = [:]
+        loadingAssetPaths = []
         activeReport = nil
         today = nil
         errorMessage = nil
-        if screen == .practice || screen == .report {
+        if screen == .practice || screen == .report || screen == .weakPack {
             screen = .today
         }
         if newScope != nil {
@@ -219,9 +240,11 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
         stopTimer()
         activeSession = nil
         activeReport = nil
+        activeWeakPack = nil
+        activeWeakPackReport = nil
         recordedResults = []
         currentItemIndex = 0
-        screen = lastOriginScreen == .practice || lastOriginScreen == .report ? .today : lastOriginScreen
+        screen = (lastOriginScreen == .practice || lastOriginScreen == .report || lastOriginScreen == .weakPack) ? .today : lastOriginScreen
     }
 
     func retrySameMode() {
@@ -492,7 +515,13 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
         }
     }
 
-    func reviewMistake(_ mistake: MathNotebookItem, result: String) {
+    func reviewMistake(
+        _ mistake: MathNotebookItem,
+        result: String,
+        variantPassed: Bool = false,
+        originalSolved: Bool = false,
+        pitfallNote: String? = nil
+    ) {
         guard scope != nil, !isSubmitting else { return }
         isSubmitting = true
         let targetScope = scope
@@ -502,20 +531,28 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
                 let nb = try await pairing.submitMathMistakeReview(
                     mistakeId: mistake.id,
                     revision: mistake.revision,
-                    result: result
+                    result: result,
+                    staged: true,
+                    variantPassed: variantPassed,
+                    originalSolved: originalSolved,
+                    pitfallNote: pitfallNote
                 )
                 guard self.scope == targetScope else { return }
                 self.mistakes = nb.mistakes
                 self.activeVariant = nil
                 self.isSubmitting = false
                 self.refreshToday()
-                if result == "good" {
-                    self.showToast("错题已消灭！订正守护兽卡「焕新火凤」+1 格")
-                    if let owner = targetScope,
+                self.refreshWeakPoints()
+                if let outcome = nb.reviewOutcome {
+                    self.showToast(outcome.stageMessage)
+                    if outcome.cardAwarded,
+                       let owner = targetScope,
                        let growth = try? await pairing.fetchGrowthSnapshot(scope: owner),
                        self.scope == owner {
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growth, scope: owner)
                     }
+                } else if result == "good" {
+                    self.showToast("已记录过关进度！订正守护兽卡「焕新火凤」+1 格")
                 } else {
                     self.showToast("已记录复习状态，下次自动提醒继续巩固")
                 }
@@ -523,6 +560,139 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
                 guard self.scope == targetScope else { return }
                 self.isSubmitting = false
                 self.errorMessage = "保存错题复习失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func refreshWeakPoints() {
+        guard scope != nil else { return }
+        isLoadingWeakPoints = true
+        let targetScope = scope
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let resp = try await pairing.fetchMathWeakPoints()
+                guard self.scope == targetScope else { return }
+                self.weakPoints = resp
+                self.isLoadingWeakPoints = false
+            } catch {
+                guard self.scope == targetScope else { return }
+                self.isLoadingWeakPoints = false
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func openWeakPointsPicker() {
+        guard scope != nil else {
+            errorMessage = "请先在「家长控制中心」登录家庭账号后再使用薄弱点定制练习。"
+            return
+        }
+        showWeakPointsSheet = true
+        refreshWeakPoints()
+    }
+
+    func startWeakPointPack(
+        dimension: String = "kp",
+        targetKey: String,
+        delivery: String = "screen",
+        count: Int? = nil
+    ) {
+        guard scope != nil, !isCreatingWeakPack else { return }
+        if screen != .practice && screen != .report && screen != .weakPack {
+            lastOriginScreen = screen
+        }
+        isCreatingWeakPack = true
+        errorMessage = nil
+        let targetScope = scope
+        let req = MathCreateWeakPackRequest(
+            dimension: dimension,
+            targetKey: targetKey,
+            delivery: delivery,
+            count: count
+        )
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let resp = try await pairing.createMathWeakPointPack(req)
+                guard self.scope == targetScope else { return }
+                self.isCreatingWeakPack = false
+                self.showWeakPointsSheet = false
+                if resp.delivery == "paper", let paper = resp.paperSession {
+                    self.stopPaperTimer()
+                    self.paperElapsedSeconds = 0
+                    self.paperGradeDraft = nil
+                    self.activePaperSession = paper
+                    self.screen = .paper
+                    self.refreshToday()
+                    self.showToast("已生成「\(resp.targetName)」专属 A4 计算单（\(paper.totalCount) 题）")
+                } else {
+                    self.activeWeakPack = resp
+                    self.activeWeakPackReport = nil
+                    self.screen = .weakPack
+                }
+            } catch {
+                guard self.scope == targetScope else { return }
+                self.isCreatingWeakPack = false
+                self.errorMessage = "生成定制练习失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func submitWeakPointPack(
+        packId: String,
+        results: [MathWeakPackSubmitItem],
+        pitfallNote: String?
+    ) {
+        guard scope != nil, !isSubmitting else { return }
+        isSubmitting = true
+        errorMessage = nil
+        let targetScope = scope
+        let req = MathWeakPackSubmitRequest(results: results, pitfallNote: pitfallNote)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let resp = try await pairing.submitMathWeakPointPack(packId: packId, payload: req)
+                guard self.scope == targetScope else { return }
+                self.activeWeakPackReport = resp
+                self.weakPoints = resp.weakPoints
+                self.today = resp.today
+                self.isSubmitting = false
+                self.refreshMistakes()
+                if !resp.cardsAwarded.isEmpty {
+                    let names = resp.cardsAwarded.map(\.name).joined(separator: "、")
+                    self.showToast("定制专题过关！守护兽卡进度 +1：\(names)")
+                    if let owner = targetScope,
+                       let growth = try? await pairing.fetchGrowthSnapshot(scope: owner),
+                       self.scope == owner {
+                        XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growth, scope: owner)
+                    }
+                }
+            } catch {
+                guard self.scope == targetScope else { return }
+                self.isSubmitting = false
+                self.errorMessage = "提交定制练习失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func loadAssetImageIfNeeded(_ relativePath: String) {
+        guard !relativePath.isEmpty,
+              assetImages[relativePath] == nil,
+              !loadingAssetPaths.contains(relativePath),
+              let targetScope = scope else {
+            return
+        }
+        loadingAssetPaths.insert(relativePath)
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.loadingAssetPaths.remove(relativePath) }
+            do {
+                let data = try await pairing.fetchMathAsset(relativePath: relativePath, scope: targetScope)
+                guard self.scope == targetScope, let image = NSImage(data: data) else { return }
+                self.assetImages[relativePath] = image
+            } catch {
+                // Keep UI resilient if an older asset is missing
             }
         }
     }
@@ -610,7 +780,11 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
     }
 
     func windowHandleEscapeKey() -> Bool {
-        if screen == .report {
+        if showWeakPointsSheet {
+            showWeakPointsSheet = false
+            return true
+        }
+        if screen == .report || screen == .weakPack {
             exitPractice()
             return true
         }

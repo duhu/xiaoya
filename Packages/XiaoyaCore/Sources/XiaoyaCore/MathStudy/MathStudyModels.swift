@@ -192,6 +192,7 @@ public struct MathStudyTodaySnapshot: Codable, Equatable, Sendable {
     public let monsters: [MathErrorMonster]
     public let recentSessions: [MathRecentSession]
     public let pendingPaperBatches: [MathPendingPaperBatch]?
+    public let topWeakPoints: [MathWeakPointSummary]?
 
     public var activeMonsters: [MathErrorMonster] {
         monsters.filter(\.isActive)
@@ -724,7 +725,7 @@ public struct MathSessionSubmitResponse: Codable, Equatable, Sendable {
     public let today: MathStudyTodaySnapshot
 }
 
-// MARK: - Phase 3 Mistake Battle & Verified Variant DTOs
+// MARK: - Phase 3 Mistake Battle, Weak-Point Clustering & Verified Variant DTOs
 
 public struct MathNotebookItem: Codable, Equatable, Identifiable, Sendable {
     public let id: String
@@ -744,6 +745,15 @@ public struct MathNotebookItem: Codable, Equatable, Identifiable, Sendable {
     public let reviewCount: Int?
     public let correctCount: Int?
     public let wrongCount: Int?
+    public let figureAssetPaths: [String]?
+    public let solutionFigureAssetPaths: [String]?
+    public let answerShotAssetPath: String?
+    public let knowledgePointId: String?
+    public let knowledgePointName: String?
+    public let mappedSkillId: String?
+    public let pitfallNote: String?
+    public let lastStageDay: String?
+    public let suggestedPitfallTips: [String]?
 
     public var isDueNow: Bool {
         guard mastery < 3 else { return false }
@@ -753,14 +763,30 @@ public struct MathNotebookItem: Codable, Equatable, Identifiable, Sendable {
 
     public var statusLabel: String {
         if mastery >= 3 { return "已掌握" }
-        if mastery >= 1 { return "巩固中" }
-        return "待消灭"
+        if mastery == 2 { return "Lv.2 待终检" }
+        if mastery == 1 { return "Lv.1 巩固中" }
+        return "Lv.0 待消灭"
     }
+
+    public var displayKnowledgePoint: String {
+        if let kp = knowledgePointName, !kp.isEmpty { return kp }
+        return topic.isEmpty ? "数学错题" : topic
+    }
+}
+
+public struct MathMistakeReviewOutcome: Codable, Equatable, Sendable {
+    public let mistakeId: String
+    public let previousMastery: Int
+    public let newMastery: Int
+    public let nextReviewAt: Int64?
+    public let stageMessage: String
+    public let cardAwarded: Bool
 }
 
 public struct MathDeviceNotebookResponse: Codable, Equatable, Sendable {
     public let childId: String
     public let mistakes: [MathNotebookItem]
+    public let reviewOutcome: MathMistakeReviewOutcome?
 }
 
 public struct MathVerifiedVariantResponse: Codable, Equatable, Sendable {
@@ -778,11 +804,195 @@ public struct MathVerifiedVariantResponse: Codable, Equatable, Sendable {
 public struct MathMistakeReviewRequest: Encodable, Sendable {
     public let revision: Int
     public let result: String
+    public let staged: Bool?
+    public let variantPassed: Bool?
+    public let originalSolved: Bool?
+    public let pitfallNote: String?
 
-    public init(revision: Int, result: String) {
+    public init(
+        revision: Int,
+        result: String,
+        staged: Bool? = nil,
+        variantPassed: Bool? = nil,
+        originalSolved: Bool? = nil,
+        pitfallNote: String? = nil
+    ) {
         self.revision = revision
         self.result = result
+        self.staged = staged
+        self.variantPassed = variantPassed
+        self.originalSolved = originalSolved
+        self.pitfallNote = pitfallNote
     }
+}
+
+// MARK: - Weak-Point Clustering & 3-Stage Targeted Mastery Pack DTOs
+
+public struct MathWeakPointSample: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let question: String
+    public let mastery: Int
+    public let source: String
+    public let hasFigure: Bool
+}
+
+public struct MathWeakPointSummary: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let gradeStage: String?
+    public let totalWrongCount: Int
+    public let mistakeCount: Int
+    public let activeMistakeCount: Int
+    public let dueMistakeCount: Int
+    public let calcWrongCount: Int
+    public let lastWrongAt: Int64
+    public let mappedSkillId: String?
+    public let availableBankCount: Int
+    public let recommendedRoute: String
+    public let savedPitfallNote: String?
+    public let suggestedTips: [String]?
+    public let sampleMistakes: [MathWeakPointSample]?
+
+    public var supportsPaperCalcDrill: Bool {
+        guard let sid = mappedSkillId else { return false }
+        return !sid.isEmpty
+    }
+}
+
+public struct MathErrorWeakPoint: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { errorCode }
+    public let errorCode: String
+    public let name: String
+    public let shortLabel: String
+    public let prescription: String
+    public let totalWrongCount: Int
+    public let activeMonsterId: String?
+    public let mappedSkillId: String?
+    public let streakClean: Int
+    public let streakGoal: Int
+    public let sampleExpression: String?
+    public let isActive: Bool
+}
+
+public struct MathWeakPointsResponse: Codable, Equatable, Sendable {
+    public let childId: String
+    public let knowledgeWeakPoints: [MathWeakPointSummary]
+    public let errorWeakPoints: [MathErrorWeakPoint]
+    public let totalWeakPointsCount: Int
+}
+
+public struct MathCreateWeakPackRequest: Encodable, Sendable {
+    public let dimension: String
+    public let targetKey: String
+    public let delivery: String
+    public let count: Int?
+
+    public init(dimension: String = "kp", targetKey: String, delivery: String = "screen", count: Int? = nil) {
+        self.dimension = dimension
+        self.targetKey = targetKey
+        self.delivery = delivery
+        self.count = count
+    }
+}
+
+public struct MathWeakPackItem: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let index: Int
+    public let stage: String
+    public let stageLabel: String
+    public let sourceMistakeId: String?
+    public let sourceMistakeRevision: Int?
+    public let sourceQuestionId: String?
+    public let sourceLabel: String
+    public let stem: String
+    public let options: [String]?
+    public let figureAssetPaths: [String]?
+    public let solutionFigureAssetPaths: [String]?
+    public let answerShotAssetPath: String?
+    public let previousWrongAnswer: String?
+    public let expectedAnswer: String
+    public let checkable: Bool
+    public let checkableAnswer: String?
+    public let solution: String
+    public let trapReminder: String
+    public let originMastery: Int?
+    public let verifySource: String?
+}
+
+public struct MathWeakPackResponse: Codable, Equatable, Sendable {
+    public let delivery: String
+    public let dimension: String?
+    public let targetKey: String
+    public let targetName: String
+    public let routeKind: String?
+    public let mappedSkillId: String?
+    public let packId: String?
+    public let savedPitfallNote: String?
+    public let suggestedTips: [String]?
+    public let day: String?
+    public let totalCount: Int?
+    public let items: [MathWeakPackItem]?
+    public let paperSession: MathCalcSessionPayload?
+}
+
+public struct MathWeakPackSubmitItem: Encodable, Equatable, Sendable {
+    public let itemId: String
+    public let childAnswer: String
+    public let selfPassed: Bool
+
+    public init(itemId: String, childAnswer: String, selfPassed: Bool) {
+        self.itemId = itemId
+        self.childAnswer = childAnswer
+        self.selfPassed = selfPassed
+    }
+}
+
+public struct MathWeakPackSubmitRequest: Encodable, Sendable {
+    public let results: [MathWeakPackSubmitItem]
+    public let pitfallNote: String?
+
+    public init(results: [MathWeakPackSubmitItem], pitfallNote: String? = nil) {
+        self.results = results
+        self.pitfallNote = pitfallNote
+    }
+}
+
+public struct MathWeakPackGradedItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { itemId }
+    public let itemId: String
+    public let index: Int
+    public let stage: String
+    public let stageLabel: String
+    public let sourceLabel: String
+    public let stem: String
+    public let childAnswer: String
+    public let expectedAnswer: String
+    public let isPassed: Bool
+    public let sourceMistakeId: String?
+    public let sourceQuestionId: String?
+}
+
+public struct MathWeakPackAdvancedMistake: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { mistakeId }
+    public let mistakeId: String
+    public let previousMastery: Int
+    public let newMastery: Int
+    public let message: String
+}
+
+public struct MathWeakPackSubmitResponse: Codable, Equatable, Sendable {
+    public let packId: String
+    public let targetKey: String
+    public let targetName: String
+    public let mappedSkillId: String?
+    public let passedCount: Int
+    public let totalCount: Int
+    public let accuracy: Double
+    public let items: [MathWeakPackGradedItem]
+    public let advancedMistakes: [MathWeakPackAdvancedMistake]
+    public let cardsAwarded: [MathAwardedCardNotice]
+    public let weakPoints: MathWeakPointsResponse
+    public let today: MathStudyTodaySnapshot
 }
 
 // MARK: - Pure Helpers

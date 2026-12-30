@@ -135,7 +135,11 @@ extension PlatformPairingClient {
     public func submitMathMistakeReview(
         mistakeId: String,
         revision: Int,
-        result: String
+        result: String,
+        staged: Bool = true,
+        variantPassed: Bool = false,
+        originalSolved: Bool = false,
+        pitfallNote: String? = nil
     ) async throws -> MathDeviceNotebookResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先在家长控制中心登录家庭账号。")
@@ -143,7 +147,16 @@ extension PlatformPairingClient {
         var request = binding.request(path: "math/mistakes/\(mistakeId)/review")
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(MathMistakeReviewRequest(revision: revision, result: result))
+        request.httpBody = try JSONEncoder().encode(
+            MathMistakeReviewRequest(
+                revision: revision,
+                result: result,
+                staged: staged,
+                variantPassed: variantPassed,
+                originalSolved: originalSolved,
+                pitfallNote: pitfallNote
+            )
+        )
         let (data, response) = try await performRawRequest(request)
         guard try deviceBinding() == binding else { throw CancellationError() }
         if response.statusCode != 200 {
@@ -152,5 +165,60 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(MathDeviceNotebookResponse.self, from: data)
+    }
+
+    public func fetchMathWeakPoints() async throws -> MathWeakPointsResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先在家长控制中心登录家庭账号。")
+        }
+        let request = binding.request(path: "math/weak-points")
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(MathWeakPointsResponse.self, from: data)
+    }
+
+    public func createMathWeakPointPack(_ payload: MathCreateWeakPackRequest) async throws -> MathWeakPackResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先在家长控制中心登录家庭账号。")
+        }
+        var request = binding.request(path: "math/weak-points/packs")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 40
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await performAIRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 201 && response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(MathWeakPackResponse.self, from: data)
+    }
+
+    public func submitMathWeakPointPack(
+        packId: String,
+        payload: MathWeakPackSubmitRequest
+    ) async throws -> MathWeakPackSubmitResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先在家长控制中心登录家庭账号。")
+        }
+        var request = binding.request(path: "math/weak-points/packs/\(packId)/submit")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(payload)
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(MathWeakPackSubmitResponse.self, from: data)
     }
 }
