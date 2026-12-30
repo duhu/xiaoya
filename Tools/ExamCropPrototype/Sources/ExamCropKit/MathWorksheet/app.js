@@ -14,7 +14,7 @@
     time:['7天内','30天内','本学期'], grade:['一年级','二年级','三年级','四年级','五年级','六年级'],
     term:['上册','下册'], status:['待复习','待巩固','已掌握']
   };
-  let source, filters, visible, checked, menu, batchOrder, selectedBatch;
+  let source, filters, visible, checked, menu, batchOrder, selectedBatch, weakPresets = [];
   const defaults = {showQ:true, showA:false, answerPos:'end', gap:'少间距', cols:'双栏', image:'转文字', size:'标准'};
   const choices = [
     ['content','显示内容',{showQ:'题目',showA:'答案'}],
@@ -232,8 +232,52 @@
       `<button data-library="${label}" aria-pressed="${filters.library===label}">${label}<span>${count}</span></button>`
     ).join('') + '<small>当前 '+visible.length+' 题</small>';
   }
+  function computeWeakPresets() {
+    if (!source.library || !source.items.length) return [];
+    const activeSubject = filters.subject || '';
+    const groups = new Map();
+    for (const m of source.items) {
+      if (activeSubject && m.subject !== activeSubject) continue;
+      if (!m.isMistake || status(m) === '已掌握') continue;
+      const label = (m.kpName || m.topic || '').trim();
+      if (!label) continue;
+      const key = `${m.subject || ''}::${m.kpId || label}`;
+      let g = groups.get(key);
+      if (!g) {
+        g = {key, subject:m.subject || '', kpId:m.kpId || '', label, mistakeIds:[], freshIds:[]};
+        groups.set(key, g);
+      }
+      g.mistakeIds.push(m.id);
+    }
+    if (!groups.size) return [];
+    for (const m of source.items) {
+      if (m.isMistake || status(m) !== '未练习') continue;
+      const label = (m.kpName || m.topic || '').trim();
+      if (!label) continue;
+      const key = `${m.subject || ''}::${m.kpId || label}`;
+      const g = groups.get(key);
+      if (g && g.freshIds.length < 3) g.freshIds.push(m.id);
+    }
+    return [...groups.values()]
+      .sort((a,b) => b.mistakeIds.length - a.mistakeIds.length || b.freshIds.length - a.freshIds.length)
+      .slice(0, 5);
+  }
+  function renderWeakPresets() {
+    const root = $('weakPresets');
+    if (!root) return;
+    weakPresets = computeWeakPresets();
+    root.hidden = !weakPresets.length;
+    if (root.hidden) return;
+    const multiSubject = distinct(weakPresets.map(w => w.subject)).length > 1;
+    root.innerHTML = '<span class="weakLabel">按薄弱点一键组卷：</span>' + weakPresets.map((w, i) => {
+      const title = (multiSubject && w.subject ? w.subject + '·' : '') + w.label;
+      const meta = w.freshIds.length ? `${w.mistakeIds.length}错+${w.freshIds.length}新` : `${w.mistakeIds.length}错`;
+      return `<button data-weak-index="${i}" title="一键选入该薄弱点未掌握错题及同考点新题">${escape(title)}<span>${meta}</span></button>`;
+    }).join('');
+  }
   function renderFilters() {
     renderOrigins();
+    renderWeakPresets();
     const groups = source.library ? [['subject',['subject']], ...Object.entries(panels)] : Object.entries(panels);
     $('filters').innerHTML = groups.map(([key,fields]) => {
       const selected = fields.map(k => filters[k]).filter(Boolean).join(key === 'grade' ? '' : ' · ');
@@ -337,6 +381,24 @@
     }
     refilter();
   };
+  if ($('weakPresets')) {
+    $('weakPresets').onclick = e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const preset = weakPresets[Number(button.dataset.weakIndex)];
+      if (!preset) return;
+      openMenu('');
+      const pickedMistakes = preset.mistakeIds.slice(0, 6);
+      const pickedFresh = preset.freshIds.slice(0, 3);
+      checked = new Set([...pickedMistakes, ...pickedFresh]);
+      for (const field of Object.keys(dimensions)) filters[field] = '';
+      $('searchInput').value = '';
+      filters.library = '已选';
+      refilter();
+      const extra = pickedFresh.length ? ` + ${pickedFresh.length} 道同考点新题` : '';
+      toast(`已一键选入「${preset.label}」${pickedMistakes.length} 道错题${extra}，点右下角生成 A4 预览！`);
+    };
+  }
   $('historyButton').onclick = () => openMenu(menu==='history' ? '' : 'history');
   $('filters').onclick = e => {
     const key = e.target.closest('button')?.dataset.menu;

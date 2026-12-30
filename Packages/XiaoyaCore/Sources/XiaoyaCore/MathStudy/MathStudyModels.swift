@@ -193,6 +193,7 @@ public struct MathStudyTodaySnapshot: Codable, Equatable, Sendable {
     public let recentSessions: [MathRecentSession]
     public let pendingPaperBatches: [MathPendingPaperBatch]?
     public let topWeakPoints: [MathWeakPointSummary]?
+    public let pendingWeakPacks: [MathPendingWeakPack]?
 
     public var activeMonsters: [MathErrorMonster] {
         monsters.filter(\.isActive)
@@ -828,12 +829,30 @@ public struct MathMistakeReviewRequest: Encodable, Sendable {
 
 // MARK: - Weak-Point Clustering & 3-Stage Targeted Mastery Pack DTOs
 
+public struct MathPendingWeakPack: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { packId }
+    public let packId: String
+    public let dimension: String
+    public let targetKey: String
+    public let targetName: String
+    public let routeKind: String?
+    public let mappedSkillId: String?
+    public let day: String
+    public let totalCount: Int
+    public let createdMs: Int64
+}
+
 public struct MathWeakPointSample: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let question: String
     public let mastery: Int
     public let source: String
     public let hasFigure: Bool
+    public let myAnswer: String?
+    public let reasons: [String]?
+    public let figureAssetPaths: [String]?
+    public let pageNo: Int?
+    public let questionNo: String?
 }
 
 public struct MathWeakPointSummary: Codable, Equatable, Identifiable, Sendable {
@@ -991,6 +1010,7 @@ public struct MathWeakPackSubmitResponse: Codable, Equatable, Sendable {
     public let items: [MathWeakPackGradedItem]
     public let advancedMistakes: [MathWeakPackAdvancedMistake]
     public let cardsAwarded: [MathAwardedCardNotice]
+    public let completedHomeworkTitles: [String]?
     public let weakPoints: MathWeakPointsResponse
     public let today: MathStudyTodaySnapshot
 }

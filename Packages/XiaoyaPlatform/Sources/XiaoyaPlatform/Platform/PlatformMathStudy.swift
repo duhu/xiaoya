@@ -201,6 +201,21 @@ extension PlatformPairingClient {
         return try JSONDecoder().decode(MathWeakPackResponse.self, from: data)
     }
 
+    public func fetchMathWeakPointPack(packId: String) async throws -> MathWeakPackResponse {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先在家长控制中心登录家庭账号。")
+        }
+        let request = binding.request(path: "math/weak-points/packs/\(packId)")
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(MathWeakPackResponse.self, from: data)
+    }
+
     public func submitMathWeakPointPack(
         packId: String,
         payload: MathWeakPackSubmitRequest

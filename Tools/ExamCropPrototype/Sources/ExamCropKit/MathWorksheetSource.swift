@@ -42,6 +42,7 @@ public struct MathWorksheetSource: Sendable {
         // Reject a duplicated answer photo in either figure list. Never send these fields to WebKit.
         let answerShot, answerShotAssetPath: String?
         let images: [String]?
+        let knowledgePointId, knowledgePointName: String?
 
         // The device notebook already applies edits and extracts individual subquestions.
         // Replacing 'question' with the original stem would discard those changes.
@@ -51,7 +52,8 @@ public struct MathWorksheetSource: Sendable {
             return [
                 "id": id, "subject": subject, "grade": grade ?? "", "term": term ?? "",
                 "isMistake": workbenchStatus == nil || status.needsReview, "studyStatus": status.rawValue,
-                "topic": topic ?? "", "book": book ?? "", "source": source ?? "",
+                "topic": topic ?? "", "kpId": knowledgePointId ?? "", "kpName": knowledgePointName ?? "",
+                "book": book ?? "", "source": source ?? "",
                 "pageNo": pageNo ?? 0, "questionNo": questionNo ?? "", "question": question ?? "",
                 "answer": answer ?? "", "reasons": reasons ?? [], "tags": tags ?? [],
                 "myAnswer": myAnswer ?? "", "mastery": mastery ?? 0, "createdAt": createdAt ?? 0,
@@ -72,7 +74,7 @@ public struct MathWorksheetSource: Sendable {
     // Read the platform payload directly so clean figures without a crop box still print.
     private struct WorkbenchQuestion: Decodable {
         struct Figure: Decodable { let cleanAssetPath: String? }
-        struct KnowledgePoint: Decodable { let name: String? }
+        struct KnowledgePoint: Decodable { let id, name: String? }
         struct Provenance: Decodable {
             struct Crop: Decodable { let printedPage, pdfPage: Int? }
             let main: [Crop]?
@@ -156,7 +158,9 @@ public struct MathWorksheetSource: Sendable {
                 solutionFigureAssetPaths: diagrams?.compactMap(\.assetPath), solutionFigures: nil,
                 missingFigure: figures?.contains { $0.cleanAssetPath == nil },
                 missingSolutionFigure: diagrams?.contains { $0.assetPath == nil },
-                answerShot: nil, answerShotAssetPath: nil, images: nil
+                answerShot: nil, answerShotAssetPath: nil, images: nil,
+                knowledgePointId: text(knowledgePoints?.first?.id),
+                knowledgePointName: text(knowledgePoints?.first?.name)
             )
         }
     }

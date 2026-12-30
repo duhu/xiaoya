@@ -639,6 +639,31 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
         }
     }
 
+    func openPendingWeakPack(packId: String) {
+        guard scope != nil, !isCreatingWeakPack else { return }
+        if screen != .practice && screen != .report && screen != .weakPack {
+            lastOriginScreen = screen
+        }
+        isCreatingWeakPack = true
+        errorMessage = nil
+        let targetScope = scope
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let pack = try await pairing.fetchMathWeakPointPack(packId: packId)
+                guard self.scope == targetScope else { return }
+                self.isCreatingWeakPack = false
+                self.activeWeakPack = pack
+                self.activeWeakPackReport = nil
+                self.screen = .weakPack
+            } catch {
+                guard self.scope == targetScope else { return }
+                self.isCreatingWeakPack = false
+                self.errorMessage = "打开派发专题失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
     func submitWeakPointPack(
         packId: String,
         results: [MathWeakPackSubmitItem],
@@ -667,6 +692,9 @@ final class MathStudyController: ObservableObject, XiaoyaWindowLifecycleDelegate
                        self.scope == owner {
                         XiaoyaOSKernel.shared.growth.hydrateFromPlatform(growth, scope: owner)
                     }
+                }
+                if let completedHW = resp.completedHomeworkTitles, !completedHW.isEmpty {
+                    await self.homework?.refresh()
                 }
             } catch {
                 guard self.scope == targetScope else { return }

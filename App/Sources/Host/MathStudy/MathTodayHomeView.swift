@@ -18,6 +18,10 @@ struct MathTodayHomeView: View {
                     errorBanner(error)
                 }
 
+                if let dispatched = controller.today?.pendingWeakPacks, !dispatched.isEmpty {
+                    parentDispatchedSection(dispatched)
+                }
+
                 missionsSection
 
                 if let topWP = controller.today?.topWeakPoints, !topWP.isEmpty {
@@ -102,6 +106,56 @@ struct MathTodayHomeView: View {
             }
         }
         .xiaoyaPaperCard(cornerRadius: 20, padding: 20)
+    }
+
+    private func parentDispatchedSection(_ packs: [MathPendingWeakPack]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "envelope.badge.fill")
+                    .font(XiaoyaType.rounded(16, weight: .bold))
+                    .foregroundStyle(contrast.onPaper)
+                Text("家长派发的薄弱点定制专题")
+                    .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                Text("共 \(packs.count) 份待完成")
+                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                    .foregroundStyle(contrast.onPaper)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(accent.opacity(0.12), in: Capsule())
+                Spacer()
+            }
+
+            VStack(spacing: 8) {
+                ForEach(packs) { pack in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(pack.targetName)
+                                .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                                .foregroundStyle(XiaoyaPalette.ink)
+                            Text("3 关定向巩固 · 共 \(pack.totalCount) 题 · 派发日期 \(pack.day)（完成后自动打勾对应数学作业）")
+                                .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        }
+                        Spacer()
+                        Button {
+                            controller.openPendingWeakPack(packId: pack.packId)
+                        } label: {
+                            Label("马上开始过关", systemImage: "play.fill")
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent, compact: true))
+                        .disabled(controller.isCreatingWeakPack)
+                    }
+                    .padding(12)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(accent.opacity(0.24), lineWidth: 1)
+                    )
+                }
+            }
+        }
+        .xiaoyaPaperCard(cornerRadius: 18, padding: 16, borderColor: accent.opacity(0.35))
     }
 
     private var missionsSection: some View {

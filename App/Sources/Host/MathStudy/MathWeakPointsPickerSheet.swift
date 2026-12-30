@@ -214,7 +214,7 @@ struct MathWeakPointsPickerSheet: View {
                     HStack(spacing: 6) {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                             .font(XiaoyaType.rounded(13, weight: .semibold))
-                        Text(isExpanded ? "收起包含的未掌握错题" : "看看这 \(samples.count) 道代表错题的共同点")
+                        Text(isExpanded ? "收起同类错题并排对比" : "并排对比这 \(samples.count) 道错题，15 秒找出共同坑点")
                             .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                     }
                     .foregroundStyle(contrast.onPaper)
@@ -222,26 +222,90 @@ struct MathWeakPointsPickerSheet: View {
                 .buttonStyle(.plain)
 
                 if isExpanded {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(samples) { sample in
-                            HStack(spacing: 8) {
-                                Image(systemName: sample.hasFigure ? "photo" : "doc.text")
-                                    .font(XiaoyaType.rounded(13, weight: .medium))
-                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-                                Text(sample.question)
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .regular))
-                                    .foregroundStyle(XiaoyaPalette.ink)
-                                    .lineLimit(2)
-                                Spacer()
-                                if !sample.source.isEmpty {
-                                    Text(sample.source)
-                                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .regular))
-                                        .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let tips = wp.suggestedTips, !tips.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "lightbulb.fill")
+                                        .font(XiaoyaType.rounded(13, weight: .semibold))
+                                        .foregroundStyle(XiaoyaPalette.statusAmber)
+                                    Text("这几道错题的共同防坑规律")
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .bold))
+                                        .foregroundStyle(XiaoyaPalette.ink)
+                                }
+                                ForEach(tips.prefix(2), id: \.self) { tip in
+                                    Text("· \(tip)")
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                                        .foregroundStyle(XiaoyaPalette.secondaryInk)
                                 }
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(XiaoyaPalette.statusAmber.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(samples) { sample in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        let pageStr = (sample.pageNo ?? 0) > 0 ? "第\(sample.pageNo ?? 0)页" : ""
+                                        let qnoStr = (sample.questionNo?.isEmpty == false) ? " \(sample.questionNo!)题" : ""
+                                        Text("\(sample.source.isEmpty ? "错题本" : sample.source) \(pageStr)\(qnoStr)".trimmingCharacters(in: .whitespaces))
+                                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("Lv.\(sample.mastery)")
+                                            .font(XiaoyaType.mono(XiaoyaType.floor, weight: .bold))
+                                            .foregroundStyle(XiaoyaPalette.statusAmber)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(XiaoyaPalette.statusAmber.opacity(0.12), in: Capsule())
+                                    }
+
+                                    Text(sample.question)
+                                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                                        .foregroundStyle(XiaoyaPalette.ink)
+                                        .lineLimit(3)
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    if let figPaths = sample.figureAssetPaths, !figPaths.isEmpty {
+                                        MathAssetImageGallery(
+                                            controller: controller,
+                                            paths: Array(figPaths.prefix(1)),
+                                            caption: "原题图",
+                                            accent: accent
+                                        )
+                                    }
+
+                                    if let wrong = sample.myAnswer, !wrong.isEmpty {
+                                        Text("当时错写成：\(wrong)")
+                                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                                            .lineLimit(1)
+                                    }
+
+                                    if let reasons = sample.reasons, !reasons.isEmpty {
+                                        HStack(spacing: 4) {
+                                            ForEach(reasons.prefix(2), id: \.self) { reason in
+                                                Text(reason)
+                                                    .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                                                    .foregroundStyle(XiaoyaPalette.statusCoral)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(XiaoyaPalette.statusCoral.opacity(0.09), in: Capsule())
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                .background(XiaoyaPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .stroke(XiaoyaPalette.hairline, lineWidth: 1)
+                                )
+                            }
                         }
                     }
                 }

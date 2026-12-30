@@ -212,5 +212,22 @@ final class MathStudyLogicTests: XCTestCase {
         XCTAssertEqual(nb.mistakes.first?.statusLabel, "Lv.2 待终检")
         XCTAssertEqual(nb.mistakes.first?.displayKnowledgePoint, "含有小括号的两步混合运算")
         XCTAssertEqual(nb.reviewOutcome?.newMastery, 2)
+
+        let pendingJSON = """
+        {
+          "packId": "mwp_0123456789abcdef0123456789abcdef",
+          "dimension": "kp",
+          "targetKey": "kp_math_g3s1_u01_parens",
+          "targetName": "含有小括号的两步混合运算",
+          "routeKind": "scaffold_mix",
+          "mappedSkillId": "g3a_mixed_ops",
+          "day": "2026-12-30",
+          "totalCount": 6,
+          "createdMs": 1735555555000
+        }
+        """
+        let pending = try JSONDecoder().decode(MathPendingWeakPack.self, from: Data(pendingJSON.utf8))
+        XCTAssertEqual(pending.id, pending.packId)
+        XCTAssertEqual(pending.totalCount, 6)
     }
 }
