@@ -1,4 +1,5 @@
 import AppKit
+import ExamCropKit
 import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
@@ -59,6 +60,7 @@ extension HostWindowController {
 
     func makeGlassPreviewRootView(viewModel: NativeDesktopViewModel) -> LiquidGlassDesktopPrototypeView {
         windowManager.attachDelegate(chineseStudyController, forAppId: XiaoyaBuiltInAppID.chineseStudy)
+        windowManager.attachDelegate(mathStudyController, forAppId: XiaoyaBuiltInAppID.mathStudy)
         windowManager.attachDelegate(englishStudyController, forAppId: XiaoyaBuiltInAppID.englishStudy)
         windowManager.attachDelegate(learningResourcesController, forAppId: XiaoyaBuiltInAppID.learningResources)
         windowManager.attachDelegate(XiaoyaOSKernel.shared.hanzi, forAppId: XiaoyaBuiltInAppID.hanziHelper)
@@ -74,6 +76,7 @@ extension HostWindowController {
             homework: homeworkController,
             platformPairingClient: platformPairingClient,
             chineseStudy: chineseStudyController,
+            mathStudy: mathStudyController,
             englishStudy: englishStudyController,
             learningResources: learningResourcesController,
             examCropController: examCropController,
@@ -102,6 +105,10 @@ extension HostWindowController {
             onSendCastImageToExamCrop: { [weak self] image in
                 guard let self else { return }
                 self.openInProcessExamCrop(castImage: image)
+            },
+            onOpenMathSocraticTutor: { [weak self] context in
+                guard let self else { return }
+                self.openInProcessExamCropWithTutor(context)
             },
             onNativeDockCommand: { [weak self, weak viewModel] command in
                 Task { @MainActor in
@@ -194,6 +201,24 @@ extension HostWindowController {
                     return
                 }
             }
+            self.windowManager.launch(appId: XiaoyaBuiltInAppID.examCrop)
+        }
+    }
+
+    func openInProcessExamCropWithTutor(_ context: ExamCompanionQuestionContext) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let creds = await self.platformDesktopSync?.helperExamExtractCredentials()
+            let aiCreds = await self.platformDesktopSync?.helperAIChatCredentials()
+            let speechCreds = await self.platformDesktopSync?.helperSpeechCredentials()
+            self.examCropController.syncCredentials(
+                examExtractCredentials: creds,
+                aiChatCredentials: aiCreds,
+                speechCredentials: speechCreds
+            )
+            self.examCropController.showBankSheet = false
+            self.examCropController.mode = .companionTutor
+            ExamExternalFileInbox.shared.enqueueTutorQuestion(context)
             self.windowManager.launch(appId: XiaoyaBuiltInAppID.examCrop)
         }
     }

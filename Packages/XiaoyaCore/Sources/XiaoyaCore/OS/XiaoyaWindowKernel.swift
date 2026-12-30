@@ -182,7 +182,7 @@ public enum XiaoyaBuiltInAppCatalog {
         XiaoyaAppDescriptor(
             id: XiaoyaBuiltInAppID.mathStudy,
             title: "小芽数学",
-            subtitle: "全科组卷与打印",
+            subtitle: "拆解 · 计算 · 组卷",
             symbol: "function",
             emblemText: "数",
             runtimeKind: .nativeInStage,
@@ -191,14 +191,14 @@ public enum XiaoyaBuiltInAppCatalog {
             backgroundPolicy: .suspendWithTTL(seconds: 300),
             resourceClaims: [],
             geometry: XiaoyaWindowGeometrySpec(
-                defaultWidth: 1060,
-                defaultHeight: 740,
-                minWidth: 720,
-                minHeight: 520,
+                defaultWidth: 1320,
+                defaultHeight: 840,
+                minWidth: 920,
+                minHeight: 600,
                 allowsResize: true,
                 allowsFullscreen: true,
                 allowsMinimize: true,
-                usesSidebarByDefault: false
+                usesSidebarByDefault: true
             )
         ),
         XiaoyaAppDescriptor(

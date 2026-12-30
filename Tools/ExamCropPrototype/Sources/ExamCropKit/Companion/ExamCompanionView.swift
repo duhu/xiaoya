@@ -95,7 +95,7 @@ public final class ExamCompanionController: ObservableObject {
     /// Automatically anchors the question's box on the source sheet (when available) and optionally kicks off the first guided turn.
     public func bindExtractedQuestion(
         context: ExamCompanionQuestionContext,
-        sheetImage: CGImage,
+        sheetImage: CGImage?,
         autoStart: Bool,
         apiKey: String,
         onUsage: @escaping (ExamCompanionUsage) -> Void,
@@ -106,7 +106,8 @@ public final class ExamCompanionController: ObservableObject {
         activeQuestionContext = context
         errorMessage = nil
 
-        if let box = context.normalizedBox,
+        if let sheetImage,
+           let box = context.normalizedBox,
            let packet = ExamVisualPromptPackager.packageSingleCloseup(
             fullImage: sheetImage,
             normalizedRect: box

@@ -43,6 +43,7 @@ final class HostWindowController: NSWindowController {
         }
         return controller
     }()
+    lazy var mathStudyController = MathStudyController(pairing: platformPairingClient, homework: homeworkController)
     lazy var englishStudyController = EnglishStudyController(pairing: platformPairingClient, homework: homeworkController)
     lazy var learningResourcesController: LearningResourcesController = {
         let controller = LearningResourcesController(pairing: platformPairingClient, homework: homeworkController)
@@ -340,6 +341,7 @@ final class HostWindowController: NSWindowController {
         logiPopMouseReadyCancellable = nil
         stopDabingVoiceHotkey()
         chineseStudyController.cleanupOnClose()
+        mathStudyController.cleanupOnClose()
         englishStudyController.cleanupOnClose()
         learningResourcesController.cleanupOnClose()
         XiaoyaOSKernel.shared.dabingVoice.cancelActiveInteraction()

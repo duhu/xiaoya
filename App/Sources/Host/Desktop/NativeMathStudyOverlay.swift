@@ -7,40 +7,119 @@ import XiaoyaUI
 
 @MainActor
 struct NativeMathStudyOverlay: View {
+    @ObservedObject var controller: MathStudyController
     @ObservedObject var windowManager: XiaoyaWindowManager
     let pairing: PlatformPairingClient
     let scope: PlatformGrowthScope?
     let accent: Color
+    var onOpenSocraticTutor: ((ExamCompanionQuestionContext) -> Void)? = nil
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var worksheetSubtab: WorksheetSubtab = .battle
+
+    private enum WorksheetSubtab: String, CaseIterable {
+        case battle = "错题消灭战"
+        case print = "全科组卷与打印"
+    }
 
     private var isFullscreen: Bool {
         windowManager.session(for: XiaoyaBuiltInAppID.mathStudy)?.isFullscreen ?? false
     }
 
+    private var isSidebarCollapsed: Bool {
+        windowManager.isSidebarCollapsed(forAppId: XiaoyaBuiltInAppID.mathStudy)
+    }
+
+    private var showSidebar: Bool {
+        !controller.isInFocusedPractice
+    }
+
+    private var sidebarItems: [XiaoyaWindowSidebarItem] {
+        let activeMonsters = controller.today?.summary.activeMonstersCount ?? 0
+        let pendingPaper = controller.today?.pendingPaperBatches?.count ?? 0
+        let dueMistakes = controller.today?.summary.dueMistakesCount ?? 0
+        return [
+            XiaoyaWindowSidebarItem(
+                id: "today",
+                title: "今日数学",
+                symbol: "sun.max",
+                badgeCount: activeMonsters,
+                badgeIsWarning: activeMonsters > 0
+            ),
+            XiaoyaWindowSidebarItem(
+                id: "camp",
+                title: "过程拆解营",
+                symbol: "puzzlepiece.extension"
+            ),
+            XiaoyaWindowSidebarItem(
+                id: "paper",
+                title: "纸笔计算单",
+                symbol: "doc.plaintext",
+                badgeCount: pendingPaper,
+                badgeIsWarning: false,
+                badgeIsAccent: pendingPaper > 0
+            ),
+            XiaoyaWindowSidebarItem(
+                id: "preview",
+                title: "三下预习与地图",
+                symbol: "map"
+            ),
+            XiaoyaWindowSidebarItem(
+                id: "worksheet",
+                title: "错题与组卷",
+                symbol: "doc.text.magnifyingglass",
+                badgeCount: dueMistakes,
+                badgeIsWarning: false
+            ),
+        ]
+    }
+
+    private var selectedSidebarId: String {
+        switch controller.screen {
+        case .today: return "today"
+        case .camp: return "camp"
+        case .paper: return "paper"
+        case .preview: return "preview"
+        case .worksheet: return "worksheet"
+        case .practice, .report: return "today"
+        }
+    }
+
     var body: some View {
         let geometrySpec = windowManager.descriptor(for: XiaoyaBuiltInAppID.mathStudy)?.geometry
-            ?? XiaoyaWindowGeometrySpec(defaultWidth: 1060, defaultHeight: 740, minWidth: 720, minHeight: 520, allowsFullscreen: true)
+            ?? XiaoyaWindowGeometrySpec(
+                defaultWidth: 1320,
+                defaultHeight: 840,
+                minWidth: 920,
+                minHeight: 600,
+                usesSidebarByDefault: true
+            )
+        let isWorksheetTab = controller.screen == .worksheet
+        let isRawWebWorksheet = isWorksheetTab && worksheetSubtab == .print
 
         XiaoyaWindowShell(
             appId: XiaoyaBuiltInAppID.mathStudy,
             title: "小芽数学",
-            subtitle: "全科组卷与打印",
+            subtitle: controller.sectionSubtitle,
             emblemText: "数",
             accent: accent,
             geometrySpec: geometrySpec,
             isFullscreen: isFullscreen,
-            hasSidebar: false,
-            isSidebarCollapsed: false,
+            hasSidebar: showSidebar,
+            isSidebarCollapsed: isSidebarCollapsed,
             usePaperStage: true,
-            stagePadding: 0,
+            stagePadding: isRawWebWorksheet ? 0 : 20,
+            toastMessage: controller.statusBanner,
             savedRect: windowManager.savedFrames[XiaoyaBuiltInAppID.mathStudy],
             onCommitRect: { rect in
                 windowManager.commitFrame(rect, forAppId: XiaoyaBuiltInAppID.mathStudy)
             },
             onCenterReset: {
                 windowManager.centerAndResetFrame(forAppId: XiaoyaBuiltInAppID.mathStudy)
+            },
+            onToggleSidebar: {
+                windowManager.toggleSidebar(forAppId: XiaoyaBuiltInAppID.mathStudy)
             },
             onMinimize: {
                 withAnimation(XiaoyaMotion.resolve(XiaoyaMotion.panel, reduceMotion: reduceMotion)) {
@@ -52,24 +131,136 @@ struct NativeMathStudyOverlay: View {
                     windowManager.toggleFullscreen(appId: XiaoyaBuiltInAppID.mathStudy)
                 }
             },
-            onClose: onClose,
-            sidebar: { EmptyView() },
-            headerLeading: { EmptyView() },
-            headerTrailing: { EmptyView() },
-            content: {
-                MathWorksheetPrototypeView { [pairing, scope] in
-                    guard let scope else {
-                        throw PlatformPairingError.rejected(
-                            code: "DEVICE_AUTH_REQUIRED",
-                            message: "请先在「家长控制中心」登录家庭账号，或打开本机错题文件夹。"
-                        )
+            onClose: {
+                controller.cleanupOnClose()
+                onClose()
+            },
+            sidebar: {
+                XiaoyaWindowSidebar(
+                    items: sidebarItems,
+                    selectedId: selectedSidebarId,
+                    accent: accent,
+                    onSelect: handleSidebarSelect
+                ) {
+                    VStack(spacing: 8) {
+                        XiaoyaHairlineDivider()
+                        XiaoyaWindowSidebarFooterAction(
+                            title: "8 分钟冲刺",
+                            symbol: "timer",
+                            accent: accent,
+                            helpText: "20 题独立限时冲刺，8 分钟全对自动颁发疾风算隼卡"
+                        ) {
+                            controller.startSession(mode: .timedSprint, count: 20, scaffoldLevel: 3)
+                        }
                     }
-                    return try await Self.loadLibrary(pairing: pairing, scope: scope)
                 }
-                .id(scope)
+            },
+            headerLeading: {
+                if controller.isInFocusedPractice {
+                    Button {
+                        controller.exitPractice()
+                    } label: {
+                        Label("返回小芽数学", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                }
+            },
+            headerTrailing: {
+                if isWorksheetTab {
+                    HStack(spacing: 8) {
+                        ForEach(WorksheetSubtab.allCases, id: \.self) { sub in
+                            Button(sub.rawValue) {
+                                worksheetSubtab = sub
+                            }
+                            .buttonStyle(
+                                XiaoyaSecondaryButtonStyle(
+                                    accent: accent,
+                                    emphasized: worksheetSubtab == sub,
+                                    compact: true
+                                )
+                            )
+                        }
+                    }
+                } else if !controller.isInFocusedPractice {
+                    Button {
+                        controller.refreshToday()
+                    } label: {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                    .disabled(controller.isLoading)
+                }
+            },
+            content: {
+                ZStack {
+                    switch controller.screen {
+                    case .today:
+                        MathTodayHomeView(controller: controller, accent: accent)
+                    case .camp:
+                        MathPreviewAndSkillsView(controller: controller, isPreviewFocus: false, accent: accent)
+                    case .paper:
+                        MathPaperDrillView(controller: controller, accent: accent)
+                    case .preview:
+                        MathPreviewAndSkillsView(controller: controller, isPreviewFocus: true, accent: accent)
+                    case .practice:
+                        MathScaffoldStageView(controller: controller, accent: accent)
+                    case .report:
+                        if let report = controller.activeReport {
+                            MathSessionReportView(controller: controller, report: report, accent: accent)
+                        } else {
+                            MathTodayHomeView(controller: controller, accent: accent)
+                        }
+                    case .worksheet:
+                        if worksheetSubtab == .battle {
+                            MathMistakeBattleView(
+                                controller: controller,
+                                accent: accent,
+                                onOpenSocraticTutor: onOpenSocraticTutor
+                            )
+                        } else {
+                            MathWorksheetPrototypeView { [pairing, scope] in
+                                guard let scope else {
+                                    throw PlatformPairingError.rejected(
+                                        code: "DEVICE_AUTH_REQUIRED",
+                                        message: "请先在「家长控制中心」登录家庭账号，或打开本机错题文件夹。"
+                                    )
+                                }
+                                return try await Self.loadLibrary(pairing: pairing, scope: scope)
+                            }
+                            .id(scope)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onAppear {
+                    controller.setScope(scope)
+                    if controller.today == nil && scope != nil {
+                        controller.refreshToday()
+                    }
+                }
+                .onChange(of: scope) { _, newScope in
+                    controller.setScope(newScope)
+                }
             }
         )
+    }
+
+    private func handleSidebarSelect(_ id: String) {
+        switch id {
+        case "today":
+            controller.screen = .today
+        case "camp":
+            controller.screen = .camp
+        case "paper":
+            controller.screen = .paper
+        case "preview":
+            controller.screen = .preview
+        case "worksheet":
+            controller.screen = .worksheet
+        default:
+            break
+        }
     }
 
     // Only known source failures may fall back. Authorization errors and

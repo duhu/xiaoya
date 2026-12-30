@@ -1014,6 +1014,19 @@ public struct ExamStudioView: View {
                 )
             }
         }
+        let tutorQuestions = ExamExternalFileInbox.shared.drainTutorQuestions()
+        if let latest = tutorQuestions.last {
+            workspaceMode = .companionTutor
+            hostModeBinding?.wrappedValue = .companionTutor
+            companion.bindExtractedQuestion(
+                context: latest,
+                sheetImage: nil,
+                autoStart: true,
+                apiKey: coordinator.volcConfig.apiKey,
+                onUsage: recordCompanionUsage,
+                onStatusMessage: { coordinator.statusMessage = $0 }
+            )
+        }
     }
 
     private func installKeyboardTriggerMonitor() {

@@ -35,6 +35,7 @@ public final class ExamExternalFileInbox {
     public static let shared = ExamExternalFileInbox()
     private var pending: [URL] = []
     private var pendingImages: [InMemoryImagePayload] = []
+    private var pendingTutorQuestions: [ExamCompanionQuestionContext] = []
 
     public func enqueue(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
@@ -48,6 +49,11 @@ public final class ExamExternalFileInbox {
         NotificationCenter.default.post(name: .examCropDidReceiveExternalFiles, object: nil)
     }
 
+    public func enqueueTutorQuestion(_ context: ExamCompanionQuestionContext) {
+        pendingTutorQuestions.append(context)
+        NotificationCenter.default.post(name: .examCropDidReceiveExternalFiles, object: nil)
+    }
+
     public func drain() -> [URL] {
         let items = pending
         pending.removeAll()
@@ -57,6 +63,12 @@ public final class ExamExternalFileInbox {
     public func drainImagePayloads() -> [InMemoryImagePayload] {
         let items = pendingImages
         pendingImages.removeAll()
+        return items
+    }
+
+    public func drainTutorQuestions() -> [ExamCompanionQuestionContext] {
+        let items = pendingTutorQuestions
+        pendingTutorQuestions.removeAll()
         return items
     }
 }

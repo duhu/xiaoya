@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ExamCropKit
 import SwiftUI
 import XiaoyaCore
 import XiaoyaPlatform
@@ -29,6 +30,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     @ObservedObject var homework: NativeHomeworkController
     let platformPairingClient: PlatformPairingClient
     @ObservedObject var chineseStudy: ChineseStudyController
+    @ObservedObject var mathStudy: MathStudyController
     @ObservedObject var englishStudy: EnglishStudyController
     @ObservedObject var learningResources: LearningResourcesController
     @ObservedObject var examCropController: ExamCropWindowController
@@ -40,6 +42,7 @@ struct LiquidGlassDesktopPrototypeView: View {
     let onExitLearningMode: () -> Void
     let onOpenExamCrop: () -> Void
     let onSendCastImageToExamCrop: (NSImage) -> Void
+    let onOpenMathSocraticTutor: (ExamCompanionQuestionContext) -> Void
     let onNativeDockCommand: (NativeDockCommand) -> Void
     let onSaveLayout: (DesktopLayout, Bool) -> Void
     let onSetEditing: (Bool) -> Void
@@ -580,10 +583,12 @@ struct LiquidGlassDesktopPrototypeView: View {
 
             if showMathStudy || isMathStudyMinimized {
                 NativeMathStudyOverlay(
+                    controller: mathStudy,
                     windowManager: windowManager,
                     pairing: platformPairingClient,
                     scope: homework.scope,
                     accent: effectiveAccent,
+                    onOpenSocraticTutor: onOpenMathSocraticTutor,
                     onClose: {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             windowManager.close(appId: XiaoyaBuiltInAppID.mathStudy)
