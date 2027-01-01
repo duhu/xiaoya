@@ -725,7 +725,7 @@ struct EnglishDictationCalendarView: View {
                                             .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .bold))
                                             .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                                     }
-                                    Text("\(act.title) · \(act.totalCount)词")
+                                    Text(act.isCompleted ? "\(act.title) · 已练\(act.totalCount)词" : "\(act.title) · 待练\(act.remainingCount)词")
                                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                                         .monospacedDigit()
                                         .foregroundStyle(act.isCompleted ? XiaoyaPalette.secondaryInk : XiaoyaPalette.ink)

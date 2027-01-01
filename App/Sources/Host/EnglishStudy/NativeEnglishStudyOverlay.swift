@@ -869,7 +869,18 @@ struct NativeEnglishStudyOverlay: View {
 
     private func studyActivityRow(index: Int, activity: EnglishStudyActivity, isNext: Bool) -> some View {
         let done = activity.isCompleted
-        let preview = activity.previewWords.prefix(6).joined(separator: " · ")
+        let displayCount = done ? activity.totalCount : activity.remainingCount
+        let countBadgeText = done
+            ? "已完成 \(activity.totalCount) 词"
+            : (activity.completedCount > 0 ? "待练 \(activity.remainingCount) 词" : "\(activity.remainingCount) 词")
+        let previewBase = activity.previewWords.prefix(8).joined(separator: " · ")
+        let preview: String = {
+            guard !previewBase.isEmpty else { return "" }
+            if !done && activity.remainingCount > activity.previewWords.prefix(8).count {
+                return "\(previewBase) 等 \(activity.remainingCount) 词"
+            }
+            return previewBase
+        }()
 
         return HStack(alignment: .center, spacing: 12) {
             ZStack {
@@ -892,7 +903,7 @@ struct NativeEnglishStudyOverlay: View {
                     Text(activity.title)
                         .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                         .foregroundStyle(done ? XiaoyaPalette.secondaryInk : XiaoyaPalette.ink)
-                    Text("\(activity.totalCount) 词")
+                    Text(countBadgeText)
                         .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(done ? XiaoyaPalette.tertiaryInk : XiaoyaAccentContrast(accent).onPaper)
@@ -930,7 +941,7 @@ struct NativeEnglishStudyOverlay: View {
             Button {
                 Task { await controller.startStudyActivity(activity) }
             } label: {
-                Text(done ? "已完成 · 再练" : (activity.remainingCount < activity.totalCount ? "继续(\(activity.remainingCount)词)" : "开始练习"))
+                Text(done ? "已完成 · 再练" : (activity.completedCount > 0 ? "继续(\(displayCount)词)" : "开始练习(\(displayCount)词)"))
             }
             .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: isNext && !done, compact: true))
         }

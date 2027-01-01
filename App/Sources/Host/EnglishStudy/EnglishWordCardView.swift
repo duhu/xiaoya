@@ -34,6 +34,13 @@ struct EnglishWordCardView: View {
         return list
     }
 
+    private func orderedSelectedWordIds() -> [String] {
+        let visibleOrdered = visibleCatalogWords.map(\.id).filter { controller.selectedWordIdsForFirstLearn.contains($0) }
+        let visibleSet = Set(visibleOrdered)
+        let extraOrdered = controller.selectedWordIdsForFirstLearn.filter { !visibleSet.contains($0) }.sorted()
+        return visibleOrdered + extraOrdered
+    }
+
     var body: some View {
         Group {
             if isShowingFullBookshelf {
@@ -359,12 +366,11 @@ struct EnglishWordCardView: View {
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
                     Spacer()
-                    Button(controller.isStartingFirstLearn ? "生成中…" : "仅首次默写") {
-                        let ids = visibleCatalogWords.map(\.id).filter { controller.selectedWordIdsForFirstLearn.contains($0) }
-                        let extraIds = controller.selectedWordIdsForFirstLearn.filter { !ids.contains($0) }
+                    Button(controller.isStartingFirstLearn ? "生成中…" : "仅默写(\(pickedCount)词)") {
+                        let orderedIds = orderedSelectedWordIds()
                         Task {
                             _ = await controller.startFirstLearn(
-                                wordIds: ids + Array(extraIds),
+                                wordIds: orderedIds,
                                 title: "\(currentCatalogHeading) 首次默写",
                                 mode: "dictation_only"
                             )
@@ -373,12 +379,11 @@ struct EnglishWordCardView: View {
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     .disabled(pickedCount == 0 || controller.isStartingFirstLearn)
 
-                    Button(controller.isStartingFirstLearn ? "生成中…" : "设为今日学习（上作业塔）") {
-                        let ids = visibleCatalogWords.map(\.id).filter { controller.selectedWordIdsForFirstLearn.contains($0) }
-                        let extraIds = controller.selectedWordIdsForFirstLearn.filter { !ids.contains($0) }
+                    Button(controller.isStartingFirstLearn ? "生成中…" : "加入今日学习(\(pickedCount)词)") {
+                        let orderedIds = orderedSelectedWordIds()
                         Task {
                             _ = await controller.startFirstLearn(
-                                wordIds: ids + Array(extraIds),
+                                wordIds: orderedIds,
                                 title: "\(currentCatalogHeading) 首次学习",
                                 mode: "full_4step"
                             )
@@ -490,6 +495,13 @@ struct EnglishWordCardView: View {
 
             Button {
                 controller.selectWord(item)
+                if controller.isMultiSelectingWords {
+                    if controller.selectedWordIdsForFirstLearn.contains(item.id) {
+                        controller.selectedWordIdsForFirstLearn.remove(item.id)
+                    } else {
+                        controller.selectedWordIdsForFirstLearn.insert(item.id)
+                    }
+                }
             } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -621,12 +633,33 @@ struct EnglishWordCardView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Button {
-                            Task { await controller.pinWordToCalendar(word) }
-                        } label: {
-                            Label("加入今日日历", systemImage: "calendar.badge.plus")
+                        let pickedCount = controller.selectedWordIdsForFirstLearn.count
+                        if controller.isMultiSelectingWords && pickedCount > 0 {
+                            Button {
+                                let orderedIds = orderedSelectedWordIds()
+                                Task {
+                                    _ = await controller.startFirstLearn(
+                                        wordIds: orderedIds,
+                                        title: "\(currentCatalogHeading) 首次学习",
+                                        mode: "full_4step"
+                                    )
+                                }
+                            } label: {
+                                Label(
+                                    controller.isStartingFirstLearn ? "生成中…" : "已选 \(pickedCount) 词加入今日",
+                                    systemImage: "calendar.badge.plus"
+                                )
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                            .disabled(controller.isStartingFirstLearn)
+                        } else {
+                            Button {
+                                Task { await controller.pinWordToCalendar(word) }
+                            } label: {
+                                Label("加入今日日历", systemImage: "calendar.badge.plus")
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         }
-                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }
 
                     syllableRow(word)

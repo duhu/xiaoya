@@ -1023,32 +1023,21 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     func pinWordToCalendar(_ word: EnglishWordItem, day: String? = nil) async {
         let targetDay = day ?? snapshot?.day ?? Self.todayDayKeyString
+        let todayKey = snapshot?.day ?? Self.todayDayKeyString
         do {
-            // Ensure public-only word is adopted into child wordbank first if needed
-            var targetWordId = word.id
-            if !words.contains(where: { $0.id == word.id }) {
-                let bookCode = activeWordbook?.code ?? word.tagBook
-                _ = try await pairing.importEnglishWords(
-                    tagBook: bookCode,
-                    tagUnit: word.tagUnit,
-                    lines: "\(word.word), \(word.zhSummary)",
-                    masteryLevel: word.masteryLevel ?? "four_skills",
-                    addToDay: targetDay
-                )
-                showBanner("已将「\(word.word)」加入 \(targetDay) 日历")
-                await refreshAll()
-                await loadEnglishCalendar(startDay: calendarStartDay)
-                return
-            }
-            if let existing = words.first(where: { $0.normalizedWord == word.normalizedWord }) {
-                targetWordId = existing.id
-            }
+            let targetWordId = words.first(where: { $0.id == word.id })?.id
+                ?? words.first(where: { $0.normalizedWord == word.normalizedWord })?.id
+                ?? word.id
             try await pairing.mutateEnglishCalendar(
                 EnglishCalendarMutateRequest(action: "pin_word", wordId: targetWordId, day: targetDay)
             )
+            if targetDay == todayKey {
+                todayActivityProgress = EnglishTodayActivityProgress()
+            }
             showBanner("已将「\(word.word)」加入 \(targetDay) 日历")
             await refreshAll()
             await loadEnglishCalendar(startDay: calendarStartDay)
+            await homework?.refresh()
         } catch {
             showBanner("加入日历失败：\(error.localizedDescription)")
         }
@@ -1116,6 +1105,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             )
             selectedWordIdsForFirstLearn.removeAll()
             isMultiSelectingWords = false
+            todayActivityProgress = EnglishTodayActivityProgress()
             let modeDesc = mode == "dictation_only" ? "首次默写" : "四步首次学习"
             showBanner("已将 \(res.wordCount) 词设为今日\(modeDesc)并同步作业塔，未来复习计划已自动生成")
             await refreshAll()
