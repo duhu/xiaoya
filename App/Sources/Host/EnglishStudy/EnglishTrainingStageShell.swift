@@ -703,12 +703,16 @@ struct EnglishSourcePickerButton: View {
     @State private var multiSelectMode: Bool = false
     @State private var pendingSources: [EnglishTrainingSource] = []
 
+    private var activeWordbookPool: [EnglishWordbookSummary] {
+        study.visibleWordbooks.isEmpty ? study.wordbooks : study.visibleWordbooks
+    }
+
     private var customWordbooks: [EnglishWordbookSummary] {
-        study.wordbooks.filter { $0.level == "CUSTOM" || $0.isPublic == false }
+        activeWordbookPool.filter { $0.level == "CUSTOM" || $0.isPublic == false }
     }
 
     private var publicWordbooks: [EnglishWordbookSummary] {
-        study.wordbooks.filter { !($0.level == "CUSTOM" || $0.isPublic == false) }
+        activeWordbookPool.filter { !($0.level == "CUSTOM" || $0.isPublic == false) }
     }
 
     private var activePreviewBook: EnglishWordbookSummary? {

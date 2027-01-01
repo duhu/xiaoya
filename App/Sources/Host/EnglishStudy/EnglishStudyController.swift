@@ -186,6 +186,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var snapshot: EnglishTodaySnapshot? = nil
     @Published var words: [EnglishWordItem] = []
     @Published var wordbooks: [EnglishWordbookSummary] = []
+    @Published var wordbookCategories: [EnglishWordbookCategory] = []
 
     // Unified Wordbank ("全部词库") state
     @Published var selectedCatalogKey: String = "WRONG" // "WRONG" | "LOOKUP" | "CUSTOM" | "BOOK:<bookId>"
@@ -390,8 +391,21 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         snapshot?.settings ?? .defaultValue
     }
 
+    var visibleWordbooks: [EnglishWordbookSummary] {
+        wordbooks.filter { !$0.effectiveIsHidden }
+    }
+
+    var hiddenWordbooks: [EnglishWordbookSummary] {
+        wordbooks.filter { $0.effectiveIsHidden }
+    }
+
+    var pinnedWordbooks: [EnglishWordbookSummary] {
+        visibleWordbooks.filter { $0.effectiveIsPinned }
+    }
+
     var totalPublicWordCount: Int {
-        wordbooks.reduce(0) { $0 + $1.wordCount }
+        let pool = visibleWordbooks.isEmpty ? wordbooks : visibleWordbooks
+        return pool.reduce(0) { $0 + $1.wordCount }
     }
 
     var wrongOrLearningCount: Int {
@@ -492,6 +506,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         snapshot = nil
         words = []
         wordbooks = []
+        wordbookCategories = []
         catalogWords = []
         catalogTotal = 0
         catalogCustomCount = 0
@@ -519,13 +534,34 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             words = allWords
             if let booksFromToday = today.wordbooks, !booksFromToday.isEmpty {
                 wordbooks = booksFromToday
-            } else if let fetchedBooks = try? await pairing.fetchEnglishWordbooks() {
+                if let catsFromToday = today.wordbookCategories, !catsFromToday.isEmpty {
+                    wordbookCategories = catsFromToday
+                } else if let catalog = try? await pairing.fetchEnglishWordbookCatalog() {
+                    guard currentOwner == ownerKey else { return }
+                    if let cats = catalog.categories, !cats.isEmpty {
+                        wordbookCategories = cats
+                    }
+                }
+            } else if let catalog = try? await pairing.fetchEnglishWordbookCatalog() {
                 guard currentOwner == ownerKey else { return }
-                wordbooks = fetchedBooks
+                wordbooks = catalog.wordbooks
+                wordbookCategories = catalog.categories ?? []
             }
             if dictationPhase == .setup { dictationPromptMode = today.settings.defaultPromptMode }
-            if selectedCatalogKey == "WRONG", wrongOrLearningCount == 0, let firstBook = wordbooks.first {
+            let preferredPool = visibleWordbooks.isEmpty ? wordbooks : visibleWordbooks
+            if selectedCatalogKey == "WRONG", wrongOrLearningCount == 0, let firstBook = preferredPool.first {
                 selectedCatalogKey = "BOOK:\(firstBook.id)"
+            } else if selectedCatalogKey.hasPrefix("BOOK:") {
+                let bid = String(selectedCatalogKey.dropFirst(5))
+                if let currentBook = wordbooks.first(where: { $0.id == bid }), currentBook.effectiveIsHidden {
+                    if let fallback = visibleWordbooks.first {
+                        selectedCatalogKey = "BOOK:\(fallback.id)"
+                        selectedUnitTag = ""
+                    } else {
+                        selectedCatalogKey = "WRONG"
+                        selectedUnitTag = ""
+                    }
+                }
             }
             await loadCatalogEntries(resetOffset: false)
         } catch {
@@ -787,6 +823,168 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         } catch {
             showBanner("写入自定义词本失败：\(error.localizedDescription)")
             return nil
+        }
+    }
+
+    // MARK: - Wordbook Shelf & Category Maintenance (Client Parent Controls)
+
+    func reloadWordbookCatalog() async {
+        do {
+            let catalog = try await pairing.fetchEnglishWordbookCatalog()
+            wordbooks = catalog.wordbooks
+            if let cats = catalog.categories, !cats.isEmpty {
+                wordbookCategories = cats
+            }
+            training.invalidateBookCache()
+        } catch {
+            showBanner("刷新词库书架失败：\(error.localizedDescription)")
+        }
+    }
+
+    func createWordbook(
+        title: String,
+        description: String = "",
+        categoryId: String? = nil,
+        isPinned: Bool = true,
+        coverColor: String? = nil
+    ) async -> EnglishWordbookSummary? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else {
+            showBanner("请输入新词书名称")
+            return nil
+        }
+        do {
+            let created = try await pairing.createCustomEnglishWordbook(
+                title: cleanTitle,
+                description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                categoryId: categoryId,
+                isPinned: isPinned,
+                coverColor: coverColor
+            )
+            await reloadWordbookCatalog()
+            selectedCatalogKey = "BOOK:\(created.id)"
+            selectedUnitTag = ""
+            catalogOffset = 0
+            await loadCatalogEntries(resetOffset: true)
+            showBanner("已创建词书「\(created.title)」")
+            return wordbooks.first(where: { $0.id == created.id }) ?? created
+        } catch {
+            showBanner("创建词书失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    func updateWordbookMeta(
+        _ wb: EnglishWordbookSummary,
+        title: String? = nil,
+        description: String? = nil,
+        categoryId: String? = nil,
+        isPinned: Bool? = nil,
+        isHidden: Bool? = nil,
+        coverColor: String? = nil
+    ) async -> Bool {
+        do {
+            _ = try await pairing.updateEnglishWordbookMeta(
+                bookId: wb.id,
+                title: title,
+                description: description,
+                categoryId: categoryId,
+                isPinned: isPinned,
+                isHidden: isHidden,
+                coverColor: coverColor
+            )
+            await reloadWordbookCatalog()
+            if isHidden == true, selectedCatalogKey == "BOOK:\(wb.id)" {
+                if let next = visibleWordbooks.first {
+                    selectCatalog("BOOK:\(next.id)")
+                } else {
+                    selectCatalog("WRONG")
+                }
+            }
+            return true
+        } catch {
+            showBanner("保存词书设置失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func toggleWordbookPinned(_ wb: EnglishWordbookSummary) async {
+        let nextPinned = !wb.effectiveIsPinned
+        let ok = await updateWordbookMeta(wb, isPinned: nextPinned, isHidden: nextPinned ? false : nil)
+        if ok {
+            showBanner(nextPinned ? "已将「\(wb.title)」设为推荐置顶" : "已取消「\(wb.title)」置顶")
+        }
+    }
+
+    func toggleWordbookHidden(_ wb: EnglishWordbookSummary) async {
+        let nextHidden = !wb.effectiveIsHidden
+        let ok = await updateWordbookMeta(wb, isPinned: nextHidden ? false : nil, isHidden: nextHidden)
+        if ok {
+            showBanner(nextHidden ? "已隐藏「\(wb.title)」，可在整理书架中随时恢复" : "已恢复显示「\(wb.title)」")
+        }
+    }
+
+    func moveWordbookOrder(_ wb: EnglishWordbookSummary, delta: Int, pinnedGroup: Bool) async {
+        let group = visibleWordbooks.filter { $0.effectiveIsPinned == pinnedGroup }
+        guard let idx = group.firstIndex(where: { $0.id == wb.id }) else { return }
+        let target = idx + delta
+        guard target >= 0, target < group.count else { return }
+        var reordered = group
+        let moved = reordered.remove(at: idx)
+        reordered.insert(moved, at: target)
+        let pinnedIds = pinnedGroup
+            ? reordered.map(\.id)
+            : visibleWordbooks.filter(\.effectiveIsPinned).map(\.id)
+        let normalIds = pinnedGroup
+            ? visibleWordbooks.filter { !$0.effectiveIsPinned }.map(\.id)
+            : reordered.map(\.id)
+        let hiddenIds = hiddenWordbooks.map(\.id)
+        do {
+            wordbooks = try await pairing.reorderEnglishWordbooks(bookIds: pinnedIds + normalIds + hiddenIds)
+            showBanner("已调整「\(moved.title)」排序")
+        } catch {
+            showBanner("调整排序失败：\(error.localizedDescription)")
+        }
+    }
+
+    func saveWordbookCategories(_ items: [(id: String, name: String)]) async -> Bool {
+        let cleaned = items
+            .map { (id: $0.id, name: $0.name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .filter { !$0.name.isEmpty }
+        guard !cleaned.isEmpty else {
+            showBanner("请至少保留一个词库分类")
+            return false
+        }
+        do {
+            let res = try await pairing.saveEnglishWordbookCategories(cleaned)
+            wordbooks = res.wordbooks
+            if let cats = res.categories {
+                wordbookCategories = cats
+            }
+            showBanner("已保存词库分类")
+            return true
+        } catch {
+            showBanner("保存分类失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func deleteCustomWordbook(_ wb: EnglishWordbookSummary) async -> Bool {
+        do {
+            try await pairing.deleteCustomEnglishWordbook(bookId: wb.id)
+            await reloadWordbookCatalog()
+            if selectedCatalogKey == "BOOK:\(wb.id)" {
+                if let next = visibleWordbooks.first {
+                    selectCatalog("BOOK:\(next.id)")
+                } else {
+                    selectCatalog("WRONG")
+                }
+            }
+            showBanner("已删除自定义词书「\(wb.title)」")
+            return true
+        } catch {
+            showBanner("删除词书失败：\(error.localizedDescription)")
+            return false
         }
     }
 

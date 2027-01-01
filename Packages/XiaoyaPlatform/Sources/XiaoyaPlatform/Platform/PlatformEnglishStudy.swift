@@ -175,21 +175,97 @@ public struct EnglishWordbookUnitSummary: Codable, Equatable, Identifiable, Send
     public var id: String { unitTag }
 }
 
+public struct EnglishWordbookCategory: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let sortOrder: Int?
+    public let isBuiltin: Bool?
+
+    public init(id: String, name: String, sortOrder: Int? = nil, isBuiltin: Bool? = nil) {
+        self.id = id
+        self.name = name
+        self.sortOrder = sortOrder
+        self.isBuiltin = isBuiltin
+    }
+}
+
 public struct EnglishWordbookSummary: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let code: String
     public let title: String
     public let level: String
+    public let tier: String?
+    public let categoryId: String?
+    public let categoryName: String?
+    public let isPinned: Bool?
+    public let isHidden: Bool?
+    public let sortOrder: Int?
+    public let coverColor: String?
+    public let masteredCount: Int?
     public let description: String
     public let wordCount: Int
     public let builtinWordCount: Int?
     public let customAddedCount: Int?
     public let isPublic: Bool?
     public let units: [EnglishWordbookUnitSummary]?
+
+    public var effectiveIsPinned: Bool {
+        if let isPinned { return isPinned }
+        return tier == "primary"
+    }
+
+    public var effectiveIsHidden: Bool {
+        isHidden ?? false
+    }
+
+    public var isCustomBook: Bool {
+        isPublic == false || level.uppercased() == "CUSTOM"
+    }
+
+    public var effectiveCategoryName: String {
+        let trimmed = (categoryName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return isCustomBook ? "家庭自建" : "词库"
+    }
+
+    public var effectiveMasteredCount: Int {
+        min(wordCount, max(0, masteredCount ?? 0))
+    }
+
+    public var masteryRatio: Double {
+        guard wordCount > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(effectiveMasteredCount) / Double(wordCount)))
+    }
+
+    public var shortCoverBadge: String {
+        if code.hasPrefix("CUSTOM_") {
+            return String(title.prefix(3))
+        }
+        return String(code.prefix(6))
+    }
+
+    public var shortLevelLabel: String {
+        if isCustomBook { return "自建" }
+        switch level.uppercased() {
+        case "PRIMARY": return "小学"
+        case "JUNIOR": return "初中"
+        case "SENIOR": return "高中"
+        case "KET": return "A2"
+        case "PET": return "B1"
+        case "FCE": return "B2"
+        case "CET4": return "四级"
+        case "CET6": return "六级"
+        case "ACADEMIC": return "学术"
+        case "IELTS": return "雅思"
+        case "TOEFL": return "托福"
+        default: return level
+        }
+    }
 }
 
 public struct EnglishWordbooksResponse: Codable, Equatable, Sendable {
     public let wordbooks: [EnglishWordbookSummary]
+    public let categories: [EnglishWordbookCategory]?
 }
 
 public struct EnglishWordbookEntryItem: Codable, Equatable, Identifiable, Sendable {
@@ -387,6 +463,7 @@ public struct EnglishTodaySnapshot: Codable, Equatable, Sendable {
     public let todayReviewPlans: [EnglishReviewPlan]
     public let upcomingReviewPlans: [EnglishReviewPlan]
     public let wordbooks: [EnglishWordbookSummary]?
+    public let wordbookCategories: [EnglishWordbookCategory]?
     public let sessions: [EnglishSession]
     public let settings: EnglishSettings
 }
@@ -669,7 +746,7 @@ extension PlatformPairingClient {
         return try JSONDecoder().decode(EnglishWordsResponse.self, from: data).words
     }
 
-    public func fetchEnglishWordbooks() async throws -> [EnglishWordbookSummary] {
+    public func fetchEnglishWordbookCatalog() async throws -> EnglishWordbooksResponse {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
         }
@@ -681,7 +758,11 @@ extension PlatformPairingClient {
             if err.needsNewPairing { try invalidateBinding(binding) }
             throw err
         }
-        return try JSONDecoder().decode(EnglishWordbooksResponse.self, from: data).wordbooks
+        return try JSONDecoder().decode(EnglishWordbooksResponse.self, from: data)
+    }
+
+    public func fetchEnglishWordbooks() async throws -> [EnglishWordbookSummary] {
+        try await fetchEnglishWordbookCatalog().wordbooks
     }
 
     public func fetchEnglishWordbookEntries(
@@ -1057,11 +1138,17 @@ extension PlatformPairingClient {
 
     public func createCustomEnglishWordbook(
         title: String,
-        description: String = ""
+        description: String = "",
+        categoryId: String? = nil,
+        isPinned: Bool? = nil,
+        coverColor: String? = nil
     ) async throws -> EnglishWordbookSummary {
         struct Body: Encodable {
             let title: String
             let description: String
+            let categoryId: String?
+            let isPinned: Bool?
+            let coverColor: String?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -1069,7 +1156,15 @@ extension PlatformPairingClient {
         var req = binding.request(path: "english/wordbooks")
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(Body(title: title, description: description))
+        req.httpBody = try JSONEncoder().encode(
+            Body(
+                title: title,
+                description: description,
+                categoryId: categoryId,
+                isPinned: isPinned,
+                coverColor: coverColor
+            )
+        )
         let (data, response) = try await performRawRequest(req)
         guard try deviceBinding() == binding else { throw CancellationError() }
         guard (200...299).contains(response.statusCode) else {
@@ -1078,6 +1173,117 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(EnglishWordbookCreateResponse.self, from: data).wordbook
+    }
+
+    public func updateEnglishWordbookMeta(
+        bookId: String,
+        title: String? = nil,
+        description: String? = nil,
+        categoryId: String? = nil,
+        isPinned: Bool? = nil,
+        isHidden: Bool? = nil,
+        sortOrder: Int? = nil,
+        coverColor: String? = nil
+    ) async throws -> EnglishWordbookSummary {
+        struct Body: Encodable {
+            let title: String?
+            let description: String?
+            let categoryId: String?
+            let isPinned: Bool?
+            let isHidden: Bool?
+            let sortOrder: Int?
+            let coverColor: String?
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "english/wordbooks/\(bookId)")
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(
+            Body(
+                title: title,
+                description: description,
+                categoryId: categoryId,
+                isPinned: isPinned,
+                isHidden: isHidden,
+                sortOrder: sortOrder,
+                coverColor: coverColor
+            )
+        )
+        let (data, response) = try await performRawRequest(req)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordbookCreateResponse.self, from: data).wordbook
+    }
+
+    public func reorderEnglishWordbooks(bookIds: [String]) async throws -> [EnglishWordbookSummary] {
+        struct Body: Encodable {
+            let bookIds: [String]
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "english/wordbooks/reorder")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(Body(bookIds: bookIds))
+        let (data, response) = try await performRawRequest(req)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordbooksResponse.self, from: data).wordbooks
+    }
+
+    public func saveEnglishWordbookCategories(
+        _ categories: [(id: String, name: String)]
+    ) async throws -> EnglishWordbooksResponse {
+        struct CatItem: Encodable {
+            let id: String
+            let name: String
+        }
+        struct Body: Encodable {
+            let categories: [CatItem]
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "english/wordbooks/categories")
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(
+            Body(categories: categories.map { CatItem(id: $0.id, name: $0.name) })
+        )
+        let (data, response) = try await performRawRequest(req)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishWordbooksResponse.self, from: data)
+    }
+
+    public func deleteCustomEnglishWordbook(bookId: String) async throws {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var req = binding.request(path: "english/wordbooks/\(bookId)")
+        req.httpMethod = "DELETE"
+        let (data, response) = try await performRawRequest(req)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard (200...299).contains(response.statusCode) else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
     }
 
     public func appendEnglishWordbookEntries(

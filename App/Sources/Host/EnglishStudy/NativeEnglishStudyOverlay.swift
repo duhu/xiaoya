@@ -491,9 +491,8 @@ struct NativeEnglishStudyOverlay: View {
     }
 
     private var quickWordbookDictationCard: some View {
-        let featuredBooks = ["PU5", "PEP", "KET", "PET"].compactMap { code in
-            controller.wordbooks.first(where: { $0.code == code })
-        }
+        let pool = controller.visibleWordbooks.isEmpty ? controller.wordbooks : controller.visibleWordbooks
+        let featuredBooks = Array(pool.prefix(5))
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {

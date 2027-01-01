@@ -543,12 +543,24 @@ struct PlatformEnglishStudyTests {
     func decodesWordbookCustomCountsAndQuery() async throws {
         let booksJson = """
         {
+          "categories": [
+            { "id": "cambridge", "name": "剑桥与考级", "sortOrder": 10, "isBuiltin": true },
+            { "id": "custom", "name": "家庭自建", "sortOrder": 40, "isBuiltin": true }
+          ],
           "wordbooks": [
             {
               "id": "wb_pu5",
               "code": "PU5",
               "title": "Power Up 5",
               "level": "PRIMARY",
+              "tier": "primary",
+              "categoryId": "cambridge",
+              "categoryName": "剑桥与考级",
+              "isPinned": true,
+              "isHidden": false,
+              "sortOrder": 10,
+              "coverColor": "#256C55",
+              "masteredCount": 30,
               "description": "",
               "wordCount": 59,
               "builtinWordCount": 25,
@@ -562,10 +574,15 @@ struct PlatformEnglishStudyTests {
         }
         """
         let decodedBooks = try JSONDecoder().decode(EnglishWordbooksResponse.self, from: Data(booksJson.utf8))
+        #expect(decodedBooks.categories?.count == 2)
         let pu5 = try #require(decodedBooks.wordbooks.first)
         #expect(pu5.wordCount == 59)
         #expect(pu5.builtinWordCount == 25)
         #expect(pu5.customAddedCount == 34)
+        #expect(pu5.effectiveIsPinned == true)
+        #expect(pu5.effectiveIsHidden == false)
+        #expect(pu5.effectiveCategoryName == "剑桥与考级")
+        #expect(pu5.effectiveMasteredCount == 30)
         #expect(pu5.units?.first?.count == 59)
         #expect(pu5.units?.first?.customCount == 34)
 

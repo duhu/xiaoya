@@ -12,6 +12,11 @@ struct EnglishWordCardView: View {
     let accent: Color
 
     @State private var isShowingAddWordSheet = false
+    @State private var addWordOverrideBookCode: String? = nil
+    @State private var isShowingFullBookshelf = false
+    @State private var isShowingWordbookEditor = false
+    @State private var editingWordbookTarget: EnglishWordbookSummary? = nil
+    @State private var isShowingCategoryManager = false
 
     private var visibleCatalogWords: [EnglishWordItem] {
         var list = controller.catalogWords
@@ -30,24 +35,78 @@ struct EnglishWordCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            catalogToolbar
-            unitAndSearchBar
+        Group {
+            if isShowingFullBookshelf {
+                EnglishWordbookFullShelfView(
+                    controller: controller,
+                    accent: accent,
+                    onCloseShelf: { isShowingFullBookshelf = false },
+                    onCreateBook: {
+                        editingWordbookTarget = nil
+                        isShowingWordbookEditor = true
+                    },
+                    onEditBook: { wb in
+                        editingWordbookTarget = wb
+                        isShowingWordbookEditor = true
+                    },
+                    onManageCategories: { isShowingCategoryManager = true },
+                    onAddWordsToBook: { wb in
+                        controller.selectCatalog("BOOK:\(wb.id)")
+                        addWordOverrideBookCode = wb.code
+                        isShowingFullBookshelf = false
+                        isShowingAddWordSheet = true
+                    }
+                )
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    EnglishWordbookShelfStrip(
+                        controller: controller,
+                        accent: accent,
+                        onOpenFullShelf: { isShowingFullBookshelf = true },
+                        onCreateBook: {
+                            editingWordbookTarget = nil
+                            isShowingWordbookEditor = true
+                        }
+                    )
+                    activeBookActionBar
+                    unitAndSearchBar
 
-            HStack(alignment: .top, spacing: 18) {
-                wordListColumn
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .top, spacing: 18) {
+                        wordListColumn
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                detailCardColumn
-                    .frame(width: 416, alignment: .leading)
+                        detailCardColumn
+                            .frame(width: 416, alignment: .leading)
+                    }
+                }
             }
         }
-        .sheet(isPresented: $isShowingAddWordSheet) {
+        .sheet(isPresented: $isShowingAddWordSheet, onDismiss: { addWordOverrideBookCode = nil }) {
             EnglishAddWordSheet(
                 controller: controller,
                 accent: accent,
-                initialBookCode: controller.activeWordbook?.code ?? (controller.wordbooks.first?.code ?? ""),
+                initialBookCode: addWordOverrideBookCode ?? controller.activeWordbook?.code ?? (controller.visibleWordbooks.first?.code ?? controller.wordbooks.first?.code ?? ""),
                 initialUnitTag: controller.selectedUnitTag
+            )
+        }
+        .sheet(isPresented: $isShowingWordbookEditor) {
+            EnglishWordbookEditorSheet(
+                controller: controller,
+                accent: accent,
+                editingBook: editingWordbookTarget,
+                onCreatedAndAddWords: { created in
+                    addWordOverrideBookCode = created.code
+                    isShowingFullBookshelf = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        isShowingAddWordSheet = true
+                    }
+                }
+            )
+        }
+        .sheet(isPresented: $isShowingCategoryManager) {
+            EnglishWordbookCategoryManagerSheet(
+                controller: controller,
+                accent: accent
             )
         }
         .onAppear {
@@ -60,23 +119,36 @@ struct EnglishWordCardView: View {
         }
     }
 
-    // MARK: - Top Catalog Pills & Quick Dictation Actions
+    // MARK: - Active Book Identity & Quick Dictation Actions
 
-    private var catalogToolbar: some View {
+    private var activeBookActionBar: some View {
         HStack(spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    catalogPill(key: "WRONG", title: "错词本", count: controller.wrongOrLearningCount)
-                    ForEach(controller.wordbooks) { wb in
-                        catalogPill(key: "BOOK:\(wb.id)", title: wb.title, count: wb.wordCount)
+            HStack(spacing: 8) {
+                Text(currentCatalogHeading)
+                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .bold))
+                    .foregroundStyle(XiaoyaPalette.ink)
+                    .lineLimit(1)
+                if let wb = controller.activeWordbook {
+                    Text(wb.effectiveCategoryName)
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                        .background(XiaoyaPalette.subtleSurface, in: Capsule())
+                    Button {
+                        editingWordbookTarget = wb
+                        isShowingWordbookEditor = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
-                    catalogPill(key: "LOOKUP", title: "查词本", count: controller.lookupWordCount)
-                    if controller.customWordCount > 0 {
-                        catalogPill(key: "CUSTOM", title: "自定义", count: controller.customWordCount)
-                    }
+                    .buttonStyle(.plain)
+                    .help("编辑当前词书（置顶 / 隐藏 / 分类）")
                 }
-                .padding(.vertical, 2)
             }
+
+            Spacer(minLength: 8)
 
             HStack(spacing: 8) {
                 if let wb = controller.activeWordbook {
@@ -112,6 +184,7 @@ struct EnglishWordCardView: View {
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
                 Button {
+                    addWordOverrideBookCode = controller.activeWordbook?.code
                     isShowingAddWordSheet = true
                 } label: {
                     Label("添加词汇", systemImage: "plus")
@@ -135,30 +208,6 @@ struct EnglishWordCardView: View {
                 .disabled(controller.catalogTotal == 0)
             }
         }
-    }
-
-    private func catalogPill(key: String, title: String, count: Int) -> some View {
-        let active = controller.selectedCatalogKey == key
-        return Button {
-            controller.selectCatalog(key)
-        } label: {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: active ? .semibold : .medium))
-                Text("\(count)")
-                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                    .monospacedDigit()
-                    .opacity(active ? 0.9 : 0.72)
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .foregroundStyle(active ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
-            .background(active ? accent.opacity(0.14) : XiaoyaPalette.cardSurface, in: Capsule())
-            .overlay(
-                Capsule().strokeBorder(active ? accent.opacity(0.45) : XiaoyaPalette.hairline, lineWidth: 1)
-            )
-        }
-        .buttonStyle(WordbankHoverButtonStyle())
     }
 
     // MARK: - Unit Chips & Search
@@ -936,7 +985,7 @@ struct EnglishWordCardView: View {
     }
 }
 
-private struct WordbankHoverButtonStyle: ButtonStyle {
+struct WordbankHoverButtonStyle: ButtonStyle {
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1396,7 +1445,10 @@ private struct EnglishAddWordSheet: View {
         .frame(width: 580)
         .background(XiaoyaPalette.stagePaper)
         .onAppear {
-            if !lastImportTarget.isEmpty {
+            if !initialBookCode.isEmpty,
+               let matchedCustom = customWordbooks.first(where: { $0.code.caseInsensitiveCompare(initialBookCode) == .orderedSame }) {
+                targetSelection = "wb:\(matchedCustom.id)"
+            } else if !lastImportTarget.isEmpty {
                 if lastImportTarget.hasPrefix("wb:"),
                    let bid = Optional(String(lastImportTarget.dropFirst(3))),
                    customWordbooks.contains(where: { $0.id == bid }) {
