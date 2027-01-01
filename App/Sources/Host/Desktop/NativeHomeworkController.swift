@@ -548,11 +548,6 @@ final class NativeHomeworkController: ObservableObject {
               !deferredCompletions.contains(id),
               !deferring.contains(id) else { return }
 
-        guard !["dictation-plan-", "reading-plan-", "english-plan-", "handwriting-check-"].contains(where: id.hasPrefix) else {
-            reportFailure("请在学习模块完成练习，线下完成请家长确认")
-            return
-        }
-
         // Commit any earlier deferred item immediately so at most one undoable item is pending at a time.
         flushPendingDeferredCompletions(reportFailure: reportFailure)
 

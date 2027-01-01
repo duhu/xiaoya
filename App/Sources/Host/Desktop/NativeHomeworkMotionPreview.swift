@@ -20,11 +20,6 @@ struct HomeworkMotionPreviewState {
         let canDefer: Bool
         let actionKind: PlatformHomeworkActionKind
 
-        var requiresPractice: Bool {
-            id.hasPrefix("dictation-plan-") || id.hasPrefix("reading-plan-")
-                || id.hasPrefix("english-plan-") || id.hasPrefix("handwriting-check-")
-        }
-
         var isChineseDictation: Bool {
             actionKind == .chineseDictation || id.hasPrefix("dictation-plan-")
         }
@@ -1377,7 +1372,7 @@ private struct HomeworkWoodenBlockRow: View {
                 HStack(spacing: 10) {
                     // Left Carved Wooden Stamp Check Socket (generous 40x44 hit target)
                     Button {
-                        if sample.requiresPractice { onStartFocus() } else { onComplete() }
+                        onComplete()
                     } label: {
                         ZStack {
                             Circle()
@@ -1399,7 +1394,7 @@ private struct HomeworkWoodenBlockRow: View {
                                 )
                                 .shadow(color: palette.grainColor.opacity(0.28), radius: 1.5, y: 1)
 
-                            Image(systemName: sample.requiresPractice ? "book.fill" : "checkmark")
+                            Image(systemName: "checkmark")
                                 .font(.system(size: 16.5, weight: .heavy))
                                 .foregroundStyle(isPopping ? .white : palette.titleInk)
                                 .opacity((isCheckHovered || isPopping) ? 1.0 : 0.26)
@@ -1415,9 +1410,8 @@ private struct HomeworkWoodenBlockRow: View {
                             isCheckHovered = hovering
                         }
                     }
-                    .disabled(sample.requiresPractice && !canStartFocus)
-                    .help(sample.requiresPractice ? "完成练习后自动勾选，线下完成请家长在作业管理中确认" : "点一下消掉「\(sample.body)」")
-                    .accessibilityLabel(sample.requiresPractice ? "进入练习 \(sample.body)" : "完成 \(sample.body)")
+                    .help("点一下消掉「\(sample.body)」")
+                    .accessibilityLabel("完成 \(sample.body)")
 
                     // Center Content (never narrows or crushes on hover)
                     Button {
@@ -1581,14 +1575,10 @@ private struct HomeworkWoodenBlockRow: View {
                     Label("推迟到明天", systemImage: "arrow.uturn.right")
                 }
             }
-            if sample.requiresPractice {
-                Label("线下完成请家长确认", systemImage: "person.crop.circle")
-            } else {
-                Button {
-                    onComplete()
-                } label: {
-                    Label("标记已完成", systemImage: "checkmark.circle")
-                }
+            Button {
+                onComplete()
+            } label: {
+                Label("标记已完成", systemImage: "checkmark.circle")
             }
         }
     }

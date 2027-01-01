@@ -657,10 +657,19 @@ final class ChineseStudyController: ObservableObject {
                 .map(\.id)
             selectedRecitationId = dueRecitationIds.first ?? starterRecs.first?.id
         }
-        // An open practice owns its queue and lesson IDs until the child exits.
+        // Refresh an open `.ready` preview if server prompts or scheduled lessons changed,
+        // while never disrupting an active `.speak` / `.grade` / `.summary` practice session.
         if screen == .dictation && dictationPhase == .ready && !isComebackSession
-            && !activeSessionIsCustomLessons && activeFinalSprintDay == nil && availableDictationSections.isEmpty {
-            startDictation()
+            && !activeSessionIsCustomLessons && activeFinalSprintDay == nil {
+            let refreshedWorkout = todayWorkout
+            let refreshedLessonIds = pendingTodayScheduledWordLessons.map(\.id)
+            let stagedDiffers = dictationQueue.map(\.text) != refreshedWorkout.words.map(\.text)
+                || pinyinQueue != refreshedWorkout.pinyin
+                || polyphoneQueue != refreshedWorkout.polyphones
+                || activeSessionLessonIds != refreshedLessonIds
+            if availableDictationSections.isEmpty || (stagedDiffers && refreshedWorkout.count > 0) {
+                startDictation()
+            }
         }
         hasCompletedInitialLoad = true
     }
@@ -1026,7 +1035,10 @@ final class ChineseStudyController: ObservableObject {
         selectedDictationLessonIds = []
         showWordEntrySheet = false
         showTodayDictationReport = false
-        if hasCompletedInitialLoad {
+        let needsRefresh = !hasCompletedInitialLoad
+            || snapshot.day != Self.localToday()
+            || (scope != nil && snapshot.dictationPrompts == nil)
+        if !needsRefresh {
             dispatchQuickTodayDictationNow()
         } else {
             screen = .home

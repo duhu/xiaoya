@@ -592,10 +592,32 @@ extension PlatformPairingClient {
     }
 
     private func drainChineseStudy(receiptFor eventId: String?) async -> (Bool, ChineseStudyGrowthRewardReceipt?) {
-        guard let store = chineseStudyStore, !chineseStudySyncInFlight else { return (false, nil) }
+        guard let store = chineseStudyStore else { return (false, nil) }
+        if chineseStudySyncInFlight {
+            guard let eventId else { return (false, nil) }
+            while chineseStudySyncInFlight {
+                await withCheckedContinuation { continuation in
+                    chineseStudyDrainWaiters.append(continuation)
+                }
+            }
+            if let cached = chineseStudyRecentReceipts.removeValue(forKey: eventId) {
+                return (true, cached)
+            }
+            if let owner = try? deviceBinding()?.growthScope.ownerKey,
+               (try? store.deliveryState(eventId: eventId, ownerKey: owner)) == .confirmed {
+                return (true, nil)
+            }
+        }
         guard let binding = try? deviceBinding() else { return (false, nil) }
         chineseStudySyncInFlight = true
-        defer { chineseStudySyncInFlight = false }
+        defer {
+            chineseStudySyncInFlight = false
+            let waiters = chineseStudyDrainWaiters
+            chineseStudyDrainWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume()
+            }
+        }
 
         let owner = binding.growthScope.ownerKey
         var syncedAny = false
@@ -631,8 +653,15 @@ extension PlatformPairingClient {
                     if (200...299).contains(response.statusCode) {
                         try store.acknowledge(eventIds: [item.eventId], ownerKey: owner)
                         syncedAny = true
-                        if item.eventId == eventId {
-                            receipt = (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward
+                        if let parsed = (try? JSONDecoder().decode(PlatformChineseStudySubmitReceiptResponse.self, from: data))?.growthReward {
+                            if item.eventId == eventId {
+                                receipt = parsed
+                            } else {
+                                if chineseStudyRecentReceipts.count >= 32 {
+                                    chineseStudyRecentReceipts.removeAll()
+                                }
+                                chineseStudyRecentReceipts[item.eventId] = parsed
+                            }
                         }
                     } else if [400, 404, 409, 413, 422].contains(response.statusCode) {
                         let error = Self.decodeError(data)

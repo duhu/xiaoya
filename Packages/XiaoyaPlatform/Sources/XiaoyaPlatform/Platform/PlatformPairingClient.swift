@@ -241,6 +241,8 @@ public actor PlatformPairingClient {
     let chineseStudyStore: GRDBChineseStudyStore?
     private var hanziSyncInFlight = false
     var chineseStudySyncInFlight = false
+    var chineseStudyDrainWaiters: [CheckedContinuation<Void, Never>] = []
+    var chineseStudyRecentReceipts: [String: ChineseStudyGrowthRewardReceipt] = [:]
     private var inFlight = false
     private var bindingListeners: [UUID: AsyncStream<PlatformDeviceBinding?>.Continuation] = [:]
 
