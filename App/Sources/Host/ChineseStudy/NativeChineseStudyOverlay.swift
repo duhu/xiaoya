@@ -3407,7 +3407,7 @@ struct NativeChineseStudyOverlay: View {
             HStack(spacing: 10) {
                 if !errors.isEmpty {
                     Button { controller.startRedictationFromLastSummary(wrongOnly: true) } label: {
-                        Label("重做 \(errors.count) 道错题", systemImage: "arrow.counterclockwise")
+                        Label("只默这 \(errors.count) 道错题", systemImage: "arrow.counterclockwise")
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: brandGreen))
                     .xiaoyaPointerHover()

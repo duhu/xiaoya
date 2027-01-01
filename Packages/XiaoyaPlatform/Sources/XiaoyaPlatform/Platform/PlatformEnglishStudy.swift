@@ -810,7 +810,8 @@ extension PlatformPairingClient {
         scope: EnglishPlanScope? = nil,
         sessionDay: String? = nil,
         planContext: String? = nil,
-        clientSessionId: String? = nil
+        clientSessionId: String? = nil,
+        sourceSessionId: String? = nil
     ) async throws -> EnglishSessionCreateResponse {
         struct Body: Encodable {
             let kind: String
@@ -822,6 +823,7 @@ extension PlatformPairingClient {
             let sessionDay: String?
             let planContext: String?
             let clientSessionId: String?
+            let sourceSessionId: String?
         }
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
@@ -839,7 +841,8 @@ extension PlatformPairingClient {
                 scope: scope,
                 sessionDay: sessionDay,
                 planContext: planContext,
-                clientSessionId: clientSessionId
+                clientSessionId: clientSessionId,
+                sourceSessionId: sourceSessionId
             )
         )
         let (data, response) = try await performRawRequest(request)

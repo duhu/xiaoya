@@ -126,6 +126,10 @@ enum EnglishQuickQuizMode: String, CaseIterable, Equatable {
 }
 
 struct EnglishDictationSummary: Equatable {
+    let sessionId: String
+    let sessionDay: String
+    let promptMode: String
+    let isWrongOnlyRetry: Bool
     let total: Int
     let correct: Int
     let wrong: Int
@@ -243,6 +247,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
     @Published var dictationSummary: EnglishDictationSummary? = nil
     @Published var isSubmittingDictation: Bool = false
+    @Published private(set) var isWrongOnlyDictationRetry: Bool = false
+    @Published private(set) var isStartingWrongRedictation: Bool = false
 
     // Dictation Photo AI Grading & Word Extraction (reuses ChinesePhotoGradingWorkbenchView)
     @Published var isShowingPhotoWorkbench: Bool = false
@@ -1539,6 +1545,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         promptModeOverride: String? = nil,
         sessionDay: String? = nil,
         planContext: String? = nil,
+        sourceSessionId: String? = nil,
+        isWrongOnlyRetry: Bool = false,
         quest: EnglishUnitQuestTarget? = nil,
         studyActivity: EnglishActiveStudyActivityContext? = nil
     ) async {
@@ -1558,13 +1566,15 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 scope: scope,
                 sessionDay: sessionDay,
                 planContext: planContext,
-                clientSessionId: request.uuidString
+                clientSessionId: request.uuidString,
+                sourceSessionId: sourceSessionId
             )
             guard practiceRequest == request else { return }
             let ordered = try res.verifiedWords(requested: wordIds)
             activeDictationQuest = quest
             questSessionId = quest == nil ? nil : res.session.id
             questOwner = ownerKey
+            isWrongOnlyDictationRetry = isWrongOnlyRetry
             activeSessionTitle = title ?? "今日纸上默写"
             dictationPromptMode = res.session.promptMode
             dictationSession = res.session
@@ -1584,6 +1594,62 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
+    func retryWrongDictationWords() async {
+        guard !isStartingWrongRedictation,
+              dictationPhase == .completed,
+              let summary = dictationSummary else { return }
+        let wrongIds = EnglishWrongDictationRetryHelper.orderedUniqueWordIds(from: summary.wrongWords)
+        guard !wrongIds.isEmpty else { return }
+        isStartingWrongRedictation = true
+        defer { isStartingWrongRedictation = false }
+
+        let preservedActivity = activeStudyActivity
+        let nextTitle = EnglishWrongDictationRetryHelper.retryTitle(from: activeSessionTitle)
+        let promptMode = (summary.promptMode == "en" || summary.promptMode == "zh")
+            ? summary.promptMode
+            : dictationPromptMode
+        let request = UUID()
+        practiceRequest = request
+        do {
+            let res = try await pairing.createEnglishSession(
+                kind: "dictation_once",
+                promptMode: promptMode,
+                wordIds: wrongIds,
+                sessionDay: summary.sessionDay,
+                planContext: "manual_drill",
+                clientSessionId: request.uuidString,
+                sourceSessionId: summary.sessionId
+            )
+            guard practiceRequest == request else { return }
+            let ordered = try res.verifiedWords(requested: wrongIds)
+            stopSpeech()
+            clearDictationPhotoGrading()
+            activeDictationQuest = nil
+            questSessionId = nil
+            questOwner = nil
+            dictationSummary = nil
+            draft = EnglishDictationDraft()
+            isSubmittingDictation = false
+            isWrongOnlyDictationRetry = true
+            activeSessionTitle = nextTitle
+            dictationPromptMode = res.session.promptMode
+            dictationSession = res.session
+            dictationQueue = ordered
+            dictationIndex = 0
+            lastAdvanceTime = .distantPast
+            dictationStartedAt = Date()
+            dictationPhase = .writing
+            screen = .dictation
+            activeStudyActivity = preservedActivity
+            if let first = ordered.first {
+                speakDictationPrompt(for: first)
+            }
+        } catch {
+            guard practiceRequest == request else { return }
+            showBanner("启动错词重默失败：\(error.localizedDescription)")
+        }
+    }
+
     func resetDictation() {
         stopSpeech()
         practiceRequest = UUID()
@@ -1600,6 +1666,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         dictationSummary = nil
         dictationPhase = .setup
         isSubmittingDictation = false
+        isWrongOnlyDictationRetry = false
+        isStartingWrongRedictation = false
         clearDictationPhotoGrading()
     }
 
@@ -1654,6 +1722,10 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             guard dictationSession?.id == session.id, res.session.id == session.id else { return }
             let wrongList = dictationQueue.filter { draft.results[$0.id] == "wrong" }
             dictationSummary = EnglishDictationSummary(
+                sessionId: res.session.id,
+                sessionDay: res.session.sessionDay,
+                promptMode: res.session.promptMode,
+                isWrongOnlyRetry: isWrongOnlyDictationRetry,
                 total: dictationQueue.count,
                 correct: res.session.correctCount,
                 wrong: res.session.wrongCount,
@@ -1669,7 +1741,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     recordQuestStageCleared(bookCode: quest.bookCode, unitTag: quest.unitTag, stage: 3)
                 }
             }
-            recordActiveStudyActivityCompleted(wordIds: dictationQueue.map(\.id))
+            if !isWrongOnlyDictationRetry {
+                recordActiveStudyActivityCompleted(wordIds: dictationQueue.map(\.id))
+            }
             dictationPhase = .completed
             clearDictationPhotoGrading()
             await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()

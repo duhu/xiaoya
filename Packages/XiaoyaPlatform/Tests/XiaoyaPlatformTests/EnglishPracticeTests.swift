@@ -260,4 +260,51 @@ struct EnglishPracticeTests {
         }
         #expect(progress.nextPendingActivity(in: allDone, after: "en_to_zh") == nil)
     }
+
+    @Test("错词重默标题不重复叠加后缀，词单去重保序且建场透传 sourceSessionId")
+    func wrongOnlyRetryHelperAndRequest() async throws {
+        #expect(EnglishWrongDictationRetryHelper.retryTitle(from: "") == "纸上默写 · 只默错词")
+        #expect(EnglishWrongDictationRetryHelper.retryTitle(from: "今日学习 · 纸上默写") == "今日学习 · 纸上默写 · 只默错词")
+        #expect(EnglishWrongDictationRetryHelper.retryTitle(from: "今日学习 · 纸上默写 · 只默错词") == "今日学习 · 纸上默写 · 只默错词")
+
+        let w1 = try JSONDecoder().decode(EnglishWordItem.self, from: Data(Self.word.utf8))
+        let w2 = try JSONDecoder().decode(
+            EnglishWordItem.self,
+            from: Data(Self.word.replacingOccurrences(of: "personal", with: "p2").replacingOccurrences(of: "velvet", with: "silk").utf8)
+        )
+        #expect(EnglishWrongDictationRetryHelper.orderedUniqueWordIds(from: [w1, w2, w1]) == ["personal", "p2"])
+
+        final class Store: PlatformPairingPersistence, @unchecked Sendable {
+            private let lock = NSLock()
+            private var data: Data?
+            func load() -> Data? { lock.withLock { data } }
+            func save(_ data: Data) { lock.withLock { self.data = data } }
+        }
+        let client = PlatformPairingClient(persistence: Store()) { request in
+            let url = try #require(request.url)
+            let login = url.path.hasSuffix("/login")
+            let status = try #require(HTTPURLResponse(url: url, statusCode: login ? 201 : 200, httpVersion: nil, headerFields: nil))
+            if login {
+                return (Data(#"{"deviceId":"test","deviceName":"test","pairedAt":"2026-12-30T00:00:00Z"}"#.utf8), status)
+            }
+            let data = try #require(request.httpBody)
+            let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(json["sourceSessionId"] as? String == "engs_origin_1")
+            #expect(json["planContext"] as? String == "manual_drill")
+            #expect(json["wordIds"] as? [String] == ["personal"])
+            let body = #"{"session":\#(Self.session),"words":[\#(Self.word)]}"#
+            return (Data(body.utf8), status)
+        }
+        _ = try await client.login(address: "http://127.0.0.1:8087", username: "mock", password: "mock",
+                                   deviceName: "test", launcherVersion: "1")
+        _ = try await client.createEnglishSession(
+            kind: "dictation_once",
+            promptMode: "en",
+            wordIds: ["personal"],
+            sessionDay: "2026-12-30",
+            planContext: "manual_drill",
+            clientSessionId: "retry-1",
+            sourceSessionId: "engs_origin_1"
+        )
+    }
 }

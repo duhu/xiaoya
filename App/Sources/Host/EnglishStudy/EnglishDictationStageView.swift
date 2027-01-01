@@ -108,9 +108,19 @@ struct EnglishDictationStageView: View {
 
         return VStack(spacing: 24) {
             HStack {
-                Text("\(controller.activeSessionTitle.isEmpty ? "防偷看模式" : controller.activeSessionTitle) · \(controller.dictationPromptMode == "zh" ? "念中文" : "念英文")")
-                    .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
-                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                HStack(spacing: 8) {
+                    if controller.isWrongOnlyDictationRetry {
+                        Text("只默错词")
+                            .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(XiaoyaPalette.statusCoral.opacity(0.12), in: Capsule())
+                    }
+                    Text("\(controller.activeSessionTitle.isEmpty ? "防偷看模式" : controller.activeSessionTitle) · \(controller.dictationPromptMode == "zh" ? "念中文" : "念英文")")
+                        .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .medium))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
                 Spacer()
                 Button("提前结束并核对答案") {
                     controller.enterDictationCheck()
@@ -344,20 +354,102 @@ struct EnglishDictationStageView: View {
 
     private var completedView: some View {
         let sum = controller.dictationSummary
+        let wrongWords = sum?.wrongWords ?? []
         let nextActivity = controller.nextTodayStudyActivityAfterCurrent
+        let heading: String = {
+            guard let sum else { return "本轮默写已提交" }
+            if sum.isWrongOnlyRetry {
+                return sum.wrong == 0 ? "本次错词全部默对啦" : "本轮错词重默已提交"
+            }
+            return sum.wrong == 0 ? "本轮默写全对啦" : "本轮默写已提交"
+        }()
+
         return VStack(spacing: 18) {
-            Text("本轮默写已提交")
+            Text(heading)
                 .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
                 .foregroundStyle(XiaoyaPalette.ink)
             if let sum {
-                Text("共 \(sum.total) 词 · 写对 \(sum.correct) 词 · 写错 \(sum.wrong) 词 · 新晋「已会」\(sum.newlyMastered) 词")
+                if sum.isWrongOnlyRetry {
+                    Text(
+                        sum.wrong == 0
+                            ? "重默 \(sum.total) 个错词全部写对，当场巩固记忆更牢（仍保留明日艾宾浩斯复习）"
+                            : "错词重默 \(sum.total) 词 · 写对 \(sum.correct) 词 · 仍有 \(sum.wrong) 词写错，可继续只默这 \(sum.wrong) 词"
+                    )
                     .font(XiaoyaType.rounded(XiaoyaType.body))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .multilineTextAlignment(.center)
+                } else {
+                    Text("共 \(sum.total) 词 · 写对 \(sum.correct) 词 · 写错 \(sum.wrong) 词 · 新晋「已会」\(sum.newlyMastered) 词")
+                        .font(XiaoyaType.rounded(XiaoyaType.body))
+                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                }
                 if let reward = sum.reward, reward.hasVisibleReward {
                     EnglishRewardStripView(reward: reward, accent: accent)
                         .padding(.horizontal, 12)
                 }
             }
+
+            if !wrongWords.isEmpty {
+                XiaoyaHairlineDivider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("本次写错（\(wrongWords.count) 词）· 可当场只默错词加深记忆")
+                            .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
+                            .foregroundStyle(XiaoyaPalette.statusCoral)
+                        Spacer()
+                        if let firstWrong = wrongWords.first {
+                            Button {
+                                controller.dictationPhase = .setup
+                                controller.selectWord(firstWrong)
+                                controller.screen = .cards
+                            } label: {
+                                Label("去词卡查看", systemImage: "books.vertical")
+                            }
+                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                        }
+                    }
+
+                    ScrollView(.vertical, showsIndicators: wrongWords.count > 4) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(wrongWords.enumerated()), id: \.element.id) { idx, word in
+                                HStack(spacing: 12) {
+                                    EnglishWordWithSyllablesView(
+                                        word: word.word,
+                                        chunks: word.displayChunks,
+                                        accent: accent,
+                                        wordFontSize: XiaoyaType.body,
+                                        syllableSize: .mini
+                                    )
+                                    if !word.phoneticUs.isEmpty {
+                                        Text(word.phoneticUs)
+                                            .font(XiaoyaType.mono(XiaoyaType.caption, weight: .regular))
+                                            .foregroundStyle(XiaoyaPalette.tertiaryInk)
+                                    }
+                                    Text("\(word.primaryPos)\(word.primaryPos.isEmpty ? "" : " ")\(word.zhSummary)")
+                                        .font(XiaoyaType.rounded(XiaoyaType.subhead))
+                                        .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Button {
+                                        controller.speakWord(word.word)
+                                    } label: {
+                                        Image(systemName: "speaker.wave.2")
+                                    }
+                                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                                }
+                                .padding(.vertical, 8)
+                                if idx < wrongWords.count - 1 {
+                                    XiaoyaHairlineDivider()
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: wrongWords.count > 4 ? 220 : nil)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             HStack(spacing: 12) {
                 Button("返回今日学习") {
                     controller.dictationPhase = .setup
@@ -366,13 +458,17 @@ struct EnglishDictationStageView: View {
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
 
                 if let nextActivity {
-                    if let firstWrong = sum?.wrongWords.first {
-                        Button("巩固本次错词") {
-                            controller.dictationPhase = .setup
-                            controller.selectWord(firstWrong)
-                            controller.screen = .cards
+                    if !wrongWords.isEmpty {
+                        Button {
+                            Task { await controller.retryWrongDictationWords() }
+                        } label: {
+                            Label(
+                                controller.isStartingWrongRedictation ? "正在开场…" : "只默这 \(wrongWords.count) 个错词",
+                                systemImage: "arrow.counterclockwise"
+                            )
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true))
+                        .disabled(controller.isStartingWrongRedictation || controller.isLaunchingStudyActivity)
                     } else {
                         Button("再默一轮") {
                             controller.resetDictation()
@@ -394,14 +490,18 @@ struct EnglishDictationStageView: View {
                             .lineLimit(1)
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
-                    .disabled(controller.isLaunchingStudyActivity)
-                } else if let firstWrong = sum?.wrongWords.first {
-                    Button("巩固本次错词") {
-                        controller.dictationPhase = .setup
-                        controller.selectWord(firstWrong)
-                        controller.screen = .cards
+                    .disabled(controller.isLaunchingStudyActivity || controller.isStartingWrongRedictation)
+                } else if !wrongWords.isEmpty {
+                    Button {
+                        Task { await controller.retryWrongDictationWords() }
+                    } label: {
+                        Label(
+                            controller.isStartingWrongRedictation ? "正在开场…" : "只默这 \(wrongWords.count) 个错词",
+                            systemImage: "arrow.counterclockwise"
+                        )
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    .disabled(controller.isStartingWrongRedictation)
                 } else {
                     Button("再默一轮") {
                         controller.resetDictation()
@@ -410,9 +510,10 @@ struct EnglishDictationStageView: View {
                 }
             }
         }
-        .frame(maxWidth: 640)
+        .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
+        .padding(.vertical, wrongWords.isEmpty ? 48 : 30)
+        .padding(.horizontal, 24)
         .xiaoyaPaperCard(cornerRadius: 20, padding: 24)
     }
 

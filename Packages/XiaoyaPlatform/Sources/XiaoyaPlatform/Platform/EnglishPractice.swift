@@ -220,3 +220,28 @@ public struct EnglishDictationDraft: Sendable {
         }
     }
 }
+
+/// Pure helper for building a wrong-only re-dictation session after grading finishes.
+public enum EnglishWrongDictationRetryHelper {
+    public static let retrySuffix = " · 只默错词"
+
+    public static func retryTitle(from originalTitle: String) -> String {
+        let trimmed = originalTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "纸上默写\(retrySuffix)" }
+        if trimmed.hasSuffix(retrySuffix) {
+            return trimmed
+        }
+        return trimmed + retrySuffix
+    }
+
+    public static func orderedUniqueWordIds(from words: [EnglishWordItem]) -> [String] {
+        var seen: Set<String> = []
+        var ordered: [String] = []
+        for word in words {
+            let trimmed = word.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            ordered.append(trimmed)
+        }
+        return ordered
+    }
+}
