@@ -764,6 +764,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             let msg = res.createdCount > 0
                 ? "已添加 \(res.createdCount) 词\(res.updatedCount > 0 ? "、更新 \(res.updatedCount) 词" : "")"
                 : "已更新 \(res.updatedCount) 词"
+            if addToDay != nil {
+                todayActivityProgress = EnglishTodayActivityProgress()
+            }
             showBanner(addToDay != nil ? "\(msg)，并已加入今日日历" : msg)
             catalogOffset = 0
             await refreshAll()
@@ -811,6 +814,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 masteryLevel: masteryLevel,
                 addToDay: addToDay
             )
+            if addToDay != nil {
+                todayActivityProgress = EnglishTodayActivityProgress()
+            }
             let title = res.wordbook?.title ?? (resolvedTitle.isEmpty ? "自定义词本" : resolvedTitle)
             let msg = "已写入「\(title)」：新增 \(res.addedCount) 词\(res.updatedCount > 0 ? "、更新 \(res.updatedCount) 词" : "")"
             showBanner(addToDay != nil ? "\(msg)，并已加入今日日历" : msg)
@@ -818,6 +824,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             await refreshAll()
             if englishCalendar != nil {
                 await loadEnglishCalendar(startDay: calendarStartDay)
+            }
+            if addToDay != nil {
+                await homework?.refresh()
             }
             return res.wordbook ?? wordbooks.first(where: { $0.id == resolvedBookId })
         } catch {
