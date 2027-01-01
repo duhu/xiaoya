@@ -134,6 +134,13 @@ struct EnglishDictationSummary: Equatable {
     let reward: EnglishSessionReward?
 }
 
+struct EnglishActiveStudyActivityContext: Equatable {
+    let stepKey: String
+    let title: String
+    let usesLegacyPlanQueue: Bool
+    let launchWordIds: [String]
+}
+
 @MainActor
 final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLifecycleDelegate {
     private let pairing: PlatformPairingClient
@@ -160,11 +167,16 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         didSet {
             guard oldValue != screen else { return }
             practiceRequest = UUID()
+            activeStudyActivity = nil
             if oldValue == .dictation { resetDictation() }
             if oldValue == .recognitionCheck { recognitionSession = nil }
             if case .training = oldValue { training.leaveRound() }
         }
     }
+    @Published private(set) var activeStudyActivity: EnglishActiveStudyActivityContext? = nil
+    @Published private(set) var isLaunchingStudyActivity: Bool = false
+    @Published private(set) var todayActivityProgress = EnglishTodayActivityProgress()
+    private var todayActivityProgressDay: String = ""
     @Published var isLoading: Bool = false
     @Published var statusBanner: String? = nil
     @Published var snapshot: EnglishTodaySnapshot? = nil
@@ -339,6 +351,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 ? "寻宝第 1 关 · \(book.code) \(unit.unitTag)"
                 : "寻宝第 2 关 · \(book.code) \(unit.unitTag)"
             screen = .training(kind)
+            activeStudyActivity = nil
             Task {
                 await training.openQuestStage(
                     kind: kind,
@@ -357,6 +370,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         stopSpeech()
         activeDictationQuest = nil
         screen = .training(kind)
+        activeStudyActivity = nil
         Task {
             await training.openChallenge(kind: kind)
         }
@@ -416,6 +430,29 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         todayStudyActivities.filter { $0.isPaperDictation && !$0.isCompleted && $0.canLaunch }
     }
 
+    var nextTodayStudyActivityAfterCurrent: EnglishStudyActivity? {
+        guard let active = activeStudyActivity else { return nil }
+        return todayActivityProgress.nextPendingActivity(
+            in: todayStudyActivities,
+            after: active.stepKey
+        )
+    }
+
+    func recordActiveStudyActivityCompleted(wordIds: [String]) {
+        guard let active = activeStudyActivity else { return }
+        let day = snapshot?.day ?? Self.todayDayKeyString
+        if todayActivityProgressDay != day {
+            todayActivityProgress = EnglishTodayActivityProgress()
+            todayActivityProgressDay = day
+        }
+        let combined = Array(Set(active.launchWordIds).union(wordIds))
+        todayActivityProgress.recordCompleted(
+            stepKey: active.stepKey,
+            wordIds: combined,
+            usesLegacyPlanQueue: active.usesLegacyPlanQueue
+        )
+    }
+
     func startTodayPaperDictation() async {
         guard let activity = paperActivities.first else {
             showBanner("今日没有待完成的纸上默写")
@@ -430,6 +467,10 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         catalogLoadTask?.cancel()
         scope = newScope
         screen = .today
+        activeStudyActivity = nil
+        isLaunchingStudyActivity = false
+        todayActivityProgress = EnglishTodayActivityProgress()
+        todayActivityProgressDay = ""
         loadQuestStamps()
         training.resetScope()
         englishCalendar = nil
@@ -465,6 +506,10 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             let allWords = try await wordsTask
             guard currentOwner == ownerKey else { return }
             snapshot = today
+            if todayActivityProgressDay != today.day {
+                todayActivityProgress = EnglishTodayActivityProgress()
+                todayActivityProgressDay = today.day
+            }
             words = allWords
             if let booksFromToday = today.wordbooks, !booksFromToday.isEmpty {
                 wordbooks = booksFromToday
@@ -916,7 +961,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
-    func startRecognitionCheck(wordIds: [String], title: String = "三会词听读认打卡", sessionDay: String? = nil, planContext: String? = nil) async {
+    func startRecognitionCheck(
+        wordIds: [String],
+        title: String = "三会词听读认打卡",
+        sessionDay: String? = nil,
+        planContext: String? = nil,
+        studyActivity: EnglishActiveStudyActivityContext? = nil
+    ) async {
         stopSpeech()
         guard !wordIds.isEmpty else {
             showBanner("当前没有可打卡的三会词")
@@ -961,6 +1012,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             recognitionChoicesByWordId = choicesMap
             screen = .recognitionCheck
+            activeStudyActivity = studyActivity
             if let first = ordered.first {
                 speakWord(first.word)
             }
@@ -1021,6 +1073,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 wrongWords: wrongList,
                 reward: res.reward
             )
+            recordActiveStudyActivityCompleted(wordIds: recognitionWords.map(\.id))
             recognitionStep = .completed
             await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
             await refreshAll()
@@ -1419,17 +1472,27 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     // MARK: - Unified Today Study Activities & Paper Dictation
 
     func startStudyActivity(_ activity: EnglishStudyActivity) async {
+        guard !isLaunchingStudyActivity else { return }
         let ids = activity.launchWordIds
         guard activity.canLaunch else {
             showBanner("该项今日学习暂无待练词汇")
             return
         }
+        isLaunchingStudyActivity = true
+        defer { isLaunchingStudyActivity = false }
         let day = snapshot?.day ?? Self.todayDayKeyString
         let label = "今日学习 · \(activity.title)"
         let context: String? = activity.isPlan ? nil : "calendar_stage"
+        let activityContext = EnglishActiveStudyActivityContext(
+            stepKey: activity.stepKey,
+            title: activity.title,
+            usesLegacyPlanQueue: activity.usesLegacyPlanQueue,
+            launchWordIds: ids
+        )
         if let quick = EnglishQuickQuizMode(rawValue: activity.sessionKind) {
             await startQuickQuiz(mode: quick, reviewPlanId: activity.reviewPlanId, title: label,
-                                 ids: ids, sessionDay: day, promptMode: activity.promptMode)
+                                 ids: ids, sessionDay: day, promptMode: activity.promptMode,
+                                 studyActivity: activityContext)
             return
         }
         switch activity.mode {
@@ -1437,16 +1500,19 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             await startDictation(
                 kind: activity.sessionKind, planId: activity.planId, reviewPlanId: activity.reviewPlanId,
                 wordIds: activity.usesLegacyPlanQueue ? nil : ids, title: label,
-                promptModeOverride: activity.promptMode, sessionDay: day, planContext: context
+                promptModeOverride: activity.promptMode, sessionDay: day, planContext: context,
+                studyActivity: activityContext
             )
         case "recognition":
-            await startRecognitionCheck(wordIds: ids, title: label, sessionDay: day, planContext: context)
+            await startRecognitionCheck(wordIds: ids, title: label, sessionDay: day, planContext: context,
+                                        studyActivity: activityContext)
         case "en_to_zh", "zh_to_en", "listen_to_en":
             guard let kind = EnglishTrainingKind(rawValue: activity.sessionKind) else {
                 showBanner("当前版本暂不支持此学习方式")
                 return
             }
             screen = .training(kind)
+            activeStudyActivity = activityContext
             training.openActivity(kind: kind, sessionKind: activity.sessionKind, wordIds: ids,
                                   title: label, sessionDay: day, planContext: context)
         default:
@@ -1473,7 +1539,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         promptModeOverride: String? = nil,
         sessionDay: String? = nil,
         planContext: String? = nil,
-        quest: EnglishUnitQuestTarget? = nil
+        quest: EnglishUnitQuestTarget? = nil,
+        studyActivity: EnglishActiveStudyActivityContext? = nil
     ) async {
         resetDictation()
         let request = practiceRequest
@@ -1507,6 +1574,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             dictationStartedAt = Date()
             dictationPhase = .writing
             screen = .dictation
+            activeStudyActivity = studyActivity
             if let first = ordered.first {
                 speakDictationPrompt(for: first)
             }
@@ -1519,6 +1587,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func resetDictation() {
         stopSpeech()
         practiceRequest = UUID()
+        if screen == .dictation {
+            activeStudyActivity = nil
+        }
         activeDictationQuest = nil
         questSessionId = nil
         questOwner = nil
@@ -1598,6 +1669,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     recordQuestStageCleared(bookCode: quest.bookCode, unitTag: quest.unitTag, stage: 3)
                 }
             }
+            recordActiveStudyActivityCompleted(wordIds: dictationQueue.map(\.id))
             dictationPhase = .completed
             clearDictationPhotoGrading()
             await XiaoyaOSKernel.shared.hydrateGrowthFromPlatform()
@@ -1871,6 +1943,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     ) {
         stopSpeech()
         screen = .training(kind)
+        activeStudyActivity = nil
         Task {
             await training.open(
                 kind: kind,
@@ -1890,12 +1963,14 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         title: String? = nil,
         ids: [String]? = nil,
         sessionDay: String? = nil,
-        promptMode: String? = nil
+        promptMode: String? = nil,
+        studyActivity: EnglishActiveStudyActivityContext? = nil
     ) async {
         stopSpeech()
         let mode = mode ?? .enToZh
         let kind: EnglishTrainingKind = mode == .zhAudioToEn ? .listenToEn : .enToZh
         screen = .training(kind)
+        activeStudyActivity = studyActivity
         training.openActivity(
             kind: kind, sessionKind: mode.rawValue, wordIds: ids, title: title ?? mode.title,
             sessionDay: sessionDay, reviewPlanId: reviewPlanId, scope: scope, promptMode: promptMode
@@ -1908,6 +1983,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         training.leaveRound()
         dismissPhotoGradingWorkbench()
         resetDictation()
+        activeStudyActivity = nil
+        isLaunchingStudyActivity = false
         recognitionSession = nil
         recognitionWords = []
         recognitionResults = [:]

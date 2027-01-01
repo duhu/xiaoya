@@ -134,7 +134,7 @@ struct NativeEnglishStudyOverlay: View {
                         if controller.screen == .dictation {
                             controller.resetDictation()
                         } else if controller.screen == .recognitionCheck {
-                            controller.screen = .calendar
+                            controller.screen = controller.activeStudyActivity != nil ? .today : .calendar
                         } else if controller.training.isChallengeMode {
                             controller.screen = .challenge
                         } else {

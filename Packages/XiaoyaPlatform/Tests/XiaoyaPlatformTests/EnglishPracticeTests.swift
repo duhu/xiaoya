@@ -189,4 +189,75 @@ struct EnglishPracticeTests {
                                                  items: ids.map { .init(wordId: $0, result: "wrong") },
                                                  photoIds: ["image-B", "image-A"])
     }
+
+    @Test("今日练习完成一项后可立即定位下一项，不回跳当前项且兼容分批与新加词")
+    func todayActivityNextResolution() throws {
+        func makeActivity(
+            stepKey: String,
+            mode: String = "en_to_zh",
+            sessionKind: String = "train_en_to_zh",
+            planId: String? = nil,
+            title: String,
+            status: String = "pending",
+            wordIds: [String],
+            remainingWordIds: [String]
+        ) -> EnglishStudyActivity {
+            EnglishStudyActivity(
+                stepKey: stepKey, mode: mode, sessionKind: sessionKind,
+                planId: planId, reviewPlanId: nil, promptMode: nil,
+                title: title, subtitle: "", status: status,
+                totalCount: wordIds.count, completedCount: max(0, wordIds.count - remainingWordIds.count),
+                remainingCount: remainingWordIds.count, newCount: wordIds.count,
+                reviewCount: 0, wrongCount: 0, fourSkillsCount: wordIds.count, threeSkillsCount: 0,
+                wordIds: wordIds, remainingWordIds: remainingWordIds, previewWords: []
+            )
+        }
+
+        let words = ["w1", "w2"]
+        let step1 = makeActivity(stepKey: "en_to_zh", mode: "en_to_zh", sessionKind: "train_en_to_zh", title: "英译中", wordIds: words, remainingWordIds: words)
+        let step2 = makeActivity(stepKey: "zh_to_en", mode: "zh_to_en", sessionKind: "train_zh_to_en", title: "中译英", wordIds: words, remainingWordIds: words)
+        let step3 = makeActivity(stepKey: "listen_to_en", mode: "listen_to_en", sessionKind: "train_listen_to_en", title: "听音选词", wordIds: words, remainingWordIds: words)
+        let step4 = makeActivity(stepKey: "dictation", mode: "dictation", sessionKind: "dictation_daily", title: "纸上默写", wordIds: words, remainingWordIds: words)
+        let allPending = [step1, step2, step3, step4]
+
+        // 1. Pre-refresh: finishing step 1 immediately points to step 2 (never back to step 1)
+        var progress = EnglishTodayActivityProgress()
+        progress.recordCompleted(stepKey: "en_to_zh", wordIds: words, usesLegacyPlanQueue: false)
+        #expect(progress.nextPendingActivity(in: allPending, after: "en_to_zh")?.stepKey == "zh_to_en")
+
+        // 2. Out-of-order: finishing step 2 -> step 3 -> step 4 -> wraps to step 1 -> nil
+        var outOfOrder = EnglishTodayActivityProgress()
+        outOfOrder.recordCompleted(stepKey: "zh_to_en", wordIds: words, usesLegacyPlanQueue: false)
+        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "zh_to_en")?.stepKey == "listen_to_en")
+        outOfOrder.recordCompleted(stepKey: "listen_to_en", wordIds: words, usesLegacyPlanQueue: false)
+        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "listen_to_en")?.stepKey == "dictation")
+        outOfOrder.recordCompleted(stepKey: "dictation", wordIds: words, usesLegacyPlanQueue: false)
+        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "dictation")?.stepKey == "en_to_zh")
+        outOfOrder.recordCompleted(stepKey: "en_to_zh", wordIds: words, usesLegacyPlanQueue: false)
+        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "en_to_zh") == nil)
+
+        // 3. Multi-batch (>cap): before refresh, stale overlap avoids re-launching same batch; after refresh, continues remaining words
+        var batched = EnglishTodayActivityProgress()
+        let staleBatch = makeActivity(stepKey: "dictation", mode: "dictation", sessionKind: "dictation_daily", title: "纸上默写", wordIds: ["w1", "w2", "w3"], remainingWordIds: ["w1", "w2", "w3"])
+        batched.recordCompleted(stepKey: "dictation", wordIds: ["w1", "w2"], usesLegacyPlanQueue: false)
+        #expect(batched.nextPendingActivity(in: [staleBatch], after: "dictation") == nil)
+        let refreshedBatch = makeActivity(stepKey: "dictation", mode: "dictation", sessionKind: "dictation_daily", title: "纸上默写", wordIds: ["w1", "w2", "w3"], remainingWordIds: ["w3"])
+        #expect(batched.nextPendingActivity(in: [refreshedBatch], after: "dictation")?.stepKey == "dictation")
+
+        // 4. Adding brand new words later re-enables the step
+        let newlyAdded = makeActivity(stepKey: "en_to_zh", mode: "en_to_zh", sessionKind: "train_en_to_zh", title: "英译中", wordIds: ["w1", "w2", "w9"], remainingWordIds: ["w9"])
+        #expect(progress.nextPendingActivity(in: [newlyAdded], after: "dictation")?.stepKey == "en_to_zh")
+
+        // 5. Legacy recurring plan step marks locally finished without wordIds
+        let legacy = makeActivity(stepKey: "legacy-plan:dp1", mode: "dictation", sessionKind: "dictation_daily", planId: "dp1", title: "周期默写", wordIds: [], remainingWordIds: [])
+        #expect(legacy.usesLegacyPlanQueue && legacy.canLaunch)
+        progress.recordCompleted(stepKey: "legacy-plan:dp1", wordIds: [], usesLegacyPlanQueue: true)
+        #expect(progress.nextPendingActivity(in: [legacy], after: "legacy-plan:dp1") == nil)
+
+        // 6. All completed: re-practicing any completed step returns nil
+        let allDone = allPending.map {
+            makeActivity(stepKey: $0.stepKey, mode: $0.mode, sessionKind: $0.sessionKind, title: $0.title, status: "completed", wordIds: words, remainingWordIds: [])
+        }
+        #expect(progress.nextPendingActivity(in: allDone, after: "en_to_zh") == nil)
+    }
 }

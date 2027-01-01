@@ -227,10 +227,49 @@ struct EnglishRecognitionCheckView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Button("返回英文日历") {
-                controller.screen = .calendar
+            HStack(spacing: 12) {
+                if controller.activeStudyActivity != nil {
+                    if let nextActivity = controller.nextTodayStudyActivityAfterCurrent {
+                        Button("返回今日学习") {
+                            controller.screen = .today
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
+
+                        Button {
+                            Task { await controller.startStudyActivity(nextActivity) }
+                        } label: {
+                            let labelText: String = {
+                                if controller.isLaunchingStudyActivity { return "正在进入…" }
+                                if nextActivity.stepKey == controller.activeStudyActivity?.stepKey {
+                                    return "继续：\(nextActivity.title)（剩\(nextActivity.remainingCount)词）"
+                                }
+                                return "下一项：\(nextActivity.title)"
+                            }()
+                            Label(labelText, systemImage: "arrow.right")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                        .disabled(controller.isLaunchingStudyActivity)
+                    } else {
+                        Button("返回英文日历") {
+                            controller.screen = .calendar
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
+
+                        Button {
+                            controller.screen = .today
+                        } label: {
+                            Label("返回今日学习", systemImage: "checkmark.circle")
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    }
+                } else {
+                    Button("返回英文日历") {
+                        controller.screen = .calendar
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                }
             }
-            .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
         }
         .frame(maxWidth: .infinity)
         .xiaoyaPaperCard(cornerRadius: 20, padding: 28)

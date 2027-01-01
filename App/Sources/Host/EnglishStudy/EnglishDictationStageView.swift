@@ -344,6 +344,7 @@ struct EnglishDictationStageView: View {
 
     private var completedView: some View {
         let sum = controller.dictationSummary
+        let nextActivity = controller.nextTodayStudyActivityAfterCurrent
         return VStack(spacing: 18) {
             Text("本轮默写已提交")
                 .font(XiaoyaType.rounded(XiaoyaType.pageTitle, weight: .bold))
@@ -364,7 +365,37 @@ struct EnglishDictationStageView: View {
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
 
-                if let firstWrong = sum?.wrongWords.first {
+                if let nextActivity {
+                    if let firstWrong = sum?.wrongWords.first {
+                        Button("巩固本次错词") {
+                            controller.dictationPhase = .setup
+                            controller.selectWord(firstWrong)
+                            controller.screen = .cards
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true))
+                    } else {
+                        Button("再默一轮") {
+                            controller.resetDictation()
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
+                    }
+
+                    Button {
+                        Task { await controller.startStudyActivity(nextActivity) }
+                    } label: {
+                        let labelText: String = {
+                            if controller.isLaunchingStudyActivity { return "正在进入…" }
+                            if nextActivity.stepKey == controller.activeStudyActivity?.stepKey {
+                                return "继续：\(nextActivity.title)（剩\(nextActivity.remainingCount)词）"
+                            }
+                            return "下一项：\(nextActivity.title)"
+                        }()
+                        Label(labelText, systemImage: "arrow.right")
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    .disabled(controller.isLaunchingStudyActivity)
+                } else if let firstWrong = sum?.wrongWords.first {
                     Button("巩固本次错词") {
                         controller.dictationPhase = .setup
                         controller.selectWord(firstWrong)
@@ -373,7 +404,7 @@ struct EnglishDictationStageView: View {
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                 } else {
                     Button("再默一轮") {
-                        controller.dictationPhase = .setup
+                        controller.resetDictation()
                     }
                     .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
                 }

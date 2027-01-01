@@ -460,8 +460,49 @@ struct EnglishTrainingStageShell: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            let inTodayStudy = study.activeStudyActivity != nil
+            let nextActivity = study.nextTodayStudyActivityAfterCurrent
             HStack(spacing: 12) {
-                if !summary.wrongCards.isEmpty {
+                if inTodayStudy {
+                    Button("再来一轮") {
+                        Task { await training.restartRound() }
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent))
+
+                    if !summary.wrongCards.isEmpty {
+                        Button {
+                            Task { await training.practiceWrongCards(summary.wrongCards) }
+                        } label: {
+                            Label("只练这 \(summary.wrongCards.count) 个词", systemImage: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true))
+                    }
+
+                    if let nextActivity {
+                        Button {
+                            Task { await study.startStudyActivity(nextActivity) }
+                        } label: {
+                            let labelText: String = {
+                                if study.isLaunchingStudyActivity { return "正在进入…" }
+                                if nextActivity.stepKey == study.activeStudyActivity?.stepKey {
+                                    return "继续：\(nextActivity.title)（剩\(nextActivity.remainingCount)词） (Enter)"
+                                }
+                                return "下一项：\(nextActivity.title) (Enter)"
+                            }()
+                            Label(labelText, systemImage: "arrow.right")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                        .disabled(study.isLaunchingStudyActivity)
+                    } else {
+                        Button {
+                            study.screen = .today
+                        } label: {
+                            Label("返回今日学习 (Enter)", systemImage: "checkmark.circle")
+                        }
+                        .buttonStyle(XiaoyaPrimaryButtonStyle(accent: accent))
+                    }
+                } else if !summary.wrongCards.isEmpty {
                     Button("再来新一轮") {
                         Task { await training.restartRound() }
                     }

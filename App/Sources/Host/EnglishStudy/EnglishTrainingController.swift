@@ -972,6 +972,7 @@ final class EnglishTrainingController: ObservableObject {
             durationSec: duration,
             wrongCards: wrongCards
         )
+        study.recordActiveStudyActivityCompleted(wordIds: queue.map(\.id))
         phase = .completed(summary)
         recordAndCompareRoundTiming(
             kind: activeKind,
@@ -1527,12 +1528,20 @@ final class EnglishTrainingController: ObservableObject {
 
     func handleKeyDown(_ event: NSEvent) -> Bool {
         guard phase == .active else {
-            // On summary screen, Enter / Space starts another round quickly
+            // On summary screen, Enter / Space advances to next today activity (or restarts round)
             if case .completed = phase, event.keyCode == 36 || event.keyCode == 49 {
                 let now = Date()
                 guard now.timeIntervalSince(lastKeyActionAt) >= 0.35 else { return true }
                 lastKeyActionAt = now
-                Task { await restartRound() }
+                if study.activeStudyActivity != nil {
+                    if let next = study.nextTodayStudyActivityAfterCurrent {
+                        Task { await study.startStudyActivity(next) }
+                    } else {
+                        study.screen = .today
+                    }
+                } else {
+                    Task { await restartRound() }
+                }
                 return true
             }
             return false

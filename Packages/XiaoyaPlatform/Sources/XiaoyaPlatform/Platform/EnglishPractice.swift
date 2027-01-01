@@ -91,6 +91,69 @@ public extension EnglishStudyActivity {
     }
 }
 
+/// Tracks today's completed study words locally so the completion screen can
+/// immediately offer the next pending item even before server refresh finishes.
+public struct EnglishTodayActivityProgress: Equatable, Sendable {
+    public private(set) var completedWordsByStep: [String: Set<String>] = [:]
+    public private(set) var completedLegacySteps: Set<String> = []
+
+    public init() {}
+
+    public mutating func recordCompleted(stepKey: String, wordIds: [String], usesLegacyPlanQueue: Bool) {
+        if usesLegacyPlanQueue {
+            completedLegacySteps.insert(stepKey)
+        } else if !wordIds.isEmpty {
+            completedWordsByStep[stepKey, default: []].formUnion(wordIds)
+        }
+    }
+
+    public func isLocallyFinished(_ activity: EnglishStudyActivity) -> Bool {
+        if activity.isCompleted { return true }
+        if activity.usesLegacyPlanQueue {
+            return completedLegacySteps.contains(activity.stepKey)
+        }
+        guard let done = completedWordsByStep[activity.stepKey], !done.isEmpty else { return false }
+        let remaining = activity.remainingWordIds
+        return !remaining.isEmpty && remaining.allSatisfy { done.contains($0) }
+    }
+
+    public func hasStaleOverlap(_ activity: EnglishStudyActivity) -> Bool {
+        guard !activity.isCompleted, !activity.usesLegacyPlanQueue,
+              let done = completedWordsByStep[activity.stepKey], !done.isEmpty else { return false }
+        return activity.remainingWordIds.contains { done.contains($0) }
+    }
+
+    public func nextPendingActivity(
+        in activities: [EnglishStudyActivity],
+        after currentStepKey: String?
+    ) -> EnglishStudyActivity? {
+        func isEligible(_ activity: EnglishStudyActivity) -> Bool {
+            guard activity.canLaunch, !isLocallyFinished(activity) else { return false }
+            // Avoid re-launching a multi-batch step before server refresh strips completed IDs.
+            if hasStaleOverlap(activity) { return false }
+            return true
+        }
+
+        guard let currentStepKey,
+              let currentIndex = activities.firstIndex(where: { $0.stepKey == currentStepKey }) else {
+            return activities.first(where: isEligible)
+        }
+
+        if isEligible(activities[currentIndex]) {
+            return activities[currentIndex]
+        }
+        if currentIndex + 1 < activities.count,
+           let after = activities[(currentIndex + 1)...].first(where: isEligible) {
+            return after
+        }
+        if currentIndex > 0,
+           let before = activities[..<currentIndex].first(where: isEligible) {
+            return before
+        }
+        return nil
+    }
+}
+
 public extension EnglishDictationAIGradeResponse {
     /// Keep unknown answers undecided even on older servers without needsReview.
     func decisions(for targets: [EnglishDictationAIGradeTarget], pageCount expected: Int) -> [String: EnglishDictationAIGradeItem] {
