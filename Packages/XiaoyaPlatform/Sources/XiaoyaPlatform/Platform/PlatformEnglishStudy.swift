@@ -581,7 +581,7 @@ public struct EnglishLookupResponse: Codable, Equatable, Sendable {
 }
 
 public struct EnglishCalendarWordPage: Decodable, Sendable {
-    public struct Entry: Decodable, Identifiable, Sendable {
+    public struct Entry: Decodable, Identifiable, Hashable, Sendable {
         public let id: String
         public let word: String
         public let normalizedWord: String
@@ -750,6 +750,12 @@ public struct EnglishTTSResponse: Sendable {
     }
 }
 
+public struct EnglishMistakeBatchAddResponse: Decodable, Sendable {
+    public let wordIds: [String]
+    public let addedCount: Int
+    public let createdCount: Int
+}
+
 public enum EnglishMistakeChange: Sendable {
     case add(word: String, meaning: String, level: String)
     case edit(id: String, word: String, meaning: String)
@@ -810,6 +816,44 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(Response.self, from: data).wordId
+    }
+
+    public func batchAddEnglishMistakes(
+        wordIds: [String] = [],
+        lines: String = "",
+        masteryLevel: String = "four_skills",
+        autoEnrich: Bool = true
+    ) async throws -> EnglishMistakeBatchAddResponse {
+        struct Body: Encodable {
+            let action: String
+            let wordIds: [String]
+            let lines: String
+            let masteryLevel: String
+            let autoEnrich: Bool
+        }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/mistakes")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            Body(
+                action: "batch_add",
+                wordIds: wordIds,
+                lines: lines,
+                masteryLevel: masteryLevel,
+                autoEnrich: autoEnrich
+            )
+        )
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard response.statusCode == 200 else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishMistakeBatchAddResponse.self, from: data)
     }
 
     public func fetchEnglishToday(day: String? = nil) async throws -> EnglishTodaySnapshot {
@@ -1936,6 +1980,7 @@ public struct EnglishBatchPlanResponse: Decodable, Equatable, Sendable {
 public struct EnglishCalendarMutateRequest: Encodable, Sendable {
     public let action: String
     public let wordId: String?
+    public let wordIds: [String]?
     public let day: String?
     public let fromDay: String?
     public let toDay: String?
@@ -1948,6 +1993,7 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
     public init(
         action: String,
         wordId: String? = nil,
+        wordIds: [String]? = nil,
         day: String? = nil,
         fromDay: String? = nil,
         toDay: String? = nil,
@@ -1959,6 +2005,7 @@ public struct EnglishCalendarMutateRequest: Encodable, Sendable {
     ) {
         self.action = action
         self.wordId = wordId
+        self.wordIds = wordIds
         self.day = day
         self.fromDay = fromDay
         self.toDay = toDay

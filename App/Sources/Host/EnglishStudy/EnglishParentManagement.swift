@@ -33,7 +33,7 @@ struct EnglishParentManagement: View {
                     EnglishBatchPlanSheet(controller: controller, accent: accent)
                 }
                 .sheet(isPresented: $showingPin) {
-                    EnglishPinWordToDaySheet(controller: controller, accent: accent, targetDay: snapshot.day)
+                    EnglishWordAddSheet(controller: controller, accent: accent, destination: .calendarDay(snapshot.day))
                 }
             } else if controller.isLoading {
                 ProgressView("正在读取今日进度…")
@@ -103,7 +103,7 @@ struct EnglishParentManagement: View {
                 Button("整理词书与分类") { open(.cards) }
                 Button("批量制定计划") { showingBatch = true }
                     .disabled(controller.wordbooks.isEmpty)
-                Button("给今天加词") { showingPin = true }
+                Button("给今天排词") { showingPin = true }
             }
             .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
         }

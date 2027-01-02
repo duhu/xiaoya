@@ -269,6 +269,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     // Dictation Photo AI Grading & Word Extraction (reuses ChinesePhotoGradingWorkbenchView)
     @Published var isShowingPhotoWorkbench: Bool = false
     @Published var photoWorkbenchPurpose: EnglishPhotoWorkbenchPurpose = .dictationGrading
+    @Published var photoExtractDestination: EnglishWordAddDestination = .wordbook()
     @Published var isGradingDictationPhoto: Bool = false
     @Published var dictationPhotoError: String? = nil
     @Published var dictationPhotoPages: [Data] = []
@@ -613,6 +614,30 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         return id
     }
 
+    func batchAddMistakes(
+        wordIds: [String],
+        lines: String,
+        masteryLevel: String = "four_skills"
+    ) async throws -> EnglishMistakeBatchAddResponse {
+        guard let owner = ownerKey else { throw CancellationError() }
+        let res = try await pairing.batchAddEnglishMistakes(
+            wordIds: wordIds,
+            lines: lines,
+            masteryLevel: masteryLevel,
+            autoEnrich: true
+        )
+        guard ownerKey == owner else { throw CancellationError() }
+        showBanner("已收录 \(res.addedCount) 个错词并开启 7 次巩固曲线")
+        await refreshAll()
+        if ownerKey == owner, englishCalendar != nil {
+            await loadEnglishCalendar(startDay: calendarStartDay)
+        }
+        guard ownerKey == owner else { throw CancellationError() }
+        await homework?.refresh()
+        guard ownerKey == owner else { throw CancellationError() }
+        return res
+    }
+
     func refreshSidebarShortcuts() async {
         guard let owner = ownerKey, !isSavingShortcuts else { return }
         let token = UUID()
@@ -844,7 +869,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     // MARK: - v2 Wordbank Add, Four/Three-Skills Switch, Calendar & Three-Skills Check
 
-    private static var todayDayKeyString: String {
+    static var todayDayKeyString: String {
         let df = DateFormatter()
         df.calendar = Calendar(identifier: .gregorian)
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -857,12 +882,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         tagUnit: String,
         lines: String,
         masteryLevel: String,
-        addToTodayCalendar: Bool
+        addToDay: String? = nil
     ) async -> Bool {
         let trimmed = lines.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         do {
-            let addToDay = addToTodayCalendar ? (snapshot?.day ?? Self.todayDayKeyString) : nil
             let res = try await pairing.importEnglishWords(
                 tagBook: tagBook,
                 tagUnit: tagUnit,
@@ -873,10 +897,14 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             let msg = res.createdCount > 0
                 ? "已添加 \(res.createdCount) 词\(res.updatedCount > 0 ? "、更新 \(res.updatedCount) 词" : "")"
                 : "已更新 \(res.updatedCount) 词"
-            if addToDay != nil {
-                todayActivityProgress = EnglishTodayActivityProgress()
+            if let addToDay {
+                if addToDay == (snapshot?.day ?? Self.todayDayKeyString) {
+                    todayActivityProgress = EnglishTodayActivityProgress()
+                }
+                showBanner("\(msg)，并已排入 \(addToDay) 日历")
+            } else {
+                showBanner(msg)
             }
-            showBanner(addToDay != nil ? "\(msg)，并已加入今日日历" : msg)
             catalogOffset = 0
             await refreshAll()
             if englishCalendar != nil {
@@ -898,7 +926,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         tagUnit: String,
         lines: String,
         masteryLevel: String,
-        addToTodayCalendar: Bool
+        addToDay: String? = nil
     ) async -> EnglishWordbookSummary? {
         let trimmed = lines.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -915,7 +943,6 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 resolvedBookId = created.id
                 resolvedTitle = created.title
             }
-            let addToDay = addToTodayCalendar ? (snapshot?.day ?? Self.todayDayKeyString) : nil
             let res = try await pairing.appendEnglishWordbookEntries(
                 bookId: resolvedBookId,
                 tagUnit: tagUnit,
@@ -923,12 +950,16 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 masteryLevel: masteryLevel,
                 addToDay: addToDay
             )
-            if addToDay != nil {
-                todayActivityProgress = EnglishTodayActivityProgress()
-            }
             let title = res.wordbook?.title ?? (resolvedTitle.isEmpty ? "自定义词本" : resolvedTitle)
             let msg = "已写入「\(title)」：新增 \(res.addedCount) 词\(res.updatedCount > 0 ? "、更新 \(res.updatedCount) 词" : "")"
-            showBanner(addToDay != nil ? "\(msg)，并已加入今日日历" : msg)
+            if let addToDay {
+                if addToDay == (snapshot?.day ?? Self.todayDayKeyString) {
+                    todayActivityProgress = EnglishTodayActivityProgress()
+                }
+                showBanner("\(msg)，并已排入 \(addToDay) 日历")
+            } else {
+                showBanner(msg)
+            }
             catalogOffset = 0
             await refreshAll()
             if englishCalendar != nil {
@@ -1148,6 +1179,28 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func pinWordToCalendar(_ word: EnglishWordItem, day: String? = nil) async {
         let targetWordId = word.selectionID
         _ = await pinCalendarWord(id: targetWordId, text: word.word, day: day ?? snapshot?.day ?? Self.todayDayKeyString)
+    }
+
+    func pinCalendarWords(ids: [String], day targetDay: String) async -> Bool {
+        let uniqueIds = Array(NSOrderedSet(array: ids)) as? [String] ?? ids
+        guard !uniqueIds.isEmpty else { return false }
+        let todayKey = snapshot?.day ?? Self.todayDayKeyString
+        do {
+            try await pairing.mutateEnglishCalendar(
+                EnglishCalendarMutateRequest(action: "pin_words", wordIds: uniqueIds, day: targetDay)
+            )
+            if targetDay == todayKey {
+                todayActivityProgress = EnglishTodayActivityProgress()
+            }
+            showBanner("已将 \(uniqueIds.count) 个词排入 \(targetDay) 日历")
+            await refreshAll()
+            await loadEnglishCalendar(startDay: calendarStartDay)
+            await homework?.refresh()
+            return true
+        } catch {
+            showBanner("排入日历失败：\(error.localizedDescription)")
+            return false
+        }
     }
 
     func pinCalendarWord(id: String, text: String, day targetDay: String) async -> Bool {
@@ -2114,7 +2167,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         isShowingPhotoWorkbench = true
     }
 
-    func openPhotoWordExtractWorkbench() {
+    func openPhotoWordExtractWorkbench(destination: EnglishWordAddDestination? = nil) {
         stopSpeech()
         photoExtractTask?.cancel()
         photoExtractTask = nil
@@ -2123,6 +2176,10 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         photoExtractError = nil
         photoExtractDurationMs = nil
         photoWorkbenchPurpose = .wordExtraction
+        photoExtractDestination = destination ?? .wordbook(
+            initialBookCode: activeWordbook?.code ?? (wordbooks.first?.code ?? ""),
+            initialUnitTag: selectedUnitTag
+        )
         photoWorkbenchController.aiGradingVisual = nil
         photoWorkbenchController.activeCaptureMode = .extractWords
         isShowingPhotoWorkbench = true

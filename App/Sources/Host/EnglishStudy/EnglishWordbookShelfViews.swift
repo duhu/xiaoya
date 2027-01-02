@@ -739,7 +739,7 @@ struct EnglishWordbookFullShelfView: View {
                         Button {
                             onAddWordsToBook(wb)
                         } label: {
-                            Label("加生词", systemImage: "plus")
+                            Label("添加词汇", systemImage: "plus")
                         }
                         .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                     }

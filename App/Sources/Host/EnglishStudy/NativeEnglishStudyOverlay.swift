@@ -127,7 +127,14 @@ struct NativeEnglishStudyOverlay: View {
             },
             headerLeading: {
                 if controller.isShowingPhotoWorkbench {
-                    let backText = controller.photoWorkbenchPurpose == .wordExtraction ? "返回词库" : "返回核对"
+                    let backText: String = {
+                        guard controller.photoWorkbenchPurpose == .wordExtraction else { return "返回核对" }
+                        switch controller.photoExtractDestination {
+                        case .mistakes: return "返回错题本"
+                        case .calendarDay: return "返回默写日历"
+                        case .wordbook: return "返回词库"
+                        }
+                    }()
                     subpageReturnBar(backLabel: backText, title: focusedSubpageTitle) {
                         controller.dismissPhotoGradingWorkbench()
                     }

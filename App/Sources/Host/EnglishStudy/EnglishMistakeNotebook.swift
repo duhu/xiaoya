@@ -9,13 +9,14 @@ struct EnglishMistakeNotebook: View {
 
     private struct Editor: Identifiable {
         let id = UUID()
-        let original: EnglishWordItem?
+        let original: EnglishWordItem
         var wasSelected = false
     }
 
     @State private var query = ""
     @State private var level = "all"
     @State private var selected: Set<String> = []
+    @State private var isShowingAddSheet = false
     @State private var editor: Editor?
     @State private var removing: EnglishWordItem?
     @State private var busy = false
@@ -39,8 +40,8 @@ struct EnglishMistakeNotebook: View {
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                 }
                 Spacer()
-                Button { editor = Editor(original: nil) } label: {
-                    Label("添加单词", systemImage: "plus")
+                Button { isShowingAddSheet = true } label: {
+                    Label("收录错词", systemImage: "plus")
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
             }
@@ -82,13 +83,25 @@ struct EnglishMistakeNotebook: View {
         .onChange(of: all.map(\.id)) { _, ids in selected.formIntersection(ids) }
         .onChange(of: controller.ownerKey) { _, _ in
             selected.removeAll()
+            isShowingAddSheet = false
             editor = nil
             removing = nil
         }
+        .sheet(isPresented: $isShowingAddSheet) {
+            EnglishWordAddSheet(
+                controller: controller,
+                accent: accent,
+                destination: .mistakes,
+                onCompleted: {
+                    query = ""
+                    level = "all"
+                }
+            )
+        }
         .sheet(item: $editor) { target in
             MistakeEditor(controller: controller, original: target.original) { id in
-                if let old = target.original, target.wasSelected {
-                    selected.remove(old.id)
+                if target.wasSelected {
+                    selected.remove(target.original.id)
                     selected.insert(id)
                 }
                 query = ""
@@ -211,20 +224,19 @@ struct EnglishMistakeNotebook: View {
 private struct MistakeEditor: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var controller: EnglishStudyController
-    let original: EnglishWordItem?
+    let original: EnglishWordItem
     let saved: (String) -> Void
     @State private var word: String
     @State private var meaning: String
-    @State private var level = "four_skills"
     @State private var saving = false
     @State private var errorMessage: String?
 
-    init(controller: EnglishStudyController, original: EnglishWordItem?, saved: @escaping (String) -> Void) {
+    init(controller: EnglishStudyController, original: EnglishWordItem, saved: @escaping (String) -> Void) {
         self.controller = controller
         self.original = original
         self.saved = saved
-        _word = State(initialValue: original?.word ?? "")
-        _meaning = State(initialValue: original?.zhSummary ?? "")
+        _word = State(initialValue: original.word)
+        _meaning = State(initialValue: original.zhSummary)
     }
 
     private var spelling: String { word.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
@@ -236,9 +248,9 @@ private struct MistakeEditor: View {
 
     var body: some View {
         let existing = match
-        let replacing = original.map { $0.normalizedWord != spelling.lowercased() } ?? false
+        let replacing = original.normalizedWord != spelling.lowercased()
         VStack(alignment: .leading, spacing: 14) {
-            Text(original == nil ? "添加到错题本" : "编辑错词")
+            Text("编辑错词")
                 .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
             LabeledContent("英文") {
                 TextField("单词或短语", text: $word)
@@ -247,24 +259,16 @@ private struct MistakeEditor: View {
                     }
             }
             LabeledContent("中文释义") { TextField("填写中文释义", text: $meaning) }
-            if original == nil && existing == nil {
-                Picker("学习要求", selection: $level) {
-                    Text("四会 · 可纸默").tag("four_skills")
-                    Text("三会 · 只听读").tag("three_skills")
-                }
-                .pickerStyle(.segmented)
-            } else if let target = existing ?? original {
-                Text(target.masteryLevelLabel + (existing?.needsMistakeReview == true ? " · 已在错题本，保留复习进度" : ""))
-            }
+            let target = existing ?? original
+            Text(target.masteryLevelLabel + (existing?.needsMistakeReview == true ? " · 已在错题本，保留复习进度" : ""))
             VStack(alignment: .leading, spacing: 4) {
                 if replacing {
-                    Text("保存后将「\(original?.word ?? "")」移出错题本，原词成绩保留。")
+                    Text("保存后将「\(original.word)」移出错题本，原词成绩保留。")
                 }
                 if let existing, existing.zhSummary != summary, !existing.zhSummary.isEmpty {
                     Text("个人词库原释义为「\(existing.zhSummary)」。")
                 }
                 Text("释义同步到个人词库，教材和旧答卷保持原样。")
-                Text("手动添加会安排错词复习，错误次数不增加。")
             }
             .font(XiaoyaType.rounded(XiaoyaType.caption))
             .foregroundStyle(XiaoyaPalette.secondaryInk)
@@ -286,12 +290,7 @@ private struct MistakeEditor: View {
     }
 
     private func submit() {
-        let change: EnglishMistakeChange
-        if let original {
-            change = .edit(id: original.id, word: spelling, meaning: summary)
-        } else {
-            change = .add(word: spelling, meaning: summary, level: level)
-        }
+        let change = EnglishMistakeChange.edit(id: original.id, word: spelling, meaning: summary)
         saving = true
         errorMessage = nil
         Task {

@@ -70,10 +70,10 @@ struct EnglishDictationCalendarView: View {
             EnglishBatchPlanSheet(controller: controller, accent: accent)
         }
         .sheet(isPresented: $isShowingPinWordSheet) {
-            EnglishPinWordToDaySheet(
+            EnglishWordAddSheet(
                 controller: controller,
                 accent: accent,
-                targetDay: selectedDayData?.day ?? (calendarData?.today ?? "")
+                destination: .calendarDay(selectedDayData?.day ?? (calendarData?.today ?? ""))
             )
         }
         .onAppear {
@@ -644,7 +644,7 @@ struct EnglishDictationCalendarView: View {
                 Button {
                     isShowingPinWordSheet = true
                 } label: {
-                    Label("手动加词", systemImage: "plus")
+                    Label("排入词汇", systemImage: "plus")
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
@@ -814,7 +814,7 @@ struct EnglishDictationCalendarView: View {
                 }
 
                 if day.fourSkillsItems.isEmpty {
-                    Text("当日暂无四会默写词，可点右上角「批量制定计划」或「手动加词」。")
+                    Text("当日暂无四会默写词，可点右上角「批量制定计划」或「排入词汇」。")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead))
                         .foregroundStyle(XiaoyaPalette.tertiaryInk)
                         .padding(.vertical, 8)
@@ -1256,112 +1256,5 @@ struct EnglishBatchPlanSheet: View {
             return true
         }
         return false
-    }
-}
-
-// MARK: - Pin Existing Word To Selected Calendar Day Sheet
-
-struct EnglishPinWordToDaySheet: View {
-    @ObservedObject var controller: EnglishStudyController
-    let accent: Color
-    let targetDay: String
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var searchText: String = ""
-
-    @State private var entries: [EnglishCalendarWordPage.Entry] = []
-    @State private var total = 0
-    @State private var loading = false
-    @State private var errorText: String?
-    @State private var adding = false
-    @State private var added: Set<String> = []
-    @State private var pageRequest = 0
-    @State private var loadedQuery: String?
-
-    private func search(reset: Bool) async {
-        if reset {
-            entries = []
-            total = 0
-        }
-        loading = true
-        errorText = nil
-        defer { if !Task.isCancelled { loading = false } }
-        do {
-            if reset && !searchText.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
-            let page = try await controller.searchCalendarWords(searchText, offset: entries.count)
-            try Task.checkCancellation()
-            loadedQuery = searchText
-            entries.append(contentsOf: page.entries)
-            total = page.total
-        } catch {
-            if !Task.isCancelled { errorText = error.localizedDescription }
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("手动加词到 \(targetDay)")
-                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
-                    .foregroundStyle(XiaoyaPalette.ink)
-                Spacer()
-                Button("完成") { dismiss() }
-                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-            }
-
-            TextField("输入英文或中文释义", text: $searchText)
-                .textFieldStyle(.roundedBorder)
-
-            Text("个人词库和可见词书 · \(entries.count) / \(total) 词 · 点加入后收录")
-                .font(XiaoyaType.rounded(XiaoyaType.caption))
-                .foregroundStyle(XiaoyaPalette.secondaryInk)
-
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(entries) { word in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(word.word)
-                                    .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
-                                    .foregroundStyle(XiaoyaPalette.ink)
-                                Text("\(word.zhSummary) · \(word.masteryLevel == "three_skills" ? "三会" : "四会") · \(word.source)")
-                                    .font(XiaoyaType.rounded(XiaoyaType.caption))
-                                    .foregroundStyle(XiaoyaPalette.secondaryInk)
-                            }
-                            Spacer()
-                            Button(added.contains(word.normalizedWord) ? "已加入" : "加入") {
-                                adding = true
-                                Task {
-                                    defer { adding = false }
-                                    if await controller.pinCalendarWord(id: word.id, text: word.word, day: targetDay) {
-                                        added.insert(word.normalizedWord)
-                                    }
-                                }
-                            }
-                            .disabled(adding || added.contains(word.normalizedWord))
-                            .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
-                        }
-                        .padding(.vertical, 7)
-                        XiaoyaHairlineDivider()
-                    }
-                    if loading {
-                        ProgressView().controlSize(.small).padding()
-                    } else if let errorText {
-                        Text(errorText)
-                        Button("重新查询") { pageRequest += 1 }
-                    } else if entries.isEmpty {
-                        Text("没有匹配的词，可先用「随手查词」收录生词。").padding()
-                    } else if entries.count < total {
-                        Button("加载更多") { pageRequest += 1 }.padding(.vertical, 8)
-                    }
-                }
-            }
-            .task(id: pageRequest) { await search(reset: loadedQuery != searchText || entries.isEmpty) }
-            .id(searchText)
-            .frame(height: 280)
-        }
-        .padding(20)
-        .frame(width: 460)
-        .background(XiaoyaPalette.stagePaper)
     }
 }
