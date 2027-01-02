@@ -750,6 +750,23 @@ public struct EnglishTTSResponse: Sendable {
     }
 }
 
+public enum EnglishMistakeChange: Sendable {
+    case add(word: String, meaning: String, level: String)
+    case edit(id: String, word: String, meaning: String)
+    case remove(id: String)
+
+    var fields: [String: String] {
+        switch self {
+        case let .add(word, meaning, level):
+            ["action": "add", "word": word, "zhSummary": meaning, "masteryLevel": level]
+        case let .edit(id, word, meaning):
+            ["action": "edit", "wordId": id, "word": word, "zhSummary": meaning]
+        case let .remove(id):
+            ["action": "remove", "wordId": id]
+        }
+    }
+}
+
 // MARK: - PlatformPairingClient Endpoints
 
 extension PlatformPairingClient {
@@ -774,6 +791,25 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(Response.self, from: data).settings.sidebarShortcuts ?? []
+    }
+
+    public func saveEnglishMistake(_ change: EnglishMistakeChange) async throws -> String {
+        struct Response: Decodable { let wordId: String }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/mistakes")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(change.fields)
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard response.statusCode == 200 else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(Response.self, from: data).wordId
     }
 
     public func fetchEnglishToday(day: String? = nil) async throws -> EnglishTodaySnapshot {

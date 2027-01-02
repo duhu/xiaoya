@@ -20,15 +20,43 @@ struct PlatformEnglishStudyTests {
         #expect(EnglishSidebarShortcut.resolve(["BOOK:b"], in: books) == [.book(books[1])])
     }
 
+    final class EnglishStore: PlatformPairingPersistence {
+        func load() -> Data? {
+            Data(#"{"paired":{"_0":"https://english.invalid","_1":{"deviceId":"device","deviceName":"Mac","pairedAt":"2026-12-01T00:00:00Z","studyScope":"scope"},"_2":"test-token"}}"#.utf8)
+        }
+        func save(_ data: Data) { Issue.record("Unexpected pairing update") }
+    }
+
+    @Test("错题本增改删使用已配对设备，移除只提交个人词 ID")
+    func mistakeRequests() async throws {
+        let client = PlatformPairingClient(persistence: EnglishStore()) { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/v1/device/english/mistakes")
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")
+            let fields = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            switch fields["action"] {
+            case "add":
+                #expect(fields == ["action":"add", "word":"rain", "zhSummary":"雨", "masteryLevel":"three_skills"])
+            case "edit":
+                #expect(fields == ["action":"edit", "wordId":"w1", "word":"rain", "zhSummary":"下雨"])
+            case "remove":
+                #expect(fields == ["action":"remove", "wordId":"w1"])
+            default:
+                Issue.record("Unexpected notebook change")
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"wordId":"w1"}"#.utf8), response)
+        }
+        let id = try await client.saveEnglishMistake(.add(word: "rain", meaning: "雨", level: "three_skills"))
+        #expect(id == "w1")
+        _ = try await client.saveEnglishMistake(.edit(id: id, word: "rain", meaning: "下雨"))
+        _ = try await client.saveEnglishMistake(.remove(id: id))
+    }
+
     @Test("侧栏读取使用设备身份，跨端保存只提交增删项")
     func sidebarRequests() async throws {
-        final class Store: PlatformPairingPersistence {
-            func load() -> Data? {
-                Data(#"{"paired":{"_0":"https://english.invalid","_1":{"deviceId":"device","deviceName":"Mac","pairedAt":"2026-12-01T00:00:00Z","studyScope":"scope"},"_2":"test-token"}}"#.utf8)
-            }
-            func save(_ data: Data) { Issue.record("Unexpected pairing update") }
-        }
-        let client = PlatformPairingClient(persistence: Store()) { request in
+        let client = PlatformPairingClient(persistence: EnglishStore()) { request in
             let url = try #require(request.url)
             #expect(url.path == "/api/v1/device/english/settings")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")

@@ -189,13 +189,22 @@ struct EnglishWordCardView: View {
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
-                Button {
-                    addWordOverrideBookCode = controller.activeWordbook?.code
-                    isShowingAddWordSheet = true
-                } label: {
-                    Label("添加词汇", systemImage: "plus")
+                if controller.selectedCatalogKey == "WRONG" {
+                    Button {
+                        controller.screen = .mistakes
+                    } label: {
+                        Label("管理错题本", systemImage: "checklist")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                } else {
+                    Button {
+                        addWordOverrideBookCode = controller.activeWordbook?.code
+                        isShowingAddWordSheet = true
+                    } label: {
+                        Label("添加词汇", systemImage: "plus")
+                    }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                 }
-                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
                 Button {
                     launchCurrentCatalogDictation(randomLimit: 10)

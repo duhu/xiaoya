@@ -599,6 +599,20 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
+    func saveMistake(_ change: EnglishMistakeChange) async throws -> String {
+        guard let owner = ownerKey else { throw CancellationError() }
+        let id = try await pairing.saveEnglishMistake(change)
+        guard ownerKey == owner else { throw CancellationError() }
+        await refreshAll()
+        if ownerKey == owner, englishCalendar != nil {
+            await loadEnglishCalendar(startDay: calendarStartDay)
+        }
+        guard ownerKey == owner else { throw CancellationError() }
+        await homework?.refresh()
+        guard ownerKey == owner else { throw CancellationError() }
+        return id
+    }
+
     func refreshSidebarShortcuts() async {
         guard let owner = ownerKey, !isSavingShortcuts else { return }
         let token = UUID()
