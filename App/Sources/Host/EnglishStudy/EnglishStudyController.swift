@@ -185,6 +185,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published private(set) var isLaunchingStudyActivity: Bool = false
     @Published private(set) var todayActivityProgress = EnglishTodayActivityProgress()
     private var todayActivityProgressDay: String = ""
+    private var refreshRequest = UUID()
+    private var completionRevision = 0
     @Published var isLoading: Bool = false
     @Published var statusBanner: String? = nil
     @Published var snapshot: EnglishTodaySnapshot? = nil
@@ -472,6 +474,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             todayActivityProgressDay = day
         }
         let combined = Array(Set(active.launchWordIds).union(wordIds))
+        completionRevision += 1
         todayActivityProgress.recordCompleted(
             stepKey: active.stepKey,
             wordIds: combined,
@@ -523,17 +526,22 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     func refreshAll() async {
         let currentOwner = ownerKey
+        let revision = completionRevision
+        let request = UUID()
+        refreshRequest = request
         isLoading = true
-        defer { if ownerKey == currentOwner { isLoading = false } }
+        defer { if ownerKey == currentOwner, refreshRequest == request { isLoading = false } }
         training.invalidateBookCache()
         do {
             async let todayTask = pairing.fetchEnglishToday()
             async let wordsTask = pairing.fetchEnglishWords()
             let today = try await todayTask
             let allWords = try await wordsTask
-            guard currentOwner == ownerKey else { return }
+            guard currentOwner == ownerKey, refreshRequest == request else { return }
             snapshot = today
-            if todayActivityProgressDay != today.day {
+            // Another device may restart the same words on the same day.
+            // Keep optimistic completions only while uploads or newer answers are pending.
+            if todayActivityProgressDay != today.day || (training.pendingCount == 0 && revision == completionRevision) {
                 todayActivityProgress = EnglishTodayActivityProgress()
                 todayActivityProgressDay = today.day
             }
@@ -543,13 +551,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                 if let catsFromToday = today.wordbookCategories, !catsFromToday.isEmpty {
                     wordbookCategories = catsFromToday
                 } else if let catalog = try? await pairing.fetchEnglishWordbookCatalog() {
-                    guard currentOwner == ownerKey else { return }
+                    guard currentOwner == ownerKey, refreshRequest == request else { return }
                     if let cats = catalog.categories, !cats.isEmpty {
                         wordbookCategories = cats
                     }
                 }
             } else if let catalog = try? await pairing.fetchEnglishWordbookCatalog() {
-                guard currentOwner == ownerKey else { return }
+                guard currentOwner == ownerKey, refreshRequest == request else { return }
                 wordbooks = catalog.wordbooks
                 wordbookCategories = catalog.categories ?? []
             }
@@ -571,6 +579,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             await loadCatalogEntries(resetOffset: false)
         } catch {
+            guard currentOwner == ownerKey, refreshRequest == request else { return }
             showBanner(error.localizedDescription)
         }
     }
@@ -1041,7 +1050,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func pinWordToCalendar(_ word: EnglishWordItem, day: String? = nil) async {
-        let targetWordId = words.first(where: { $0.normalizedWord == word.normalizedWord })?.id ?? word.id
+        let targetWordId = word.selectionID
         _ = await pinCalendarWord(id: targetWordId, text: word.word, day: day ?? snapshot?.day ?? Self.todayDayKeyString)
     }
 
@@ -1128,8 +1137,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             selectedWordIdsForFirstLearn.removeAll()
             isMultiSelectingWords = false
             todayActivityProgress = EnglishTodayActivityProgress()
-            let modeDesc = mode == "dictation_only" ? "首次默写" : "四步首次学习"
-            showBanner("已将 \(res.wordCount) 词设为今日\(modeDesc)并同步作业塔，未来复习计划已自动生成")
+            let repeated = res.restartedCount ?? 0
+            let detail = repeated > 0 ? "，其中 \\(repeated) 词重新练习" : ""
+            showBanner("今日已安排 \\(res.wordCount) 词\\(detail)")
             await refreshAll()
             await loadEnglishCalendar(startDay: calendarStartDay)
             await homework?.refresh()

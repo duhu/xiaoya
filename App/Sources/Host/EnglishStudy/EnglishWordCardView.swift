@@ -34,7 +34,7 @@ struct EnglishWordCardView: View {
     }
 
     private func orderedSelectedWordIds() -> [String] {
-        let visibleOrdered = visibleCatalogWords.map(\.id).filter { controller.selectedWordIdsForFirstLearn.contains($0) }
+        let visibleOrdered = visibleCatalogWords.map(\.selectionID).filter { controller.selectedWordIdsForFirstLearn.contains($0) }
         let visibleSet = Set(visibleOrdered)
         let extraOrdered = controller.selectedWordIdsForFirstLearn.filter { !visibleSet.contains($0) }.sorted()
         return visibleOrdered + extraOrdered
@@ -354,7 +354,7 @@ struct EnglishWordCardView: View {
                         .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                     Button("全选本页") {
                         for w in visibleCatalogWords {
-                            controller.selectedWordIdsForFirstLearn.insert(w.id)
+                            controller.selectedWordIdsForFirstLearn.insert(w.selectionID)
                         }
                     }
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
@@ -394,7 +394,11 @@ struct EnglishWordCardView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .padding(.bottom, 10)
+                Text("重新加入的词会从头练习，未勾选的词保留进度。")
+                    .font(XiaoyaType.rounded(XiaoyaType.caption))
+                    .foregroundStyle(XiaoyaPalette.secondaryInk)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
             }
 
             XiaoyaHairlineDivider()
@@ -462,12 +466,12 @@ struct EnglishWordCardView: View {
 
         return HStack(spacing: 10) {
             if controller.isMultiSelectingWords {
-                let checked = controller.selectedWordIdsForFirstLearn.contains(item.id)
+                let checked = controller.selectedWordIdsForFirstLearn.contains(item.selectionID)
                 Button {
                     if checked {
-                        controller.selectedWordIdsForFirstLearn.remove(item.id)
+                        controller.selectedWordIdsForFirstLearn.remove(item.selectionID)
                     } else {
-                        controller.selectedWordIdsForFirstLearn.insert(item.id)
+                        controller.selectedWordIdsForFirstLearn.insert(item.selectionID)
                     }
                 } label: {
                     Image(systemName: checked ? "checkmark.circle.fill" : "circle")
@@ -495,10 +499,10 @@ struct EnglishWordCardView: View {
             Button {
                 controller.selectWord(item)
                 if controller.isMultiSelectingWords {
-                    if controller.selectedWordIdsForFirstLearn.contains(item.id) {
-                        controller.selectedWordIdsForFirstLearn.remove(item.id)
+                    if controller.selectedWordIdsForFirstLearn.contains(item.selectionID) {
+                        controller.selectedWordIdsForFirstLearn.remove(item.selectionID)
                     } else {
-                        controller.selectedWordIdsForFirstLearn.insert(item.id)
+                        controller.selectedWordIdsForFirstLearn.insert(item.selectionID)
                     }
                 }
             } label: {

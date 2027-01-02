@@ -323,6 +323,7 @@ struct PlatformEnglishStudyTests {
         #expect(page.total == 1)
         let word = try #require(page.entries.first?.asWordItem)
         #expect(word.id == "engw_9")
+        #expect(word.selectionID == "engwbe_1")
         #expect(word.status == "wrong")
         #expect(word.wrongCount == 2)
         #expect(word.tagSummary == "PU5 / U1 / L1")

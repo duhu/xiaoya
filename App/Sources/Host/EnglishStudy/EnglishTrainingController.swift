@@ -620,6 +620,11 @@ final class EnglishTrainingController: ObservableObject {
                       EnglishTrainingEngine.filterCards(cards, for: self.activeKind).count == cards.count else {
                     throw PlatformPairingError.rejected(code: "ENGLISH_SESSION_MISMATCH", message: "本轮题型已变化，请刷新后重试。")
                 }
+                if self.activeKind.isChoiceMode && self.activeKind != .listenToEn,
+                   let missing = cards.first(where: { $0.zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    self.phase = .creationFailed("「\(missing.word)」缺少中文释义。请在词库补充后重开，本项进度已保留。")
+                    return
+                }
                 let bosses = Set(request.cards.filter { self.bossWordIds.contains($0.id) }.map(\.normalizedWord))
                 self.bossWordIds = Set(cards.filter { bosses.contains($0.normalizedWord) }.map(\.id))
                 if request.cards.isEmpty {
@@ -1955,7 +1960,7 @@ func formatEnglishTrainingDuration(_ seconds: Int) -> String {
 extension EnglishWordItem {
     var asTrainingCard: EnglishTrainingWordCard {
         EnglishTrainingWordCard(
-            id: id,
+            id: selectionID,
             word: word,
             normalizedWord: normalizedWord,
             phoneticUs: phoneticUs,

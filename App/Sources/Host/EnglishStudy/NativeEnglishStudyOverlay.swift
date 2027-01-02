@@ -734,7 +734,7 @@ struct NativeEnglishStudyOverlay: View {
                 }
                 .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
 
-                if controller.counts.due > 0 {
+                if !controller.paperActivities.isEmpty {
                     Button("开始纸上默写") {
                         Task { await controller.startTodayPaperDictation() }
                     }

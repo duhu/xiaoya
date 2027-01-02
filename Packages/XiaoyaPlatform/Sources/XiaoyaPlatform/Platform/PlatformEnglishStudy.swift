@@ -86,6 +86,10 @@ public struct EnglishWordItem: Codable, Equatable, Identifiable, Sendable {
     public let plannedSlotTitle: String?
     public let plannedIsOverdue: Bool?
 
+    // Keep the selected textbook sense separate from the child's shared progress ID.
+    public fileprivate(set) var sourceEntryID: String? = nil
+    public var selectionID: String { sourceEntryID ?? id }
+
     public var needsMistakeReview: Bool {
         status == "wrong" || (curveTrack == "wrong" && status != "mastered" && status != "ignored")
     }
@@ -319,7 +323,7 @@ public struct EnglishWordbookEntryItem: Codable, Equatable, Identifiable, Sendab
 
     public var asWordItem: EnglishWordItem {
         let resolvedId = (personalWordId?.isEmpty == false) ? personalWordId! : ((wordId?.isEmpty == false) ? wordId! : id)
-        return EnglishWordItem(
+        var item = EnglishWordItem(
             id: resolvedId,
             word: word,
             normalizedWord: normalizedWord,
@@ -362,6 +366,8 @@ public struct EnglishWordbookEntryItem: Codable, Equatable, Identifiable, Sendab
             plannedSlotTitle: plannedSlotTitle,
             plannedIsOverdue: plannedIsOverdue
         )
+        item.sourceEntryID = id
+        return item
     }
 }
 
@@ -1690,6 +1696,7 @@ public struct EnglishFirstLearnRequest: Encodable, Sendable {
 }
 
 public struct EnglishFirstLearnResponse: Decodable, Equatable, Sendable {
+    public let restartedCount: Int?
     public let studyDay: String
     public let mode: String
     public let wordCount: Int
