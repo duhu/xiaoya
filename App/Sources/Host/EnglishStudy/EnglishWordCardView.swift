@@ -13,7 +13,6 @@ struct EnglishWordCardView: View {
 
     @State private var isShowingAddWordSheet = false
     @State private var addWordOverrideBookCode: String? = nil
-    @State private var isShowingFullBookshelf = false
     @State private var isShowingWordbookEditor = false
     @State private var editingWordbookTarget: EnglishWordbookSummary? = nil
     @State private var isShowingCategoryManager = false
@@ -43,11 +42,11 @@ struct EnglishWordCardView: View {
 
     var body: some View {
         Group {
-            if isShowingFullBookshelf {
+            if controller.isShowingFullBookshelf {
                 EnglishWordbookFullShelfView(
                     controller: controller,
                     accent: accent,
-                    onCloseShelf: { isShowingFullBookshelf = false },
+                    onCloseShelf: { controller.isShowingFullBookshelf = false },
                     onCreateBook: {
                         editingWordbookTarget = nil
                         isShowingWordbookEditor = true
@@ -60,7 +59,7 @@ struct EnglishWordCardView: View {
                     onAddWordsToBook: { wb in
                         controller.selectCatalog("BOOK:\(wb.id)")
                         addWordOverrideBookCode = wb.code
-                        isShowingFullBookshelf = false
+                        controller.isShowingFullBookshelf = false
                         isShowingAddWordSheet = true
                     }
                 )
@@ -69,7 +68,7 @@ struct EnglishWordCardView: View {
                     EnglishWordbookShelfStrip(
                         controller: controller,
                         accent: accent,
-                        onOpenFullShelf: { isShowingFullBookshelf = true },
+                        onOpenFullShelf: { controller.isShowingFullBookshelf = true },
                         onCreateBook: {
                             editingWordbookTarget = nil
                             isShowingWordbookEditor = true
@@ -103,7 +102,7 @@ struct EnglishWordCardView: View {
                 editingBook: editingWordbookTarget,
                 onCreatedAndAddWords: { created in
                     addWordOverrideBookCode = created.code
-                    isShowingFullBookshelf = false
+                    controller.isShowingFullBookshelf = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         isShowingAddWordSheet = true
                     }

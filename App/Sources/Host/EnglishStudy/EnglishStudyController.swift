@@ -15,7 +15,8 @@ struct EnglishUnitQuestTarget: Codable, Equatable, Sendable {
 enum EnglishStudyScreen: Equatable, Hashable {
     case today
     case calendar
-    case cards // UI title: 「全部词库」 (with live word card)
+    case cards
+    case mistakes
     case dictation
     case recognitionCheck
     case challenge
@@ -27,6 +28,7 @@ enum EnglishStudyScreen: Equatable, Hashable {
         case .today: return "today"
         case .calendar: return "calendar"
         case .cards: return "cards"
+        case .mistakes: return "mistakes"
         case .dictation: return "dictation"
         case .recognitionCheck: return "recognitionCheck"
         case .challenge: return "challenge"
@@ -40,6 +42,7 @@ enum EnglishStudyScreen: Equatable, Hashable {
         case "today": self = .today
         case "calendar": self = .calendar
         case "cards": self = .cards
+        case "mistakes": self = .mistakes
         case "dictation": self = .dictation
         case "recognitionCheck": self = .recognitionCheck
         case "challenge": self = .challenge
@@ -173,6 +176,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             practiceRequest = UUID()
             activeStudyActivity = nil
             if oldValue == .dictation { resetDictation() }
+            if oldValue == .cards { isShowingFullBookshelf = false }
             if oldValue == .recognitionCheck { recognitionSession = nil }
             if case .training = oldValue { training.leaveRound() }
         }
@@ -195,6 +199,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var masteryLevelFilter: String = "all" // "all" | "four_skills" | "three_skills"
     @Published var customOnlyFilter: Bool = false
     @Published var isMultiSelectingWords: Bool = false
+    @Published var isShowingFullBookshelf = false
+    @Published var isShowingParentManagement = false
     @Published var selectedWordIdsForFirstLearn: Set<String> = []
     @Published var isStartingFirstLearn: Bool = false
     @Published var catalogWords: [EnglishWordItem] = []
@@ -408,8 +414,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         return pool.reduce(0) { $0 + $1.wordCount }
     }
 
-    var wrongOrLearningCount: Int {
-        words.filter { $0.status == "wrong" || $0.status == "learning" }.count
+    var mistakeWords: [EnglishWordItem] {
+        words.filter(\.needsMistakeReview)
     }
 
     var lookupWordCount: Int {
@@ -549,7 +555,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             }
             if dictationPhase == .setup { dictationPromptMode = today.settings.defaultPromptMode }
             let preferredPool = visibleWordbooks.isEmpty ? wordbooks : visibleWordbooks
-            if selectedCatalogKey == "WRONG", wrongOrLearningCount == 0, let firstBook = preferredPool.first {
+            if selectedCatalogKey == "WRONG", mistakeWords.isEmpty, let firstBook = preferredPool.first {
                 selectedCatalogKey = "BOOK:\(firstBook.id)"
             } else if selectedCatalogKey.hasPrefix("BOOK:") {
                 let bid = String(selectedCatalogKey.dropFirst(5))
@@ -639,7 +645,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         } else {
             var filtered = words
             if selectedCatalogKey == "WRONG" {
-                filtered = filtered.filter { $0.status == "wrong" || $0.status == "learning" }
+                filtered = mistakeWords
             } else if selectedCatalogKey == "LOOKUP" {
                 filtered = filtered.filter { $0.sourceType == "lookup" }
             } else if selectedCatalogKey == "CUSTOM" {
@@ -1030,25 +1036,32 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
+    func searchCalendarWords(_ query: String, offset: Int) async throws -> EnglishCalendarWordPage {
+        try await pairing.searchEnglishCalendarWords(query: query, offset: offset)
+    }
+
     func pinWordToCalendar(_ word: EnglishWordItem, day: String? = nil) async {
-        let targetDay = day ?? snapshot?.day ?? Self.todayDayKeyString
+        let targetWordId = words.first(where: { $0.normalizedWord == word.normalizedWord })?.id ?? word.id
+        _ = await pinCalendarWord(id: targetWordId, text: word.word, day: day ?? snapshot?.day ?? Self.todayDayKeyString)
+    }
+
+    func pinCalendarWord(id: String, text: String, day targetDay: String) async -> Bool {
         let todayKey = snapshot?.day ?? Self.todayDayKeyString
         do {
-            let targetWordId = words.first(where: { $0.id == word.id })?.id
-                ?? words.first(where: { $0.normalizedWord == word.normalizedWord })?.id
-                ?? word.id
             try await pairing.mutateEnglishCalendar(
-                EnglishCalendarMutateRequest(action: "pin_word", wordId: targetWordId, day: targetDay)
+                EnglishCalendarMutateRequest(action: "pin_word", wordId: id, day: targetDay)
             )
             if targetDay == todayKey {
                 todayActivityProgress = EnglishTodayActivityProgress()
             }
-            showBanner("已将「\(word.word)」加入 \(targetDay) 日历")
+            showBanner("已将「\(text)」加入 \(targetDay) 日历")
             await refreshAll()
             await loadEnglishCalendar(startDay: calendarStartDay)
             await homework?.refresh()
+            return true
         } catch {
             showBanner("加入日历失败：\(error.localizedDescription)")
+            return false
         }
     }
 
@@ -1709,7 +1722,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         case "recognition":
             await startRecognitionCheck(wordIds: ids, title: label, sessionDay: day, planContext: context,
                                         studyActivity: activityContext)
-        case "en_to_zh", "zh_to_en", "listen_to_en":
+        case "en_to_zh", "zh_to_en", "listen_to_zh", "listen_to_en":
             guard let kind = EnglishTrainingKind(rawValue: activity.sessionKind) else {
                 showBanner("当前版本暂不支持此学习方式")
                 return
@@ -2251,6 +2264,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     // MARK: - Lifecycle
 
     func cleanupOnClose() {
+        isShowingParentManagement = false
         training.leaveRound()
         dismissPhotoGradingWorkbench()
         resetDictation()
@@ -2271,6 +2285,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func windowDidEnterBackground(reason: XiaoyaBackgroundReason) {
+        isShowingParentManagement = false
         training.stopAllActivity()
         stopSpeech()
     }

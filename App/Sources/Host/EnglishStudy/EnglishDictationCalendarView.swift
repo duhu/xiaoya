@@ -713,7 +713,7 @@ struct EnglishDictationCalendarView: View {
             }
             if !acts.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(day.isToday ? "当日学习安排（按轮次拆分 · 同步作业塔）" : "预计当日复习/学习轮次")
+                    Text(day.isToday ? "当日学习安排 · 同步作业塔" : "预计当日复习/学习轮次")
                         .font(XiaoyaType.rounded(XiaoyaType.caption, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.secondaryInk)
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -789,10 +789,10 @@ struct EnglishDictationCalendarView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("四会 · 纸上默写清单（\(day.fourSkillsItems.count) 词）")
+                        Text("四会 · 当日词汇（\(day.fourSkillsItems.count) 词）")
                             .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.ink)
-                        Text("要求听·说·读·写，纸上默写后计入艾宾浩斯与错词 7 次巩固曲线")
+                        Text("纸默词配套三项选择题，单项复习和只默写另列")
                             .font(XiaoyaType.rounded(XiaoyaType.caption))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
@@ -837,7 +837,7 @@ struct EnglishDictationCalendarView: View {
                         Text("三会 · 听读认清单（\(day.threeSkillsItems.count) 词）")
                             .font(XiaoyaType.rounded(XiaoyaType.cardTitle, weight: .semibold))
                             .foregroundStyle(XiaoyaPalette.ink)
-                        Text("不考拼写，仅听音选义 + 看完整词与音节跟读自检，同样走艾宾浩斯曲线")
+                        Text("三会词单独练习选择题或认读，不考拼写")
                             .font(XiaoyaType.rounded(XiaoyaType.caption))
                             .foregroundStyle(XiaoyaPalette.secondaryInk)
                     }
@@ -993,7 +993,7 @@ struct EnglishDictationCalendarView: View {
 
 // MARK: - Batch Plan Builder Sheet (Dry-Run Preview + Commit)
 
-private struct EnglishBatchPlanSheet: View {
+struct EnglishBatchPlanSheet: View {
     @ObservedObject var controller: EnglishStudyController
     let accent: Color
     @Environment(\.dismiss) private var dismiss
@@ -1261,7 +1261,7 @@ private struct EnglishBatchPlanSheet: View {
 
 // MARK: - Pin Existing Word To Selected Calendar Day Sheet
 
-private struct EnglishPinWordToDaySheet: View {
+struct EnglishPinWordToDaySheet: View {
     @ObservedObject var controller: EnglishStudyController
     let accent: Color
     let targetDay: String
@@ -1269,13 +1269,33 @@ private struct EnglishPinWordToDaySheet: View {
 
     @State private var searchText: String = ""
 
-    private var filteredWords: [EnglishWordItem] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let source = controller.words
-        guard !q.isEmpty else { return Array(source.prefix(40)) }
-        return Array(source.filter {
-            $0.normalizedWord.contains(q) || $0.zhSummary.lowercased().contains(q)
-        }.prefix(40))
+    @State private var entries: [EnglishCalendarWordPage.Entry] = []
+    @State private var total = 0
+    @State private var loading = false
+    @State private var errorText: String?
+    @State private var adding = false
+    @State private var added: Set<String> = []
+    @State private var pageRequest = 0
+    @State private var loadedQuery: String?
+
+    private func search(reset: Bool) async {
+        if reset {
+            entries = []
+            total = 0
+        }
+        loading = true
+        errorText = nil
+        defer { if !Task.isCancelled { loading = false } }
+        do {
+            if reset && !searchText.isEmpty { try await Task.sleep(for: .milliseconds(250)) }
+            let page = try await controller.searchCalendarWords(searchText, offset: entries.count)
+            try Task.checkCancellation()
+            loadedQuery = searchText
+            entries.append(contentsOf: page.entries)
+            total = page.total
+        } catch {
+            if !Task.isCancelled { errorText = error.localizedDescription }
+        }
     }
 
     var body: some View {
@@ -1289,32 +1309,55 @@ private struct EnglishPinWordToDaySheet: View {
                     .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
             }
 
-            TextField("搜索已有单词加入当日日历", text: $searchText)
+            TextField("输入英文或中文释义", text: $searchText)
                 .textFieldStyle(.roundedBorder)
+
+            Text("个人词库和可见词书 · \(entries.count) / \(total) 词 · 点加入后收录")
+                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
 
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
-                    ForEach(filteredWords) { word in
+                    ForEach(entries) { word in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(word.word)
                                     .font(XiaoyaType.rounded(XiaoyaType.body, weight: .semibold))
                                     .foregroundStyle(XiaoyaPalette.ink)
-                                Text("\(word.zhSummary) · \(word.masteryLevelLabel)")
+                                Text("\(word.zhSummary) · \(word.masteryLevel == "three_skills" ? "三会" : "四会") · \(word.source)")
                                     .font(XiaoyaType.rounded(XiaoyaType.caption))
                                     .foregroundStyle(XiaoyaPalette.secondaryInk)
                             }
                             Spacer()
-                            Button("加入") {
-                                Task { await controller.pinWordToCalendar(word, day: targetDay) }
+                            Button(added.contains(word.normalizedWord) ? "已加入" : "加入") {
+                                adding = true
+                                Task {
+                                    defer { adding = false }
+                                    if await controller.pinCalendarWord(id: word.id, text: word.word, day: targetDay) {
+                                        added.insert(word.normalizedWord)
+                                    }
+                                }
                             }
+                            .disabled(adding || added.contains(word.normalizedWord))
                             .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
                         }
                         .padding(.vertical, 7)
                         XiaoyaHairlineDivider()
                     }
+                    if loading {
+                        ProgressView().controlSize(.small).padding()
+                    } else if let errorText {
+                        Text(errorText)
+                        Button("重新查询") { pageRequest += 1 }
+                    } else if entries.isEmpty {
+                        Text("没有匹配的词，可先用「随手查词」收录生词。").padding()
+                    } else if entries.count < total {
+                        Button("加载更多") { pageRequest += 1 }.padding(.vertical, 8)
+                    }
                 }
             }
+            .task(id: pageRequest) { await search(reset: loadedQuery != searchText || entries.isEmpty) }
+            .id(searchText)
             .frame(height: 280)
         }
         .padding(20)

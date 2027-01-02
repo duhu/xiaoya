@@ -609,6 +609,7 @@ struct LiquidGlassDesktopPrototypeView: View {
                     controller: englishStudy,
                     windowManager: windowManager,
                     accent: effectiveAccent,
+                    onRequestParentPin: onRequestParentPin,
                     onClose: {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             windowManager.close(appId: XiaoyaBuiltInAppID.englishStudy)

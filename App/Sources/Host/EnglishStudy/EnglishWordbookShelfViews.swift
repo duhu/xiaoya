@@ -176,7 +176,7 @@ struct EnglishWordbookShelfStrip: View {
                     personalQuickChip(
                         key: "WRONG",
                         title: "错词本",
-                        count: controller.wrongOrLearningCount,
+                        count: controller.mistakeWords.count,
                         tint: Color(red: 0.71, green: 0.24, blue: 0.22)
                     )
                     personalQuickChip(
@@ -438,7 +438,7 @@ struct EnglishWordbookFullShelfView: View {
                             key: "WRONG",
                             title: "错词本",
                             subtitle: "听写与训练错词自动收录",
-                            count: controller.wrongOrLearningCount,
+                            count: controller.mistakeWords.count,
                             tint: Color(red: 0.71, green: 0.24, blue: 0.22)
                         )
                         personalShelfCard(

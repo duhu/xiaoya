@@ -86,6 +86,10 @@ public struct EnglishWordItem: Codable, Equatable, Identifiable, Sendable {
     public let plannedSlotTitle: String?
     public let plannedIsOverdue: Bool?
 
+    public var needsMistakeReview: Bool {
+        status == "wrong" || (curveTrack == "wrong" && status != "mastered" && status != "ignored")
+    }
+
     public var isThreeSkills: Bool {
         masteryLevel == "three_skills"
     }
@@ -536,6 +540,20 @@ public struct EnglishLookupResponse: Codable, Equatable, Sendable {
     public let candidates: [EnglishLookupCandidate]?
 }
 
+public struct EnglishCalendarWordPage: Decodable, Sendable {
+    public struct Entry: Decodable, Identifiable, Sendable {
+        public let id: String
+        public let word: String
+        public let normalizedWord: String
+        public let zhSummary: String
+        public let masteryLevel: String
+        public let source: String
+    }
+
+    public let entries: [Entry]
+    public let total: Int
+}
+
 public struct EnglishWordsResponse: Codable, Equatable, Sendable {
     public let words: [EnglishWordItem]
 }
@@ -713,6 +731,28 @@ extension PlatformPairingClient {
             throw err
         }
         return try JSONDecoder().decode(EnglishTodaySnapshot.self, from: data)
+    }
+
+    public func searchEnglishCalendarWords(query: String, offset: Int) async throws -> EnglishCalendarWordPage {
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/calendar/words")
+        if var components = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            components.queryItems = [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "offset", value: String(offset))
+            ]
+            request.url = components.url
+        }
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        if response.statusCode != 200 {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(EnglishCalendarWordPage.self, from: data)
     }
 
     public func fetchEnglishWords(

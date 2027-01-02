@@ -18,6 +18,20 @@ struct EnglishPracticeTests {
      "srsStage":0,"nextReviewDay":""}
     """#
 
+    @Test("错题本只列仍需巩固的词，排除常规复习和已掌握词")
+    func mistakeEligibility() throws {
+        func entry(_ status: String, _ track: String) throws -> EnglishWordItem {
+            let json = Self.word.replacingOccurrences(of: #""status":"new""#,
+                 with: #""status":"\#(status)","curveTrack":"\#(track)""#)
+            return try JSONDecoder().decode(EnglishWordItem.self, from: Data(json.utf8))
+        }
+        #expect(try entry("wrong", "none").needsMistakeReview)
+        #expect(try entry("learning", "wrong").needsMistakeReview)
+        #expect(try !entry("learning", "review").needsMistakeReview)
+        #expect(try !entry("mastered", "wrong").needsMistakeReview)
+        #expect(try !entry("new", "none").needsMistakeReview)
+    }
+
     @Test("建场以本场个人词 ID 和顺序为准，混合卡片不允许错绑")
     func resolvesBookCard() throws {
         let session = Self.session.replacingOccurrences(of: #"["personal"]"#, with: #"["personal","p2"]"#)
@@ -166,6 +180,13 @@ struct EnglishPracticeTests {
             if login {
                 return (Data(#"{"deviceId":"test","deviceName":"test","pairedAt":"2026-12-30T00:00:00Z"}"#.utf8), status)
             }
+            if url.path.hasSuffix("/calendar/words") {
+                let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+                #expect(query.first { $0.name == "q" }?.value == "天鹅绒")
+                #expect(query.first { $0.name == "offset" }?.value == "40")
+                let page = #"{"entries":[{"id":"book","word":"velvet","normalizedWord":"velvet","zhSummary":"天鹅绒","masteryLevel":"four_skills","source":"PU5"}],"total":41}"#
+                return (Data(page.utf8), status)
+            }
             let data = try #require(request.httpBody)
             let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
             if url.path.hasSuffix("/sessions") {
@@ -183,6 +204,8 @@ struct EnglishPracticeTests {
         }
         _ = try await client.login(address: "http://127.0.0.1:8087", username: "mock", password: "mock",
                                    deviceName: "test", launcherVersion: "1")
+        let page = try await client.searchEnglishCalendarWords(query: "天鹅绒", offset: 40)
+        #expect(page.entries.first?.source == "PU5" && page.total == 41)
         let response = try await client.createEnglishSession(kind: "train_en_to_zh", wordIds: ["entry"], clientSessionId: "r1")
         let ids = try response.verifiedWords(requested: ["entry"]).map(\.id)
         _ = try await client.submitEnglishSession(sessionId: response.session.id,
@@ -216,9 +239,17 @@ struct EnglishPracticeTests {
         let words = ["w1", "w2"]
         let step1 = makeActivity(stepKey: "en_to_zh", mode: "en_to_zh", sessionKind: "train_en_to_zh", title: "英译中", wordIds: words, remainingWordIds: words)
         let step2 = makeActivity(stepKey: "zh_to_en", mode: "zh_to_en", sessionKind: "train_zh_to_en", title: "中译英", wordIds: words, remainingWordIds: words)
-        let step3 = makeActivity(stepKey: "listen_to_en", mode: "listen_to_en", sessionKind: "train_listen_to_en", title: "听音选词", wordIds: words, remainingWordIds: words)
+        let step3 = makeActivity(stepKey: "listen_to_zh", mode: "listen_to_zh", sessionKind: "train_listen_to_zh", title: "听音选义", wordIds: words, remainingWordIds: words)
         let step4 = makeActivity(stepKey: "dictation", mode: "dictation", sessionKind: "dictation_daily", title: "纸上默写", wordIds: words, remainingWordIds: words)
         let allPending = [step1, step2, step3, step4]
+
+        #expect(EnglishTrainingKind(rawValue: step3.sessionKind) == .listenToZh)
+        let large = (1...43).map { "w" + String($0) }
+        for step in allPending {
+            let activity = makeActivity(stepKey: step.stepKey, mode: step.mode, sessionKind: step.sessionKind,
+                                        title: step.title, wordIds: large, remainingWordIds: large)
+            #expect(activity.launchWordIds == Array(large.prefix(40)))
+        }
 
         // 1. Pre-refresh: finishing step 1 immediately points to step 2 (never back to step 1)
         var progress = EnglishTodayActivityProgress()
@@ -228,9 +259,9 @@ struct EnglishPracticeTests {
         // 2. Out-of-order: finishing step 2 -> step 3 -> step 4 -> wraps to step 1 -> nil
         var outOfOrder = EnglishTodayActivityProgress()
         outOfOrder.recordCompleted(stepKey: "zh_to_en", wordIds: words, usesLegacyPlanQueue: false)
-        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "zh_to_en")?.stepKey == "listen_to_en")
-        outOfOrder.recordCompleted(stepKey: "listen_to_en", wordIds: words, usesLegacyPlanQueue: false)
-        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "listen_to_en")?.stepKey == "dictation")
+        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "zh_to_en")?.stepKey == "listen_to_zh")
+        outOfOrder.recordCompleted(stepKey: "listen_to_zh", wordIds: words, usesLegacyPlanQueue: false)
+        #expect(outOfOrder.nextPendingActivity(in: allPending, after: "listen_to_zh")?.stepKey == "dictation")
         outOfOrder.recordCompleted(stepKey: "dictation", wordIds: words, usesLegacyPlanQueue: false)
         #expect(outOfOrder.nextPendingActivity(in: allPending, after: "dictation")?.stepKey == "en_to_zh")
         outOfOrder.recordCompleted(stepKey: "en_to_zh", wordIds: words, usesLegacyPlanQueue: false)

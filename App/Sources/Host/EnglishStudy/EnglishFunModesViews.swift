@@ -45,7 +45,7 @@ struct EnglishChallengeHubView: View {
     ]
 
     private var bossPreviewWords: [EnglishWordItem] {
-        Array(controller.words.filter { $0.status == "wrong" || $0.status == "learning" }.prefix(4))
+        Array(controller.mistakeWords.prefix(4))
     }
 
     var body: some View {

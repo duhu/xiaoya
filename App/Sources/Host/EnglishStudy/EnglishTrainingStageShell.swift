@@ -419,7 +419,7 @@ struct EnglishTrainingStageShell: View {
                 XiaoyaHairlineDivider()
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("本轮需要加强（\(summary.wrongCards.count) 词，已记入错词本）")
+                    Text("本轮需要加强（\(summary.wrongCards.count) 词）")
                         .font(XiaoyaType.rounded(XiaoyaType.subhead, weight: .semibold))
                         .foregroundStyle(XiaoyaPalette.ink)
 
@@ -810,8 +810,8 @@ struct EnglishSourcePickerButton: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 4) {
                         quickRow(title: "智能推荐（错词优先）", subtitle: "个人词池不足 5 词自动补词", source: .smartDue)
-                        if study.wrongOrLearningCount > 0 {
-                            quickRow(title: "仅错词本", subtitle: "\(study.wrongOrLearningCount) 词", source: .wrongOnly)
+                        if !study.mistakeWords.isEmpty {
+                            quickRow(title: "仅错词本", subtitle: "\(study.mistakeWords.count) 词", source: .wrongOnly)
                         }
                         if study.lookupWordCount > 0 {
                             quickRow(title: "随手查词本", subtitle: "\(study.lookupWordCount) 词", source: .lookup)

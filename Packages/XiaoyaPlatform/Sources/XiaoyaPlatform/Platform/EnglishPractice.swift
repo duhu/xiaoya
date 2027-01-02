@@ -86,8 +86,9 @@ public extension EnglishStudyActivity {
     }
     var launchWordIds: [String] {
         let pending = isCompleted ? wordIds : remainingWordIds
-        // The server freezes up to 40 paper/recognition questions or 200 choice questions per session.
-        return Array(pending.prefix(isPaperDictation || mode == "recognition" ? 40 : 200))
+        // Keep the three paper warm-ups on the same batch boundaries as dictation.
+        let paired = ["en_to_zh", "zh_to_en", "listen_to_zh"].contains(stepKey)
+        return Array(pending.prefix(isPaperDictation || mode == "recognition" || paired ? 40 : 200))
     }
 }
 

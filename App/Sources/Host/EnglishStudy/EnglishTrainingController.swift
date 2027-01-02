@@ -340,7 +340,7 @@ final class EnglishTrainingController: ObservableObject {
         backendSessionDay = sessionDay
         availableTargetCount = wordIds?.count ?? 0
         excludedThreeSkillsCount = 0
-        let prompt = promptMode ?? (kind == .listenToEn ? "en" : "zh")
+        let prompt = promptMode ?? (kind == .listenToEn || kind == .listenToZh ? "en" : "zh")
         createRound(RoundRequest(id: roundID, sessionKind: sessionKind, wordIds: wordIds,
                                  cards: [], pool: [], scope: scope, promptMode: prompt))
     }
@@ -434,9 +434,7 @@ final class EnglishTrainingController: ObservableObject {
             return
         }
         let wrongPool = EnglishTrainingEngine.filterCards(
-            study.words
-                .filter { $0.status == "wrong" || $0.status == "learning" }
-                .map(\.asTrainingCard),
+            study.mistakeWords.map(\.asTrainingCard),
             for: kind
         )
         let bossCards = Array(wrongPool.shuffled().prefix(2))
@@ -765,9 +763,7 @@ final class EnglishTrainingController: ObservableObject {
             return (combined, mergePool(primary: combined))
 
         case .wrongOnly:
-            let wrong = personalCards.filter {
-                $0.status == "wrong" || $0.status == "learning" || (localMistakeCounts[$0.normalizedWord.lowercased()] ?? 0) > 0
-            }
+            let wrong = study.mistakeWords.map(\.asTrainingCard)
             return (wrong, mergePool(primary: wrong + personalCards))
 
         case .lookup:
