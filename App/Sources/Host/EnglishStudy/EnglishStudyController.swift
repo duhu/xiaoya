@@ -164,7 +164,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     private let speechSynthesizer = AVSpeechSynthesizer()
     private var splitTask: Task<Void, Never>?
     private var speakTask: Task<Void, Never>?
-    private var catalogLoadTask: Task<Void, Never>?
+    private var catalogRequest = UUID()
     private var lastAdvanceTime: Date = .distantPast
     private var dictationStartedAt: Date = Date()
     private var imageLoadingURLs: Set<String> = []
@@ -193,6 +193,13 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     @Published var words: [EnglishWordItem] = []
     @Published var wordbooks: [EnglishWordbookSummary] = []
     @Published var wordbookCategories: [EnglishWordbookCategory] = []
+    @Published private(set) var sidebarKeys: [String] = []
+    @Published private(set) var isSavingShortcuts = false
+    private var sidebarRequest = UUID()
+
+    var sidebarShortcuts: [EnglishSidebarShortcut] {
+        EnglishSidebarShortcut.resolve(sidebarKeys, in: wordbooks)
+    }
 
     // Unified Wordbank ("全部词库") state
     @Published var selectedCatalogKey: String = "WRONG" // "WRONG" | "LOOKUP" | "CUSTOM" | "BOOK:<bookId>"
@@ -437,9 +444,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     var selectedWord: EnglishWordItem? {
         if let id = selectedWordId {
             if let hit = catalogWords.first(where: { $0.id == id }) { return hit }
-            if let hit = words.first(where: { $0.id == id }) { return hit }
+            if activeWordbook == nil, let hit = words.first(where: { $0.id == id }) { return hit }
         }
-        return catalogWords.first ?? words.first
+        return catalogWords.first ?? (activeWordbook == nil ? words.first : nil)
     }
 
     var todayStudyActivities: [EnglishStudyActivity] {
@@ -493,7 +500,11 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func setScope(_ newScope: PlatformGrowthScope?) {
         guard scope != newScope else { return }
         cleanupOnClose()
-        catalogLoadTask?.cancel()
+        catalogRequest = UUID()
+        isLoadingCatalog = false
+        sidebarRequest = UUID()
+        sidebarKeys = []
+        isSavingShortcuts = false
         scope = newScope
         screen = .today
         activeStudyActivity = nil
@@ -526,6 +537,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
 
     func refreshAll() async {
         let currentOwner = ownerKey
+        let sidebarRevision = sidebarRequest
         let revision = completionRevision
         let request = UUID()
         refreshRequest = request
@@ -539,6 +551,9 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
             let allWords = try await wordsTask
             guard currentOwner == ownerKey, refreshRequest == request else { return }
             snapshot = today
+            if sidebarRequest == sidebarRevision, !isSavingShortcuts {
+                sidebarKeys = today.settings.sidebarShortcuts ?? []
+            }
             // Another device may restart the same words on the same day.
             // Keep optimistic completions only while uploads or newer answers are pending.
             if todayActivityProgressDay != today.day || (training.pendingCount == 0 && revision == completionRevision) {
@@ -584,8 +599,69 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
         }
     }
 
+    func refreshSidebarShortcuts() async {
+        guard let owner = ownerKey, !isSavingShortcuts else { return }
+        let token = UUID()
+        sidebarRequest = token
+        guard let keys = try? await pairing.englishSidebarShortcuts(),
+              owner == ownerKey, token == sidebarRequest else { return }
+        sidebarKeys = keys
+        if keys.contains(where: { key in
+            key.hasPrefix("BOOK:") && !wordbooks.contains { "BOOK:" + $0.id == key }
+        }) {
+            await reloadWordbookCatalog()
+        }
+    }
+
+    @discardableResult
+    func saveSidebarShortcuts(adding: [String], removing: [String]) async -> Bool {
+        guard let owner = ownerKey, !isSavingShortcuts else { return false }
+        let token = UUID()
+        sidebarRequest = token
+        isSavingShortcuts = true
+        defer {
+            if token == sidebarRequest {
+                sidebarRequest = UUID()
+                isSavingShortcuts = false
+            }
+        }
+        do {
+            let keys = try await pairing.englishSidebarShortcuts(adding: adding, removing: removing)
+            guard owner == ownerKey, token == sidebarRequest else { return false }
+            sidebarKeys = keys
+            return true
+        } catch {
+            guard owner == ownerKey, token == sidebarRequest else { return false }
+            showBanner("侧边栏保存失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func openSidebarShortcut(_ shortcut: EnglishSidebarShortcut) {
+        guard sidebarKeys.contains(shortcut.id) else { return }
+        training.stopAllActivity()
+        stopSpeech()
+        switch shortcut {
+        case .mistakes:
+            screen = .mistakes
+        case .book:
+            isShowingFullBookshelf = false
+            isMultiSelectingWords = false
+            wordbankSearch = ""
+            masteryLevelFilter = "all"
+            screen = .cards
+            selectCatalog(shortcut.id)
+        }
+    }
+
     func selectCatalog(_ key: String, unitTag: String = "") {
+        catalogRequest = UUID()
+        selectedWordId = nil
+        catalogWords = []
+        catalogTotal = 0
+        catalogCustomCount = 0
         selectedCatalogKey = key
+        isLoadingCatalog = activeWordbook != nil
         selectedUnitTag = unitTag
         customOnlyFilter = false
         selectedWordIdsForFirstLearn.removeAll()
@@ -625,14 +701,15 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func loadCatalogEntries(resetOffset: Bool) async {
-        catalogLoadTask?.cancel()
+        let request = UUID()
+        catalogRequest = request
         if resetOffset { catalogOffset = 0 }
         let query = wordbankSearch.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if let book = activeWordbook {
             let currentOwner = ownerKey
             isLoadingCatalog = true
-            defer { isLoadingCatalog = false }
+            defer { if catalogRequest == request { isLoadingCatalog = false } }
             do {
                 let res = try await pairing.fetchEnglishWordbookEntries(
                     bookId: book.id,
@@ -643,15 +720,18 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
                     limit: catalogPageSize,
                     offset: catalogOffset
                 )
-                guard currentOwner == ownerKey, !Task.isCancelled else { return }
+                guard currentOwner == ownerKey, request == catalogRequest,
+                      activeWordbook?.id == book.id, !Task.isCancelled else { return }
                 catalogWords = res.entries.map(\.asWordItem)
                 catalogTotal = res.total
                 catalogCustomCount = res.customCount ?? catalogWords.filter { $0.isCustomAdded == true }.count
             } catch {
-                guard currentOwner == ownerKey, !Task.isCancelled else { return }
+                guard currentOwner == ownerKey, request == catalogRequest,
+                      activeWordbook?.id == book.id, !Task.isCancelled else { return }
                 showBanner("加载词书失败：\(error.localizedDescription)")
             }
         } else {
+            isLoadingCatalog = false
             var filtered = words
             if selectedCatalogKey == "WRONG" {
                 filtered = mistakeWords
@@ -708,7 +788,7 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     }
 
     func stepWord(offset: Int) {
-        let pool = catalogWords.isEmpty ? words : catalogWords
+        let pool = catalogWords.isEmpty && activeWordbook == nil ? words : catalogWords
         guard !pool.isEmpty else { return }
         let idx = pool.firstIndex(where: { $0.id == selectedWord?.id }) ?? 0
         let next = (idx + offset + pool.count) % pool.count
@@ -853,8 +933,10 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     // MARK: - Wordbook Shelf & Category Maintenance (Client Parent Controls)
 
     func reloadWordbookCatalog() async {
+        let owner = ownerKey
         do {
             let catalog = try await pairing.fetchEnglishWordbookCatalog()
+            guard owner == ownerKey else { return }
             wordbooks = catalog.wordbooks
             if let cats = catalog.categories, !cats.isEmpty {
                 wordbookCategories = cats
@@ -2291,6 +2373,8 @@ final class EnglishStudyController: NSObject, ObservableObject, XiaoyaWindowLife
     func windowDidBecomeActive(route: String?, restoredFromBackground: Bool) {
         if !restoredFromBackground || snapshot == nil {
             Task { await refreshAll() }
+        } else {
+            Task { await refreshSidebarShortcuts() }
         }
     }
 

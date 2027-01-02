@@ -4,6 +4,54 @@ import Testing
 
 @Suite("PlatformEnglishStudy DTOs")
 struct PlatformEnglishStudyTests {
+    @Test("侧栏按添加顺序列出自选词书和错题本，忽略隐藏、删除与重复项")
+    func sidebarShortcuts() throws {
+        let books = try JSONDecoder().decode([EnglishWordbookSummary].self, from: Data(#"""
+        [
+          {"id":"a","code":"A","title":"第一册","level":"PRIMARY","description":"","wordCount":10,"isPinned":true},
+          {"id":"b","code":"B","title":"自建书","level":"CUSTOM","description":"","wordCount":5},
+          {"id":"c","code":"C","title":"隐藏","level":"PRIMARY","description":"","wordCount":4,"isHidden":true}
+        ]
+        """#.utf8))
+        #expect(EnglishSidebarShortcut.resolve([], in: books).isEmpty)
+        #expect(EnglishSidebarShortcut.choices(in: books).map(\.id) == ["mistakes", "BOOK:a", "BOOK:b"])
+        let keys = ["BOOK:b", "mistakes", "BOOK:c", "BOOK:a", "BOOK:b", "BOOK:deleted"]
+        #expect(EnglishSidebarShortcut.resolve(keys, in: books).map(\.title) == ["自建书", "错题本", "第一册"])
+        #expect(EnglishSidebarShortcut.resolve(["BOOK:b"], in: books) == [.book(books[1])])
+    }
+
+    @Test("侧栏读取使用设备身份，跨端保存只提交增删项")
+    func sidebarRequests() async throws {
+        final class Store: PlatformPairingPersistence {
+            func load() -> Data? {
+                Data(#"{"paired":{"_0":"https://english.invalid","_1":{"deviceId":"device","deviceName":"Mac","pairedAt":"2026-12-01T00:00:00Z","studyScope":"scope"},"_2":"test-token"}}"#.utf8)
+            }
+            func save(_ data: Data) { Issue.record("Unexpected pairing update") }
+        }
+        let client = PlatformPairingClient(persistence: Store()) { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/v1/device/english/settings")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")
+            var settings = EnglishSettings.defaultValue
+            if request.httpMethod == "PUT" {
+                let body = try #require(request.httpBody)
+                let changes = try JSONDecoder().decode([String: [String]].self, from: body)
+                #expect(changes == ["add": ["BOOK:b"], "remove": ["mistakes"]])
+                settings.sidebarShortcuts = ["BOOK:a", "BOOK:b"]
+            } else {
+                #expect(request.httpMethod == "GET")
+                #expect(request.httpBody == nil)
+                settings.sidebarShortcuts = ["mistakes"]
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (try JSONEncoder().encode(["settings": settings]), response)
+        }
+        let initial = try await client.englishSidebarShortcuts()
+        let saved = try await client.englishSidebarShortcuts(adding: ["BOOK:b"], removing: ["mistakes"])
+        #expect(initial == ["mistakes"])
+        #expect(saved == ["BOOK:a", "BOOK:b"])
+    }
+
     @Test("Decodes today snapshot and word metadata")
     func decodesTodaySnapshot() throws {
         let json = """
@@ -61,6 +109,11 @@ struct PlatformEnglishStudyTests {
         }
         """
         let snap = try JSONDecoder().decode(EnglishTodaySnapshot.self, from: Data(json.utf8))
+        #expect(snap.settings.sidebarShortcuts == nil)
+        let updated = json.replacingOccurrences(of: #""homeworkSyncEnabled": true"#,
+            with: #""homeworkSyncEnabled": true, "sidebarShortcuts": ["BOOK:a","mistakes"]"#)
+        let refreshed = try JSONDecoder().decode(EnglishTodaySnapshot.self, from: Data(updated.utf8))
+        #expect(refreshed.settings.sidebarShortcuts == ["BOOK:a", "mistakes"])
         #expect(snap.counts.due == 4)
         #expect(snap.dueWords.first?.displayChunks == ["el", "e", "phant"])
         #expect(snap.dueWords.first?.primaryPos == "n.")

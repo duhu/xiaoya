@@ -409,6 +409,38 @@ public struct EnglishReviewPlan: Codable, Equatable, Identifiable, Sendable {
     public let completedToday: Bool?
 }
 
+public enum EnglishSidebarShortcut: Identifiable, Equatable, Sendable {
+    case mistakes
+    case book(EnglishWordbookSummary)
+
+    public var id: String {
+        switch self {
+        case .mistakes: return "mistakes"
+        case let .book(book): return "BOOK:" + book.id
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .mistakes: return "错题本"
+        case let .book(book): return book.title
+        }
+    }
+
+    public static func choices(in books: [EnglishWordbookSummary]) -> [Self] {
+        [.mistakes] + books.filter { !$0.effectiveIsHidden }.map(Self.book)
+    }
+
+    public static func resolve(_ keys: [String], in books: [EnglishWordbookSummary]) -> [Self] {
+        let available = choices(in: books)
+        var seen = Set<String>()
+        return keys.compactMap { key in
+            guard seen.insert(key).inserted else { return nil }
+            return available.first { $0.id == key }
+        }
+    }
+}
+
 public struct EnglishSettings: Codable, Equatable, Sendable {
     public let ebbinghausIntervals: [Int]
     public let dailyReviewLimit: Int
@@ -419,6 +451,8 @@ public struct EnglishSettings: Codable, Equatable, Sendable {
     public let ttsRepeats: Int
     public let lookupAutoAdd: Bool
     public let homeworkSyncEnabled: Bool
+
+    public var sidebarShortcuts: [String]? = nil
 
     public static let defaultValue = EnglishSettings(
         ebbinghausIntervals: [1, 2, 4, 7, 15, 30],
@@ -719,6 +753,29 @@ public struct EnglishTTSResponse: Sendable {
 // MARK: - PlatformPairingClient Endpoints
 
 extension PlatformPairingClient {
+    public func englishSidebarShortcuts(adding: [String] = [], removing: [String] = []) async throws -> [String] {
+        struct Changes: Encodable { let add: [String]; let remove: [String] }
+        struct Response: Decodable { let settings: EnglishSettings }
+        guard let binding = try deviceBinding() else {
+            throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")
+        }
+        var request = binding.request(path: "english/settings")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        if !adding.isEmpty || !removing.isEmpty {
+            request.httpMethod = "PUT"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(Changes(add: adding, remove: removing))
+        }
+        let (data, response) = try await performRawRequest(request)
+        guard try deviceBinding() == binding else { throw CancellationError() }
+        guard response.statusCode == 200 else {
+            let err = Self.decodeError(data)
+            if err.needsNewPairing { try? invalidateBinding(binding) }
+            throw err
+        }
+        return try JSONDecoder().decode(Response.self, from: data).settings.sidebarShortcuts ?? []
+    }
+
     public func fetchEnglishToday(day: String? = nil) async throws -> EnglishTodaySnapshot {
         guard let binding = try deviceBinding() else {
             throw PlatformPairingError.rejected(code: "DEVICE_AUTH_REQUIRED", message: "请先连接小芽平台。")

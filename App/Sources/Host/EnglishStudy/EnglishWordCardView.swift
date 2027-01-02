@@ -116,7 +116,7 @@ struct EnglishWordCardView: View {
             )
         }
         .onAppear {
-            if controller.catalogWords.isEmpty {
+            if controller.catalogWords.isEmpty && !controller.isLoadingCatalog {
                 Task { await controller.loadCatalogEntries(resetOffset: false) }
             }
             if let word = controller.selectedWord {

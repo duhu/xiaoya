@@ -1029,8 +1029,10 @@ private struct EnglishStudyGroupedSidebar: View {
     @ObservedObject var training: EnglishTrainingController
     let accent: Color
 
-    @AppStorage("english.sidebar.quickExpanded") private var quickExpanded = true
+    @AppStorage("english.sidebar.quickExpanded.v2") private var quickExpanded = false
     @AppStorage("english.sidebar.specializedExpanded") private var specializedExpanded = false
+
+    @State private var editingShortcuts = false
 
     private var coreItems: [XiaoyaWindowSidebarItem] {
         [
@@ -1056,17 +1058,16 @@ private struct EnglishStudyGroupedSidebar: View {
                 badgeIsWarning: false
             ),
             XiaoyaWindowSidebarItem(
-                id: EnglishStudyScreen.mistakes.sidebarId, title: "错题本", symbol: "book.closed",
-                badgeCount: controller.mistakeWords.count, badgeIsWarning: true
-            ),
-            XiaoyaWindowSidebarItem(
                 id: EnglishStudyScreen.cards.sidebarId, title: "词库管理", symbol: "books.vertical"
             ),
         ]
     }
 
     var body: some View {
-        let selectedId = controller.screen.sidebarId
+        let shortcuts = controller.sidebarShortcuts
+        let showingBook = controller.screen == .cards && !controller.isShowingFullBookshelf
+            && shortcuts.contains { $0.id == controller.selectedCatalogKey }
+        let selectedId = showingBook ? controller.selectedCatalogKey : controller.screen.sidebarId
         XiaoyaWindowSidebarContainer(
             content: {
                 VStack(alignment: .leading, spacing: 14) {
@@ -1083,6 +1084,7 @@ private struct EnglishStudyGroupedSidebar: View {
                         }
                     }
 
+                    shortcutSection(shortcuts, selectedId: selectedId)
                     trainingSection(.quick, expanded: $quickExpanded)
                     trainingSection(.specialized, expanded: $specializedExpanded)
 
@@ -1123,8 +1125,51 @@ private struct EnglishStudyGroupedSidebar: View {
                 }
             }
         )
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await controller.refreshSidebarShortcuts() }
+        }
+        .sheet(isPresented: $editingShortcuts) {
+            EnglishShortcutPicker(controller: controller, accent: accent)
+        }
         .sheet(isPresented: $controller.isShowingParentManagement) {
             EnglishParentManagement(controller: controller, accent: accent)
+        }
+    }
+
+    private func shortcutSection(_ items: [EnglishSidebarShortcut], selectedId: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if items.isEmpty {
+                XiaoyaWindowSidebarRow(
+                    item: XiaoyaWindowSidebarItem(id: "addShortcut", title: "添加快捷入口", symbol: "plus.circle"),
+                    isSelected: false, accent: accent
+                ) { editingShortcuts = true }
+            } else {
+                XiaoyaWindowSidebarSectionHeader("快捷入口") {
+                    Button("编辑") { editingShortcuts = true }
+                        .buttonStyle(.plain)
+                        .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                        .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
+                        .accessibilityLabel("编辑快捷入口")
+                }
+                ForEach(items) { shortcut in
+                    let mistakes = shortcut == .mistakes
+                    XiaoyaWindowSidebarRow(
+                        item: XiaoyaWindowSidebarItem(
+                            id: shortcut.id, title: shortcut.title, symbol: mistakes ? "book.closed" : "book",
+                            badgeCount: mistakes ? controller.mistakeWords.count : 0, badgeIsWarning: mistakes
+                        ),
+                        isSelected: mistakes ? controller.screen == .mistakes : selectedId == shortcut.id,
+                        accent: accent
+                    ) { controller.openSidebarShortcut(shortcut) }
+                    .help(shortcut.title)
+                    .contextMenu {
+                        Button("从侧边栏移除") {
+                            Task { await controller.saveSidebarShortcuts(adding: [], removing: [shortcut.id]) }
+                        }
+                        .disabled(controller.isSavingShortcuts)
+                    }
+                }
+            }
         }
     }
 
@@ -1173,7 +1218,9 @@ private struct EnglishStudyGroupedSidebar: View {
             controller.screen = .mistakes
         case .cards:
             controller.screen = .cards
-            if controller.catalogWords.isEmpty {
+            if controller.sidebarKeys.contains(controller.selectedCatalogKey) {
+                controller.isShowingFullBookshelf = true
+            } else if controller.catalogWords.isEmpty {
                 Task { await controller.loadCatalogEntries(resetOffset: false) }
             }
         case .dictation:
@@ -1186,6 +1233,107 @@ private struct EnglishStudyGroupedSidebar: View {
             controller.screen = .questMap
         case let .training(kind):
             controller.openTraining(kind)
+        }
+    }
+}
+
+private struct EnglishShortcutPicker: View {
+    @ObservedObject var controller: EnglishStudyController
+    let accent: Color
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var initial: [String] = []
+    @State private var selected: [String] = []
+    @State private var loading = true
+    @State private var errorMessage: String?
+
+    private var choices: [EnglishSidebarShortcut] {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return EnglishSidebarShortcut.choices(in: controller.wordbooks).filter { item in
+            if term.isEmpty || item.title.localizedCaseInsensitiveContains(term) { return true }
+            if case let .book(book) = item { return book.code.localizedCaseInsensitiveContains(term) }
+            return false
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("侧边栏快捷入口")
+                    .font(XiaoyaType.rounded(XiaoyaType.sectionTitle, weight: .bold))
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, compact: true))
+                Button(controller.isSavingShortcuts ? "保存中…" : "完成") {
+                    Task { await save() }
+                }
+                .buttonStyle(XiaoyaSecondaryButtonStyle(accent: accent, emphasized: true, compact: true))
+                .disabled(loading)
+            }
+            Text("勾选错题本或常用词书，按勾选顺序显示在左侧。")
+                .font(XiaoyaType.rounded(XiaoyaType.caption))
+                .foregroundStyle(XiaoyaPalette.secondaryInk)
+            TextField("搜索书名或编号", text: $search)
+                .textFieldStyle(.roundedBorder)
+            if loading {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        if choices.isEmpty { Text("没有匹配的入口") }
+                        ForEach(choices) { item in
+                            Toggle(isOn: Binding(
+                                get: { selected.contains(item.id) },
+                                set: { enabled in
+                                    selected.removeAll { $0 == item.id }
+                                    if enabled { selected.append(item.id) }
+                                }
+                            )) {
+                                HStack {
+                                    Text(item.title).lineLimit(2)
+                                    Spacer()
+                                    if case let .book(book) = item {
+                                        Text("\(book.wordCount) 词")
+                                            .foregroundStyle(XiaoyaPalette.secondaryInk)
+                                            .font(XiaoyaType.rounded(XiaoyaType.floor))
+                                    }
+                                }
+                            }
+                            .toggleStyle(.checkbox)
+                            .padding(10)
+                            .background(XiaoyaPalette.cardSurface, in: RoundedRectangle(cornerRadius: 9))
+                        }
+                    }
+                }
+            }
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(XiaoyaPalette.statusCoral)
+            }
+        }
+        .padding(22)
+        .frame(width: 460, height: 480)
+        .background(XiaoyaPalette.stagePaper)
+        .disabled(controller.isSavingShortcuts)
+        .interactiveDismissDisabled(controller.isSavingShortcuts)
+        .onChange(of: controller.ownerKey) { _, _ in dismiss() }
+        .task {
+            await controller.refreshSidebarShortcuts()
+            guard !Task.isCancelled else { return }
+            initial = controller.sidebarShortcuts.map(\.id)
+            selected = initial
+            loading = false
+        }
+    }
+
+    private func save() async {
+        let add = selected.filter { !initial.contains($0) }
+        let remove = initial.filter { !selected.contains($0) }
+        if add.isEmpty && remove.isEmpty {
+            dismiss()
+        } else if await controller.saveSidebarShortcuts(adding: add, removing: remove) {
+            dismiss()
+        } else {
+            errorMessage = controller.statusBanner ?? "保存失败，请重试。"
         }
     }
 }

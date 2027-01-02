@@ -533,7 +533,7 @@ struct EnglishWordbookFullShelfView: View {
                         .foregroundStyle(XiaoyaAccentContrast(accent).onPaper)
                         .background(accent.opacity(0.13), in: Capsule())
                 }
-                Text("点任意一本书立即回到词表精讲界面；家长可在此新建词书、添加生词、分类、置顶或隐藏不常用词库")
+                Text("点书名查看词表，点「加入侧栏」可在左侧直接打开这本书。")
                     .font(XiaoyaType.rounded(XiaoyaType.caption))
                     .foregroundStyle(XiaoyaPalette.secondaryInk)
             }
@@ -640,12 +640,27 @@ struct EnglishWordbookFullShelfView: View {
                                 .foregroundStyle(XiaoyaPalette.ink)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
-                            Text(wb.effectiveCategoryName)
-                                .font(XiaoyaType.rounded(XiaoyaType.floor))
-                                .foregroundStyle(XiaoyaPalette.secondaryInk)
                         }
                     }
                     .buttonStyle(.plain)
+
+                    let key = EnglishSidebarShortcut.book(wb).id
+                    let selected = controller.sidebarKeys.contains(key)
+                    Button {
+                        Task {
+                            await controller.saveSidebarShortcuts(
+                                adding: selected ? [] : [key], removing: selected ? [key] : []
+                            )
+                        }
+                    } label: {
+                        Label(selected ? "已加侧栏" : "加入侧栏", systemImage: selected ? "checkmark.circle.fill" : "sidebar.left")
+                            .font(XiaoyaType.rounded(XiaoyaType.floor, weight: .semibold))
+                            .foregroundStyle(selected ? XiaoyaAccentContrast(accent).onPaper : XiaoyaPalette.secondaryInk)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(controller.isSavingShortcuts)
+                    .help(selected ? "从侧边栏移除「\(wb.title)」" : "把「\(wb.title)」加入侧边栏")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
